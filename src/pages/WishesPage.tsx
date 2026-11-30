@@ -4,7 +4,7 @@ import { wishTripStarts } from '../utils/wishAssociations';
 import { defaultWishDeadline, visibleWishMilestones } from '../utils/wishDeadlineMilestones';
 import WishScheduleEditor from '../components/WishScheduleEditor';
 import SavingsCalendar from '../components/SavingsCalendar';
-import { resolveDailyContext } from '../utils/internship';
+import { internshipDisplayName, resolveDailyContext } from '../utils/internship';
 import { useLifeCalendar } from '../hooks/useLifeCalendar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -345,7 +345,8 @@ export default function WishesPage() {
           ? `${item.days}天 × ¥${formatCurrency(item.dailyRate)}/天`
           : `税前 ¥${formatCurrency(item.grossAmount)}`;
         const tax = item.taxAmount > 0.005 ? ` − 扣税 ¥${formatCurrency(item.taxAmount)}` : '';
-        return `${item.name}：${calculation}${tax} = ¥${formatCurrency(item.amount)}`;
+        const name = item.kind === 'intern' ? internshipDisplayName(item.name) : item.name;
+        return `${name}：${calculation}${tax} = ¥${formatCurrency(item.amount)}`;
       })
       : ['暂无计入收入']),
   ].join('\n');

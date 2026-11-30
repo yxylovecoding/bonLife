@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { AppConfig, InternshipPeriod, InternshipProfile, InternshipRules, SceneCity } from '../models/types';
 import { useConfigStore } from '../stores/configStore';
 import { usePrefsStore } from '../stores/prefsStore';
-import { BEIJING, GUANGZHOU, DEFAULT_INTERNSHIP_RULES, internshipStart, migratedProfiles, periodOverlap, periodReady, rulesError, shiftDay, showsCompanyPayrollCutoff } from '../utils/internship';
+import { BEIJING, GUANGZHOU, DEFAULT_INTERNSHIP_RULES, internshipDisplayName, internshipStart, migratedProfiles, periodOverlap, periodReady, rulesError, shiftDay, showsCompanyPayrollCutoff } from '../utils/internship';
 import { TAX_RULE_PRESETS, calculateIncomeTax } from '../utils/tax';
 import SceneCityFields from './SceneCityFields';
 import { fetchBonCvInternships, type BonCvInternship } from '../utils/bonCv';
@@ -108,16 +108,16 @@ export function InternshipPeriods({ config, onChange }: { config: AppConfig; onC
         return <button type="button" key={entry.id} disabled={Boolean(imported)} style={{ ...button, display: 'block', width: '100%', textAlign: 'left', marginTop: 6, opacity: imported ? 0.6 : 1 }} onClick={() => {
           const result = prepareBonCvInternship(entry, config);
           begin(result.period); setNewProfile(result.newProfile ?? null);
-        }}>{entry.company || '公司未填写'}{imported ? ' · 已导入' : ''}<br /><span style={{ color: '#5f6368', fontSize: 11 }}>{entry.startDate || '开始日期未填写'} — {entry.endDate || '结束日期未填写'}</span></button>;
+        }}>{internshipDisplayName(entry.company) || '公司未填写'}{imported ? ' · 已导入' : ''}<br /><span style={{ color: '#5f6368', fontSize: 11 }}>{entry.startDate || '开始日期未填写'} — {entry.endDate || '结束日期未填写'}</span></button>;
       })}
     </div>}
-    {periods.map(p => <button type="button" key={p.id} style={{ ...button, display: 'block', width: '100%', textAlign: 'left', marginTop: 6 }} onClick={() => begin(p)}>{cityLabel(p.city) || '城市未设置'} · {p.profileName || '公司未设置'}<br /><span style={{ fontSize: 11, color: '#5f6368' }}>{p.startDate || '开始日期'} — {p.endDate || '结束日期'}{!periodReady(p) ? ' · 草稿' : ''}</span></button>)}
+    {periods.map(p => <button type="button" key={p.id} style={{ ...button, display: 'block', width: '100%', textAlign: 'left', marginTop: 6 }} onClick={() => begin(p)}>{cityLabel(p.city) || '城市未设置'} · {internshipDisplayName(p.profileName) || '公司未设置'}<br /><span style={{ fontSize: 11, color: '#5f6368' }}>{p.startDate || '开始日期'} — {p.endDate || '结束日期'}{!periodReady(p) ? ' · 草稿' : ''}</span></button>)}
     {editing && <div className="inline-editor" style={{ marginTop: 8, border: '1px solid #dadce0', borderRadius: 10, padding: 10 }}>
       <div className="inline-editor-body">
-      <div style={{ fontSize: 11, color: '#5f6368', marginBottom: 6 }}>{editing.profileName} · v{editing.revision}</div>
+      <div style={{ fontSize: 11, color: '#5f6368', marginBottom: 6 }}>{internshipDisplayName(editing.profileName) || '公司未设置'} · v{editing.revision}</div>
       {editing.bonCvSource && <div style={{ fontSize: 11, color: '#5f6368', marginBottom: 6 }}>BonCV · {editing.bonCvSource.startDate || '开始日期未填写'} — {editing.bonCvSource.endDate || '结束日期未填写'}</div>}
       <Field label="公司模式"><select aria-label="实习公司模式" disabled={periods.some(p => p.id === editing.id && periodReady(p))} style={input} value={`${editing.profileId}:${editing.revision}`} onChange={e => { const p = editorProfiles.find(p => `${p.id}:${p.revision}` === e.target.value); if (p) setEditing({ ...editing, profileId: p.id, profileName: p.name, revision: p.revision, rules: structuredClone(p.rules) }); }}>
-        <option value="">选择公司</option>{editing.profileId && !editorProfiles.some(p => p.id === editing.profileId && p.revision === editing.revision) && <option value={`${editing.profileId}:${editing.revision}`}>{editing.profileName} · v{editing.revision}</option>}{editorProfiles.map(p => <option key={p.id} value={`${p.id}:${p.revision}`}>{p.name || '新公司'} · v{p.revision}</option>)}
+        <option value="">选择公司</option>{editing.profileId && !editorProfiles.some(p => p.id === editing.profileId && p.revision === editing.revision) && <option value={`${editing.profileId}:${editing.revision}`}>{internshipDisplayName(editing.profileName) || '公司未设置'} · v{editing.revision}</option>}{editorProfiles.map(p => <option key={p.id} value={`${p.id}:${p.revision}`}>{internshipDisplayName(p.name) || '新公司'} · v{p.revision}</option>)}
       </select></Field>
       {newProfile && editing.profileId === newProfile.id && <div style={{ marginTop: 8 }}>
         <Field label="公司名称"><input aria-label="导入公司名称" style={input} value={newProfile.name} onChange={e => { setNewProfile({ ...newProfile, name: e.target.value }); setEditing({ ...editing, profileName: e.target.value }); }} /></Field>
@@ -125,7 +125,7 @@ export function InternshipPeriods({ config, onChange }: { config: AppConfig; onC
       </div>}
       <div style={row}>{(['startDate', 'endDate'] as const).map((key, i) => <Field key={key} label={i ? '结束日期' : '开始日期'}><input aria-label={i ? '实习结束日期' : '实习开始日期'} type="date" style={input} value={editing[key]} onChange={e => setEditing({ ...editing, [key]: e.target.value })} /></Field>)}</div>
       <CityPicker city={editing.city} onChange={city => setEditing({ ...editing, city })} />
-      {periods.some(p => p.id === editing.id && periodReady(p)) && <details style={{ fontSize: 12, marginBottom: 8 }}><summary>从指定日期切换公司</summary><div style={row}><input aria-label="切换生效日期" type="date" style={input} value={switchDate} onChange={e => setSwitchDate(e.target.value)} /><select aria-label="切换到公司" style={input} value={switchProfile} onChange={e => setSwitchProfile(e.target.value)}><option value="">选择公司</option>{profiles.map(p => <option key={p.id} value={p.id}>{p.name} · v{p.revision}</option>)}</select></div><button type="button" style={{ ...button, marginTop: 8 }} onClick={applySwitch}>切换</button></details>}
+      {periods.some(p => p.id === editing.id && periodReady(p)) && <details style={{ fontSize: 12, marginBottom: 8 }}><summary>从指定日期切换公司</summary><div style={row}><input aria-label="切换生效日期" type="date" style={input} value={switchDate} onChange={e => setSwitchDate(e.target.value)} /><select aria-label="切换到公司" style={input} value={switchProfile} onChange={e => setSwitchProfile(e.target.value)}><option value="">选择公司</option>{profiles.map(p => <option key={p.id} value={p.id}>{internshipDisplayName(p.name) || '新公司'} · v{p.revision}</option>)}</select></div><button type="button" style={{ ...button, marginTop: 8 }} onClick={applySwitch}>切换</button></details>}
       {error && <div role="alert" style={{ color: '#c5221f', fontSize: 12, marginBottom: 8 }}>{error}</div>}
       </div>
       <div className="inline-editor-actions" style={{ display: 'flex', gap: 6 }}><button type="button" style={button} onClick={() => {
@@ -149,7 +149,7 @@ export default function InternshipSettings() {
   const [draft, setDraft] = useState<InternshipProfile | null>(null), [error, setError] = useState('');
   return <div style={{ marginBottom: 12, borderBottom: '1px solid #e8eaed', paddingBottom: 12 }}>
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><strong style={{ fontSize: 13 }}>公司模式</strong><button style={button} type="button" onClick={() => { setDraft({ id: uid(), name: '', revision: 1, rules: { ...DEFAULT_INTERNSHIP_RULES } }); setError(''); }}>＋公司</button></div>
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>{profiles.map(p => <button key={p.id} type="button" style={button} onClick={() => { setDraft(structuredClone({ ...p, showPayrollCutoffMarkers: showsCompanyPayrollCutoff(p, legacyCutoffPreference) })); setError(''); }}>{p.name} · v{p.revision}{rulesError(p.rules) ? ' · 草稿' : ''}</button>)}</div>
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>{profiles.map(p => <button key={p.id} type="button" style={button} onClick={() => { setDraft(structuredClone({ ...p, showPayrollCutoffMarkers: showsCompanyPayrollCutoff(p, legacyCutoffPreference) })); setError(''); }}>{internshipDisplayName(p.name) || '新公司'} · v{p.revision}{rulesError(p.rules) ? ' · 草稿' : ''}</button>)}</div>
     {draft && <div className="inline-editor" style={{ marginTop: 8 }}>
       <div className="inline-editor-body">
       <Field label="公司名称"><input aria-label="公司名称" style={input} value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></Field>

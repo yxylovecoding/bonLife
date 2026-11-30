@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfig, InternshipPeriod, InternshipRules } from '../models/types';
-import { BEIJING, GUANGZHOU, DEFAULT_INTERNSHIP_RULES, dateRange, migratedProfiles, normalizeDayOverrides, periodOverlap, periodReady, resolveDailyContext, resolvedTagMap } from './internship';
+import { BEIJING, GUANGZHOU, DEFAULT_INTERNSHIP_RULES, dateRange, internshipDisplayName, migratedProfiles, normalizeDayOverrides, periodOverlap, periodReady, resolveDailyContext, resolvedTagMap } from './internship';
 import { internshipPayrolls, internshipPayrollsPaidInMonth, internshipSchedule } from './internshipPayroll';
-import { resolveAllIncomeForMonth, resolveIncomeForMonth } from './payroll';
+import { isSupersededLegacyInternIncome, resolveAllIncomeForMonth, resolveIncomeForMonth, salaryIncomeLabel } from './payroll';
 import { calculateWishInternPlan, type WishInternPlanOptions } from './wishInternPlan';
 import { chooseInternDays } from './datedWishInternPlan';
 import { calculateWishMilestonePlan } from './wishMilestonePlan';
@@ -210,5 +210,50 @@ describe('城市生活费与同步兼容', () => {
     const remote = { config: { internshipPeriods: [period, { ...period, id: 'second', startDate: '2026-11-01', endDate: '2026-11-30' }] }, dayOverrides: { '2026-10-25': { city: BEIJING } } };
     const merged = mergeSyncValue(base, local, remote) as typeof remote;
     expect(merged.config.internshipPeriods).toHaveLength(2); expect(Object.keys(merged.dayOverrides)).toHaveLength(2);
+  });
+});
+
+describe('薪资区实习显示', () => {
+  const legacy = { id: 'old', name: '实习', amount: 0, payDay: 1, dailyRate: 500, tagKind: 'intern' as const, isActive: true };
+
+  it('字节和腾讯使用完整显示名，其他公司保持原名', () => {
+    for (const name of ['实习', '字节', '字节模式', '字节跳动', 'ByteDance', '当前公司']) expect(internshipDisplayName(name)).toBe('字节实习');
+    for (const name of ['腾讯', 'Tencent', '腾讯实习']) expect(internshipDisplayName(name)).toBe('腾讯实习');
+    expect(internshipDisplayName('广州公司')).toBe('广州公司');
+    expect(internshipDisplayName('字节合作公司')).toBe('字节合作公司');
+  });
+
+  it('实习段开始后零金额旧日薪不再列入薪资，公司工资金额不变', () => {
+    const tags = resolvedTagMap({}, context);
+    const income = resolveAllIncomeForMonth([legacy], 2026, 10, tags, {}, context);
+    const oldRow = income.find(item => item.id === 'old');
+    const company = income.find(item => item.internshipPayroll);
+    expect(oldRow).toMatchObject({ grossAmount: 0, resolvedAmount: 0, name: '实习' });
+    expect(company?.resolvedAmount).toBe(500);
+    expect(isSupersededLegacyInternIncome(oldRow!, true)).toBe(true);
+    expect(isSupersededLegacyInternIncome(oldRow!, false)).toBe(false);
+    expect(isSupersededLegacyInternIncome(company!, true)).toBe(false);
+    expect(salaryIncomeLabel(oldRow!)).toBe('字节实习');
+    expect(salaryIncomeLabel({ ...company!, name: '腾讯' })).toBe('腾讯实习');
+    expect(salaryIncomeLabel({ ...company!, name: '广州公司' })).toBe('广州公司');
+    const listed = income.filter(item => item.isActive && !isSupersededLegacyInternIncome(item, true));
+    expect(listed.map(item => item.id)).toEqual([company!.id]);
+    expect(listed.reduce((sum, item) => sum + item.resolvedAmount, 0)).toBe(income.reduce((sum, item) => sum + item.resolvedAmount, 0));
+  });
+
+  it('2026年1月的零天旧日薪对应后月29号、截止1/23', () => {
+    const row = resolveIncomeForMonth(legacy, 2027, 0, {}, {});
+    expect(row.payrollCycle).toMatchObject({ payDate: '2027-01-29', cutoffDate: '2027-01-23', internDays: 0, effectiveAmount: 0 });
+    expect(row).toMatchObject({ name: '实习', resolvedAmount: 0, grossAmount: 0, dailyRate: 500 });
+    expect(isSupersededLegacyInternIncome(row, true)).toBe(true);
+  });
+
+  it('旧日薪仍有出勤时继续列入，停用项不进入薪资', () => {
+    const early = resolveIncomeForMonth(legacy, 2026, 9, { '2026-10-10': 'intern' }, {});
+    const listed = (item: typeof early) => item.isActive && !isSupersededLegacyInternIncome(item, true);
+    expect(early.grossAmount).toBe(500);
+    expect(listed(early)).toBe(true);
+    expect(listed({ ...early, isActive: false })).toBe(false);
+    expect(salaryIncomeLabel(early)).toBe('字节实习');
   });
 });

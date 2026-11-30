@@ -1,8 +1,8 @@
 import { useId, useState, type ReactNode } from 'react';
 import type { AppConfig } from '../models/types';
-import { internshipStart, migratedProfiles, periodReady } from '../utils/internship';
+import { internshipDisplayName, internshipStart, migratedProfiles, periodReady } from '../utils/internship';
 import { cityLabel } from '../utils/sceneCities';
-import { dateLabel, daysUntilDate, type ResolvedIncomeItem } from '../utils/payroll';
+import { dateLabel, daysUntilDate, isSupersededLegacyInternIncome, type ResolvedIncomeItem } from '../utils/payroll';
 import { formatCurrency } from './CurrencyDisplay';
 
 interface Props {
@@ -20,18 +20,21 @@ export default function InternshipIncomeCard({ config, incomes, today, holidayWa
   const periods = config.internshipPeriods ?? [];
   const profiles = migratedProfiles(config);
   const started = internshipStart(config);
-  const visibleIncomes = incomes.filter(item => item.internshipPayroll || !started || item.grossAmount > 0);
-  const companyNames = [...new Set(profiles.map(p => p.name))].join(' · ');
+  const visibleIncomes = incomes.filter(item => !isSupersededLegacyInternIncome(item, Boolean(started)));
+  const companyNames = [...new Set(profiles.map(p => internshipDisplayName(p.name)).filter(Boolean))].join(' · ');
   return <section aria-label="实习收入" style={{ background: '#f8f9fa', border: '1px solid #e0e0e0', borderRadius: 12, padding: '10px 12px', marginBottom: 8 }}>
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
       <strong style={{ fontSize: 13 }}>实习</strong>
       <button type="button" aria-expanded={expanded} aria-controls={settingsId} onClick={() => setExpanded(value => !value)} style={{ border: 0, background: 'transparent', color: '#1a73e8', fontSize: 12, cursor: 'pointer', padding: '3px 0 3px 10px' }}>{expanded ? '收起设置' : '设置'}</button>
     </div>
     {!expanded && <>
-      {periods.length > 0 ? periods.map(period => <button key={period.id} type="button" onClick={() => setExpanded(true)} aria-label={`编辑实习：${period.profileName || '公司未设置'}`} style={{ display: 'block', width: '100%', textAlign: 'left', border: 0, padding: '6px 0', background: 'transparent', cursor: 'pointer', color: '#5f6368', fontSize: 11, lineHeight: 1.65 }}>
-        <span style={{ color: '#202124', fontSize: 12 }}>{period.profileName || '公司未设置'} · {cityLabel(period.city) || '城市未设置'}</span>
+      {periods.length > 0 ? periods.map(period => {
+        const periodName = internshipDisplayName(period.profileName) || '公司未设置';
+        return <button key={period.id} type="button" onClick={() => setExpanded(true)} aria-label={`编辑实习：${periodName}`} style={{ display: 'block', width: '100%', textAlign: 'left', border: 0, padding: '6px 0', background: 'transparent', cursor: 'pointer', color: '#5f6368', fontSize: 11, lineHeight: 1.65 }}>
+        <span style={{ color: '#202124', fontSize: 12 }}>{periodName} · {cityLabel(period.city) || '城市未设置'}</span>
         <br />{period.startDate || '开始日期'} — {period.endDate || '结束日期'}{!periodReady(period) ? ' · 草稿' : ''}
-      </button>) : companyNames ? <div style={{ color: '#5f6368', fontSize: 12, marginTop: 4 }}>{companyNames}</div> : null}
+      </button>;
+      }) : companyNames ? <div style={{ color: '#5f6368', fontSize: 12, marginTop: 4 }}>{companyNames}</div> : null}
     </>}
     {visibleIncomes.map(item => {
       const payroll = item.internshipPayroll;
@@ -41,7 +44,7 @@ export default function InternshipIncomeCard({ config, incomes, today, holidayWa
       const isMonthly = payroll?.rules.salaryKind === 'monthly';
       const cutoff = payroll?.endDate ?? item.payrollCycle?.cutoffDate;
       return <div key={item.id} style={{ paddingTop: 7, paddingBottom: 3, opacity: item.isActive ? 1 : 0.55 }}>
-        {visibleIncomes.length > 1 && <div style={{ fontSize: 11, color: '#5f6368', marginBottom: 3 }}>{payroll?.name ?? profiles.find(p => p.legacyIncomeId === item.id)?.name ?? item.name}</div>}
+        {visibleIncomes.length > 1 && <div style={{ fontSize: 11, color: '#5f6368', marginBottom: 3 }}>{internshipDisplayName(payroll?.name ?? profiles.find(p => p.legacyIncomeId === item.id)?.name ?? item.name)}</div>}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: '4px 12px' }}>
           <span style={{ fontSize: 12, color: '#5f6368' }}>{rate !== undefined && rate !== null ? `¥${rate.toLocaleString('zh-CN')}/${isMonthly ? '月' : '天'} · ` : ''}{item.resolvedDayCount ?? 0} 天</span>
           <span style={{ fontSize: 11, color: '#5f6368' }}>到手 <strong style={{ color: '#0d9488', fontSize: 16, fontVariantNumeric: 'tabular-nums' }}>¥{formatCurrency(item.resolvedAmount)}</strong></span>
