@@ -2,7 +2,7 @@ import { resolvePayDay } from '../calculations/budget';
 import type { IncomeItem, TagKind } from '../models/types';
 import type { HolidayDataByYear } from './holidays';
 import { calculateIncomeTax } from './tax';
-import { internshipStart, migratedProfiles, showsCompanyPayrollCutoff, type InternshipContext } from './internship';
+import { internshipDisplayName, internshipStart, migratedProfiles, showsCompanyPayrollCutoff, type InternshipContext } from './internship';
 import { internshipCutoffDates, internshipPayrollsPaidInMonth, type InternshipPayroll } from './internshipPayroll';
 
 export interface InternPayrollCycle {
@@ -177,6 +177,15 @@ export function daysUntilDate(targetDate: string, fromDate: Date) {
   const end = parseDateKey(targetDate);
   const diff = end.getTime() - start.getTime();
   return Math.round(diff / 86400000);
+}
+
+export function salaryIncomeLabel(item: Pick<ResolvedIncomeItem, 'name' | 'isInternPayroll'>): string {
+  return item.isInternPayroll ? internshipDisplayName(item.name) : item.name;
+}
+
+/** Legacy daily-rate rows stay in the payroll math. Once a dated internship has started, a zero-amount leftover is not a salary line. */
+export function isSupersededLegacyInternIncome(item: Pick<ResolvedIncomeItem, 'isInternPayroll' | 'internshipPayroll' | 'grossAmount'>, internshipStarted: boolean): boolean {
+  return internshipStarted && item.isInternPayroll && !item.internshipPayroll && item.grossAmount <= 0;
 }
 
 export function resolveAllIncomeForMonth(

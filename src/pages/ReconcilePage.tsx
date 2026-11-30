@@ -1,4 +1,4 @@
-import { resolveDailyContext } from '../utils/internship';
+import { internshipStart, resolveDailyContext } from '../utils/internship';
 import { InternshipPeriods } from '../components/InternshipSettings';
 import { dailyLivingAmount } from '../utils/cityLiving';
 import { useLifeCalendar } from '../hooks/useLifeCalendar';
@@ -29,7 +29,7 @@ import type { AccountSnapshot, AppConfig, DailyTag, InvestAllocTargets, InvestHo
 import { useHolidayYears } from '../utils/holidays';
 import { normalizeDecimalPunctuation, sanitizeDecimalNumberInput } from '../utils/numberInput';
 import { tryEvalFormula } from '../utils/formula';
-import { dateLabel, formatDateKey, resolveAllIncomeForMonth, type ResolvedIncomeItem } from '../utils/payroll';
+import { dateLabel, formatDateKey, isSupersededLegacyInternIncome, resolveAllIncomeForMonth, salaryIncomeLabel, type ResolvedIncomeItem } from '../utils/payroll';
 import {
   migrateLegacyInvestPositionItems,
   summarizeInvestPositionItems,
@@ -1384,8 +1384,10 @@ export default function ReconcilePage() {
 
   const todayDate = today.getDate();
   const payDateDay = (item: ResolvedIncomeItem) => Number(item.resolvedPayDate.slice(8, 10));
-  const internIncomeLast = (a: ResolvedIncomeItem, b: ResolvedIncomeItem) =>
-    Number(a.isInternPayroll) - Number(b.isInternPayroll);
+  const internshipStarted = Boolean(internshipStart(internship.config));
+  const salaryIncomeItems = (items: ResolvedIncomeItem[]) => items
+    .filter(item => item.isActive && !isSupersededLegacyInternIncome(item, internshipStarted))
+    .sort((a, b) => Number(a.isInternPayroll) - Number(b.isInternPayroll));
   const makeIncomeNote = (item: ResolvedIncomeItem, status: 'upcoming' | 'received' | 'next' | 'following') => {
     const baseLabel = status === 'received'
       ? `${payDateDay(item)}号已发`
@@ -1480,12 +1482,12 @@ export default function ReconcilePage() {
     monthly: {
       income: [
         { icon: '🏦', label: '生活账户余额', amount: current.accounts.livingBank ?? 0, note: '当前余额' },
-        ...currentResolvedIncomeItems.filter((item) => item.isActive).sort(internIncomeLast).map((item) => {
+        ...salaryIncomeItems(currentResolvedIncomeItems).map((item) => {
           const received = payDateDay(item) <= todayDate;
           return {
             isIncome: true,
             icon: received ? '✅' : '💰',
-            label: item.name,
+            label: salaryIncomeLabel(item),
             amount: received ? 0 : item.resolvedAmount,
             note: makeIncomeNote(item, received ? 'received' : 'upcoming'),
           };
@@ -1497,10 +1499,10 @@ export default function ReconcilePage() {
       ],
     },
     beyond: {
-      income: nextResolvedIncomeItems.filter((item) => item.isActive).sort(internIncomeLast).map((item) => ({
+      income: salaryIncomeItems(nextResolvedIncomeItems).map((item) => ({
         isIncome: true,
         icon: '💰',
-        label: item.name,
+        label: salaryIncomeLabel(item),
         amount: item.resolvedAmount,
         note: makeIncomeNote(item, 'next'),
       })),
@@ -1510,10 +1512,10 @@ export default function ReconcilePage() {
       ],
     },
     following: {
-      income: followingResolvedIncomeItems.filter(item => item.isActive).sort(internIncomeLast).map(item => ({
+      income: salaryIncomeItems(followingResolvedIncomeItems).map(item => ({
         isIncome: true,
         icon: '💰',
-        label: item.name,
+        label: salaryIncomeLabel(item),
         amount: item.resolvedAmount,
         note: makeIncomeNote(item, 'following'),
       })),
