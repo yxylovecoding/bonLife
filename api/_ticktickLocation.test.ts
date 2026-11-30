@@ -5,7 +5,7 @@ import { LOCATION_HIDDEN_KEY, syncTickTickLocationVisibility } from './_ticktick
 import { planTickTickDay } from './_ticktickDailyPlan';
 import { exerciseTarget } from './_ticktickExercise';
 import { chooseLaundryDay } from './_ticktickLaundry';
-import { routineTaskDate, separateTickTickSprays, syncTickTickAlwaysToday, syncTickTickRoutines,
+import { fixedRepeatWeekdays, routineTaskDate, separateTickTickSprays, syncTickTickAlwaysToday, syncTickTickRoutines,
   type TickTickApi, type TickTickTask } from './_ticktickTrips';
 
 const { data } = vi.hoisted(() => ({ data: new Map<string, unknown>() }));
@@ -232,6 +232,41 @@ describe('地点匹配与日期规则分离', () => {
       availability: { startDate: today, endDate: '2026-11-02', events: [] } };
     const forecast = { fetchedAt: now.toISOString(), days: { [today]: sunny, [tomorrow]: sunny, [later]: sunny, '2026-10-31': sunny } };
     expect(chooseLaundryDay(task('wash'), today, options, () => forecast)).toBe(tomorrow);
+  });
+  it('固定星期重复只落到最近的适用星期几，不留在其他适用日，也不跳过更近的一天', async () => {
+    const repeatFlag = 'RRULE:FREQ=WEEKLY;WKST=MO;INTERVAL=1;BYDAY=TH';
+    const meetingDay = {
+      '2026-11-26': 'travel', '2026-11-30': 'intern', '2026-12-03': 'intern', '2026-12-10': 'intern',
+    } as const;
+    const state = {
+      locationTags: ['广州', '班', '旅'], tagMap: meetingDay,
+      cityMap: { '2026-11-30': GUANGZHOU, '2026-12-03': GUANGZHOU, '2026-12-10': GUANGZHOU },
+      workingMap: { '2026-11-26': false, '2026-11-30': true, '2026-12-03': true, '2026-12-10': true },
+      livingKindMap: { '2026-11-26': 'travel' as const, '2026-11-30': 'work' as const, '2026-12-03': 'work' as const, '2026-12-10': 'work' as const },
+    };
+    const meeting = task('6af5700087a40f1721f7e525', { title: '周会 ', tags: ['广州', '班'], repeatFlag,
+      isAllDay: false, timeZone: 'Asia/Shanghai', startDate: '2026-11-30T16:00:00+0800', dueDate: '2026-11-30T16:00:00+0800' });
+    expect(fixedRepeatWeekdays(repeatFlag)).toEqual([4]);
+    expect(fixedRepeatWeekdays('RRULE:FREQ=WEEKLY')).toBeNull();
+    expect(fixedRepeatWeekdays('RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA,SU')).toBeNull();
+    expect(nextTaskLocationDate(meeting, state, '2026-11-30')).toBe('2026-11-30');
+    expect(nextTaskLocationDate(meeting, state, '2026-11-30', fixedRepeatWeekdays(repeatFlag))).toBe('2026-12-03');
+    const laterOnly = { ...state, tagMap: { ...meetingDay, '2026-12-03': 'travel' },
+      workingMap: { ...state.workingMap, '2026-12-03': false }, cityMap: { '2026-11-30': GUANGZHOU, '2026-12-10': GUANGZHOU } };
+    expect(nextTaskLocationDate(meeting, laterOnly, '2026-11-30', [4])).toBe('2026-12-10');
+    const unconfirmed = { ...state, bonCalLocations: { '2026-12-03': { error: '地点读取失败' } } };
+    expect(nextTaskLocationDate(meeting, unconfirmed, '2026-11-30', [4])).toBeNull();
+    const f = fixture([meeting, { ...meeting, id: 'later', dueDate: '2026-12-10T16:00:00+0800', startDate: '2026-12-10T16:00:00+0800' }]);
+    await syncTickTickRoutines({ api: f.api, calendarState: state, today: '2026-11-30' });
+    expect(f.stored.get(meeting.id)).toMatchObject({ dueDate: '2026-12-03T16:00:00+0800', startDate: '2026-12-03T16:00:00+0800', repeatFlag });
+    expect(f.stored.get('later')).toMatchObject({ dueDate: '2026-12-03T16:00:00+0800', repeatFlag });
+    await syncTickTickRoutines({ api: f.api, calendarState: state, today: '2026-11-30' });
+    expect(f.update).toHaveBeenCalledTimes(2);
+    const pinned = task('pinned', { tags: ['always-today', '广州', '班'], repeatFlag, isAllDay: false,
+      dueDate: '2026-12-10T16:00:00+0800', startDate: '2026-12-10T16:00:00+0800' });
+    const fixed = fixture([pinned]);
+    await syncTickTickAlwaysToday(fixed.api, { tasks: [pinned], today: '2026-11-30', calendarState: state });
+    expect(fixed.stored.get('pinned')?.dueDate).toBe('2026-11-30T16:00:00+0800');
   });
   it('轻量 fixed-today 读取日历并按城市改到最近适用日，保留时刻与重复设置', async () => {
     data.set('app-config', config); data.set('calendar-tags', { tagMap: calendarState.tagMap });

@@ -36,7 +36,7 @@ import { syncTickTickTemplates } from './_ticktickTemplateSync.js';
 import { isElectricVehiclePickup, syncElectricVehiclePickup } from './_electricVehiclePickup.js';
 import { OUTLOOK_WRITE_KEY } from './_outlookWrite.js';
 import { TickTickOpenApiClient, decryptTickTickToken, readAllTickTickTasks, readConnectedTickTickTemplate,
-  syncTickTickAlwaysToday, isAlwaysTodayTask, isPastEyeDrop, routineTaskDate, routineTaskPayload, routineScenes, routineRecurrence, followsHairWash,
+  syncTickTickAlwaysToday, isAlwaysTodayTask, isPastEyeDrop, routineTaskDate, routineTaskPayload, routineScenes, routineRecurrence, fixedRepeatWeekdays, followsHairWash,
   calendarDateInTimeZone, matchCompletedOccurrences,
   nextRoutineSceneDate, separateTickTickSprays, sprayKind, buildTripSourcesFromSyncState, reconcileTickTickTrips, reconcileTickTickWishPreparations,
   getTickTickRoutineExcludedTaskIds, getTickTickRoutineTargetDates, type TickTickTask, type TickTickTemplate, type TickTickConnection, type TickTickTripSyncState } from './_ticktickTrips.js';
@@ -358,6 +358,19 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
             if (!visibility.locations) throw new Error('地点读取失败，保留当前排期');
             const recurrence = routineRecurrence(task.repeatFlag), original = routineTaskDate(tasks.find(t => t.id === task.id) ?? task);
             if (recurrence === 'unknown') continue;
+            const weekdays = fixedRepeatWeekdays(task.repeatFlag);
+            if (weekdays) {
+              // Location tags plus a fixed weekday land on the nearest such
+              // weekday. A matching Monday cannot keep, or skip, a Thursday.
+              const from = wasCompleted(task) ? plusDay(today) : today;
+              const date = nextTaskLocationDate(task, calendarState, from, weekdays);
+              if (date === today && overBudget?.has(task.id)) {
+                draft.protect('daily-plan', [task.id]);
+                sceneTodayOverBudget.add(task.id);
+              }
+              if (date && date !== routineTaskDate(task)) await branch.api.updateTask(task.id, routineTaskPayload(task, date));
+              continue;
+            }
             if (original && original > today && taskLocationAllowed(task, calendarState, original)) continue;
             if (recurrence === 'long' && original && original <= today
               && (routineScenes(task, calendarState).some(scene => scene !== 'home') || taskCityTags(task, calendarState).length > 0)
@@ -575,7 +588,7 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
             const resolved = separateTickTickSprays({ tasks: values, dates, history: state.history, calendarState, today, now,
               excludedTaskIds: excluded, movableTaskIds: movable,
               nextEligibleDate: (task, from) => allowed('scene-date') || allowed('scene-eligibility')
-                ? nextTaskLocationDate(task, calendarState, from) : from });
+                ? nextTaskLocationDate(task, calendarState, from, fixedRepeatWeekdays(task.repeatFlag)) : from });
             for (const [id, date] of dates) await branch.api.updateTask(id, routineTaskPayload(values.find(t => t.id === id)!, date));
             const changes = branch.accept();
             Object.assign(sprayResult, changes, { matched: resolved.size });

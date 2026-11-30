@@ -681,10 +681,10 @@ describe('地点标签排期', () => {
       { repeatFlag: 'RRULE:FREQ=DAILY;INTERVAL=2', nextDate: '2026-09-08' },
       { repeatFlag: 'RRULE:FREQ=DAILY;INTERVAL=7', nextDate: '2026-09-13' },
       { repeatFlag: 'RRULE:FREQ=WEEKLY', nextDate: '2026-09-13' },
-      { repeatFlag: 'RRULE:FREQ=WEEKLY;BYDAY=MO,FR', nextDate: '2026-09-07' },
+      { repeatFlag: 'RRULE:FREQ=WEEKLY;BYDAY=MO,FR', nextDate: '2026-09-07', landed: '2026-09-07' },
       { repeatFlag: 'RRULE:FREQ=MONTHLY;BYMONTHDAY=6', nextDate: '2026-10-06' },
       { repeatFlag: 'RRULE:FREQ=YEARLY;BYMONTH=9;BYMONTHDAY=6', nextDate: '2027-09-06' },
-      { repeatFlag: 'RRULE:FREQ=DAILY;BYDAY=MO,WE,FR', nextDate: '2026-09-07' },
+      { repeatFlag: 'RRULE:FREQ=DAILY;BYDAY=MO,WE,FR', nextDate: '2026-09-07', landed: '2026-09-07' },
       { repeatFlag: 'RRULE:FREQ=DAILY;BYMONTHDAY=15', nextDate: '2026-09-15' },
     ];
     const scenes = [
@@ -693,8 +693,8 @@ describe('地点标签排期', () => {
     ];
 
     it.each(scenes.flatMap((scene) => rules.map((rule) => ({ ...scene, ...rule }))))(
-      '$tag 的 $repeatFlag 已到期且离开时移到后续场景首日，进入并完成后恢复原周期',
-      async ({ tag, away, current, following, repeatFlag, nextDate }) => {
+      '$tag 的 $repeatFlag 已到期且离开时移到后续适用日，进入并完成后恢复原周期',
+      async ({ tag, away, current, following, repeatFlag, nextDate, landed = '2026-09-06' }) => {
         const task = recurringTask([tag], { repeatFlag,
           startDate: '2026-09-01T09:00:00+0800', dueDate: '2026-09-01T18:00:00+0800' });
         const api = apiWithTasks([task]);
@@ -705,8 +705,8 @@ describe('地点标签排期', () => {
         await expect(syncTickTickRoutines({ api, calendarState, today: '2026-09-04' }))
           .resolves.toMatchObject({ updatedRoutineTasks: 1 });
         expect(api.tasks.get('todo')).toEqual({
-          ...task, startDate: '2026-09-06T09:00:00+0800', dueDate: '2026-09-06T18:00:00+0800',
-          items: [{ ...task.items![0], startDate: '2026-09-06T10:00:00+0800' }, ...task.items!.slice(1)],
+          ...task, startDate: `${landed}T09:00:00+0800`, dueDate: `${landed}T18:00:00+0800`,
+          items: [{ ...task.items![0], startDate: `${landed}T10:00:00+0800` }, ...task.items!.slice(1)],
         });
         for (const today of ['2026-09-04', '2026-09-05', '2026-09-06']) {
           await expect(syncTickTickRoutines({ api, calendarState, today }))

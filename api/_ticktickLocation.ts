@@ -96,16 +96,23 @@ function matchesLocation(index: LocationIndex, date: string, scenes: string[], c
   return !cities.length || Boolean(day?.city && cities.includes(day.city));
 }
 
-export function nextTaskLocationDate(task: TickTickTask, state: unknown, from: string): string | null {
-  return findDate(task, indexFor(state), from);
+const calendarWeekday = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
+
+export function nextTaskLocationDate(task: TickTickTask, state: unknown, from: string, weekdays?: readonly number[] | null): string | null {
+  return findDate(task, indexFor(state), from, weekdays);
 }
-function findDate(task: TickTickTask, index: LocationIndex, from: string): string | null {
+function findDate(task: TickTickTask, index: LocationIndex, from: string, weekdays?: readonly number[] | null): string | null {
   const { scenes, cities } = constraints(task, index);
   if (!scenes.length && !cities.length) return from;
+  // A fixed weekday is not a candidate on any other day, even when that day
+  // is unconfirmed. Only a matching weekday can stop the search.
+  const allowed = weekdays?.length ? new Set(weekdays) : null;
   let low = 0, high = index.dates.length;
   while (low < high) { const middle = (low + high) >>> 1; if (index.dates[middle] < from) low = middle + 1; else high = middle; }
   for (let i = low; i < index.dates.length; i++) {
-    const date = index.dates[i], day = index.days.get(date);
+    const date = index.dates[i];
+    if (allowed && !allowed.has(calendarWeekday(date))) continue;
+    const day = index.days.get(date);
     // Do not move a task past an unconfirmed potentially eligible day. Known
     // incompatible scenes can still be skipped without needing their city.
     const scene = matchesScene(day, scenes);
@@ -117,5 +124,5 @@ function findDate(task: TickTickTask, index: LocationIndex, from: string): strin
 }
 export function createTaskLocationDateFinder(state: unknown) {
   const index = buildIndex(state);
-  return (task: TickTickTask, from: string) => findDate(task, index, from);
+  return (task: TickTickTask, from: string, weekdays?: readonly number[] | null) => findDate(task, index, from, weekdays);
 }
