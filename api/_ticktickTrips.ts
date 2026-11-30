@@ -555,7 +555,8 @@ export function getTickTickRoutineTargetDates(calendarState: unknown, today: str
 // Keep the per-run snapshot index and the active rule's existing precedence.
 export function createRoutineSceneDateFinder(calendarState: unknown) {
   const find = createTaskLocationDateFinder(calendarState);
-  return (task: TickTickTask, from: string): string | null => routineLocationApplies() ? find(task, from) : from;
+  return (task: TickTickTask, from: string): string | null => routineLocationApplies()
+    ? find(task, from, fixedRepeatWeekdays(task.repeatFlag)) : from;
 }
 
 function routineLocationApplies(): boolean {
@@ -586,6 +587,24 @@ const ROUTINE_REPEAT_PARTS = new Set([
   'BYWEEKNO', 'BYMONTH', 'BYSETPOS', 'BYHOUR', 'BYMINUTE', 'BYSECOND',
 ]);
 const ROUTINE_WEEKDAYS = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+const WEEKDAY_INDEX: Record<string, number> = { SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6 };
+
+// BYDAY lists the weekdays a repeat may occupy. All seven days, a missing
+// BYDAY, or a rule this scheduler cannot read impose no extra weekday limit.
+export function fixedRepeatWeekdays(repeatFlag: string | undefined): number[] | null {
+  if (!repeatFlag?.trim() || routineRecurrence(repeatFlag) === 'unknown') return null;
+  const rule = repeatFlag.trim().toUpperCase().replace(/^RRULE:/, '');
+  const byday = rule.split(';').map(part => part.split('=')).find(([key]) => key === 'BYDAY')?.[1];
+  if (!byday) return null;
+  const days = new Set<number>();
+  for (const token of byday.split(',')) {
+    const code = token.replace(/^[+-]?\d+/, '');
+    const index = WEEKDAY_INDEX[code];
+    if (index === undefined) return null;
+    days.add(index);
+  }
+  return days.size > 0 && days.size < 7 ? [...days].sort((a, b) => a - b) : null;
+}
 
 export function routineRecurrence(repeatFlag: string | undefined): 'none' | 'daily' | 'long' | 'unknown' {
   if (!repeatFlag?.trim()) return 'none';
@@ -865,7 +884,8 @@ export async function readRoutineCalendarState(api?: TickTickApi): Promise<unkno
 }
 
 export function nextRoutineSceneDate(task: TickTickTask, calendarState: unknown, from: string): string | null {
-  return routineLocationApplies() ? nextTaskLocationDate(task, calendarState, from) : from;
+  return routineLocationApplies()
+    ? nextTaskLocationDate(task, calendarState, from, fixedRepeatWeekdays(task.repeatFlag)) : from;
 }
 
 // A candidate day only needs its own location. Looking up the next location date
@@ -998,6 +1018,14 @@ export async function syncTickTickRoutines(options: {
     if (followsHairWash(task)) return false;
     if (recurrence === 'unknown') return false;
     if (recurrence !== 'long') return true;
+    const weekdays = fixedRepeatWeekdays(task.repeatFlag);
+    // A weekday-fixed repeat is aligned only when its date is already the
+    // nearest matching weekday. Matching today on another weekday does not count.
+    if (weekdays) {
+      if (!(currentScene !== null || taskCityTags(task, calendarState).length > 0)) return false;
+      const nearest = nextTaskLocationDate(task, calendarState, today, weekdays);
+      return Boolean(nearest) && routineTaskDate(task) !== nearest;
+    }
     // Preserve a long recurrence when its scheduled day is applicable. An overdue
     // occurrence may stay put while today's location applies, without realigning items.
     const original = routineTaskDate(task);
@@ -1032,8 +1060,10 @@ export async function syncTickTickRoutines(options: {
     const completedThisOccurrence = Boolean(task.repeatFlag) && wasCompleted(task);
     const original = routineTaskDate(task);
     const from = completedThisOccurrence ? addCalendarDays(today, 1) : today;
-    const taskTargetDate = nextRoutineSceneDate(task, calendarState,
-      original && original > from ? original : from);
+    // Fixed weekdays search from today so an earlier matching weekday is not
+    // skipped in favor of a later scheduled date.
+    const lower = fixedRepeatWeekdays(task.repeatFlag) ? from : original && original > from ? original : from;
+    const taskTargetDate = nextRoutineSceneDate(task, calendarState, lower);
     if (!taskTargetDate) continue;
     targetDates.set(task.id, taskTargetDate);
   }

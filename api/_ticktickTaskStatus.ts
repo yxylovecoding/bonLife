@@ -2,7 +2,7 @@ import { collectCompleted } from './_ticktickCompleted.js';
 import { readAbandonedTodayTaskIds } from './_ticktickAbandoned.js';
 import { nextTaskLocationDate } from './_ticktickLocation.js';
 import { readTickTickLocationTags } from './_ticktickLocationTags.js';
-import { calendarDateInTimeZone, isAlwaysTodayTask, matchCompletedOccurrences,
+import { calendarDateInTimeZone, fixedRepeatWeekdays, isAlwaysTodayTask, matchCompletedOccurrences,
   readAllTickTickTasks, type TickTickApi, type TickTickTask } from './_ticktickTrips.js';
 
 // Read-only inspection of a named task. Never return notes, checklist contents,
@@ -37,5 +37,7 @@ export async function inspectTickTickTaskDate(api: TickTickApi, title: string, c
     && calendarDateInTimeZone(task.completedTime, 'Asia/Shanghai') === today));
   return { today, tasks: current.map((task, i) => ({ snapshot: dateFields(matches[i]), current: dateFields(task),
     alwaysToday: isAlwaysTodayTask(task), completedToday: wasCompleted(task), abandonedToday: abandoned.has(task.id),
-    nextSceneDate: nextTaskLocationDate(task, calendarState, today) })) };
+    nextSceneDate: nextTaskLocationDate(task, calendarState, wasCompleted(task)
+      ? new Date(Date.parse(`${today}T12:00:00Z`) + 86400000).toISOString().slice(0, 10) : today,
+      fixedRepeatWeekdays(task.repeatFlag)) })) };
 }

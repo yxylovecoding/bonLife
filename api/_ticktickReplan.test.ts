@@ -763,6 +763,25 @@ describe('日期优先级与失败传播', () => {
 });
 
 describe('小时轮换保留原业务边界', () => {
+  it.each(['full', 'hourly'] as const)('%s 固定周四的周会在周一地点适用时仍落到最近的周四', async scope => {
+    vi.setSystemTime(new Date('2026-11-30T08:00:00+08:00'));
+    m.data.set('app-config', { config: { schoolCity: GUANGZHOU } });
+    m.data.set('calendar-tags', { tagMap: {
+      '2026-11-26': 'travel', '2026-11-30': 'intern', '2026-12-03': 'intern', '2026-12-10': 'intern',
+    } });
+    const repeatFlag = 'RRULE:FREQ=WEEKLY;WKST=MO;INTERVAL=1;BYDAY=TH';
+    m.tasks = [task('6af5700087a40f1721f7e525', { title: '周会 ', tags: ['广州', '班'], repeatFlag, isAllDay: false,
+      timeZone: 'Asia/Shanghai', startDate: '2026-11-30T16:00:00+0800', dueDate: '2026-11-30T16:00:00+0800' })];
+    const result = await runRuleReplan({ scope });
+    expect(status(result, 'scene-date').status).toBe('success');
+    expect(m.tasks[0].startDate).toBe('2026-12-03T16:00:00+0800');
+    expect(m.tasks[0].dueDate).toBe('2026-12-03T16:00:00+0800');
+    expect(m.tasks[0].repeatFlag).toBe(repeatFlag);
+    const writes = m.write.mock.calls.length;
+    await runRuleReplan({ scope });
+    expect(m.tasks[0].dueDate).toBe('2026-12-03T16:00:00+0800');
+    expect(m.write).toHaveBeenCalledTimes(writes);
+  });
   it.each(['full', 'hourly'] as const)('%s 仅寄长周期逾期任务在寄场景仍排到今日', async scope => {
     m.tagsRead.mockResolvedValue([{ name: '地点' }, { name: '寄', parent: '地点' }]);
     m.data.set('calendar-tags', { tagMap: { [day]: 'home', '2026-11-04': 'home' } });
