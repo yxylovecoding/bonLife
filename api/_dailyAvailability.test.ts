@@ -238,6 +238,42 @@ describe('根据日历安排普通待办', () => {
     expect(plan(Array.from({ length: 10 }, (_, i) => task(String(i))), { budgetMinutes: 30 }).summary.plannedMinutes).toBe(30);
     expect(() => plan([task('new')], { availability: { ...calendar(), endDate: today } })).toThrow('范围不足');
   });
+  it('空闲只填入无优先级和低优先级，未来的中优先级和高优先级不被拉入', () => {
+    const later = '2026-10-10T00:00:00+08:00';
+    const medium = task('medium', { priority: 3, content: '(30m)', dueDate: later });
+    const low = task('low', { priority: 1, content: '(30m)', dueDate: later });
+    const none = task('none', { priority: 0, content: '(30m)', dueDate: later });
+    const high = task('high', { priority: 5, content: '(30m)', dueDate: later });
+    const result = plan([medium, low, none, high], { now: new Date(at(21)) });
+    expect(result.dates.has('medium')).toBe(false);
+    expect(result.dates.has('high')).toBe(false);
+    expect([result.dates.get('low'), result.dates.get('none')].sort()).toEqual([today, today]);
+  });
+  it('今天的中优先级不因空档不足被挪走，低优先级仍可延后', () => {
+    const medium = task('medium', { priority: 3, content: '(45m)' });
+    const low = task('low', { priority: 1, content: '(30m)' });
+    const result = plan([medium, low], { now: new Date(at(21)) });
+    expect(result.dates.has('medium')).toBe(false);
+    expect(result.dates.get('low')).toBe('2026-10-05');
+    expect(result.summary).toMatchObject({ todayCount: 0, plannedMinutes: 0, availableMinutes: 15 });
+  });
+  it('中优先级定时占用只扣剩余窗口交集，结束等于开始时按估时，重叠只扣一次', () => {
+    const timed = task('timed', { priority: 3, isAllDay: false, startDate: `${today}T20:30:00+08:00`, dueDate: `${today}T22:30:00+08:00` });
+    const openEnded = task('open', { priority: 3, isAllDay: false, content: '(40m)', startDate: `${today}T20:30:00+08:00`, dueDate: `${today}T20:30:00+08:00` });
+    const high = task('high', { priority: 5, isAllDay: false, startDate: `${today}T20:00:00+08:00`, dueDate: `${today}T21:00:00+08:00` });
+    const medium = task('medium', { priority: 3, isAllDay: false, startDate: `${today}T20:30:00+08:00`, dueDate: `${today}T21:30:00+08:00` });
+    expect(free({ now: new Date(at(20)), tasks: [timed] }).remainingMinutes).toBe(30);
+    expect(free({ now: new Date(at(20)), tasks: [openEnded] }).remainingMinutes).toBe(80);
+    expect(free({ now: new Date(at(20)), tasks: [high, medium] }).remainingMinutes).toBe(30);
+  });
+  it('隐藏、routine 和不关我事的中优先级不预留估时', () => {
+    const result = free({ now: new Date(at(21)), tasks: [
+      task('hidden', { priority: 3, tags: ['hidden'], content: '(30m)' }),
+      task('routine', { priority: 3, tags: ['routine'], content: '(30m)' }),
+      task('other', { priority: 3, tags: ['不关我事'], content: '(30m)' }),
+    ] });
+    expect(result.remainingMinutes).toBe(60);
+  });
   it('未匹配到任务的 Outlook 日程会正确扣减每日上限额度', () => {
     const pool = [task('task', { content: '(30m)' })];
     const result = plan(pool, {

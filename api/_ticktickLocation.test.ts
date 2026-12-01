@@ -95,7 +95,7 @@ describe('地点匹配与日期规则分离', () => {
   });
   it('普通轮换按休班并集挑选，固定今日休任务顺延，显隐遵守休场景及具体时刻', async () => {
     const state = workCalendar(), workday = '2026-11-13', restday = '2026-11-14';
-    const plan = planTickTickDay({ tasks: [task('either', { tags: ['休', '班', '广州'], priority: 3, dueDate: `${restday}T00:00:00+0800` })],
+    const plan = planTickTickDay({ tasks: [task('either', { tags: ['休', '班', '广州'], priority: 1, dueDate: `${restday}T00:00:00+0800` })],
       today: restday, now: new Date(`${restday}T10:00:00+08:00`), calendarState: state,
       state: { connectionId: 'test', history: [], deadlines: {} }, budgetMinutes: 240 });
     expect(plan.dates.get('either')).toBe(restday);
@@ -126,7 +126,7 @@ describe('地点匹配与日期规则分离', () => {
   it('普通轮换不会在休息日挑选班任务', () => {
     const rest = '2026-11-14', state = workCalendar();
     const candidates = [task('work', { tags: ['班', '广州'], priority: 3, dueDate: `${rest}T00:00:00+0800` }),
-      task('ordinary', { tags: [], priority: 3, dueDate: `${rest}T00:00:00+0800` })];
+      task('ordinary', { tags: [], priority: 1, dueDate: `${rest}T00:00:00+0800` })];
     const plan = planTickTickDay({ tasks: candidates, today: rest, now: new Date(`${rest}T10:00:00+08:00`), calendarState: state,
       state: { connectionId: 'test', history: [], deadlines: {} }, budgetMinutes: 240 });
     expect(plan.dates.get('work')).toBe('2026-11-16');
