@@ -19,6 +19,8 @@ const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T12:00:00
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / DAY);
 const tags = (task: TickTickTask) => (task.tags ?? []).map((tag) => tag.normalize('NFKC').trim().toLowerCase());
 const ordinary = (task: TickTickTask) => !hasHiddenTag(task) && !tags(task).some((tag) => ['routine', '不关我事'].includes(tag)) && (task.priority ?? 0) < 5;
+// Idle fill is only none (0) and low (1). Medium (3) stays resident with high (5).
+const idleFill = (task: TickTickTask) => ordinary(task) && (task.priority ?? 0) <= 1;
 const identity = (task: TickTickTask) => JSON.stringify([task.projectId, task.id]);
 
 export interface DailyPlanSummary {
@@ -230,6 +232,13 @@ export function planTickTickDay(options: {
       if (next && !fromBacklog) for (const member of members) dates.set(member.id, next);
       continue;
     }
+    // Medium priority stays where it is. It is not pulled into idle time and is
+    // not deferred when the day is full. Scene mismatches and a completion today
+    // are handled above and here, before any idle candidate is recorded.
+    if (!idleFill(task)) {
+      if (lastDay === today && next && !fromBacklog) for (const member of members) dates.set(member.id, next);
+      continue;
+    }
     // The user's 明日事 filter includes undated tasks and the next 30 days.
     // Protected/timed tasks are excluded above; only selected backlog moves.
     state.deadlines[task.id] = { date: deadline, completion: last, repeatFlag: task.repeatFlag };
@@ -243,13 +252,13 @@ export function planTickTickDay(options: {
   const important = open.filter((task) => ruleEnabled('important') && (task.priority ?? 0) >= 5
     && !hasHiddenTag(task) && !tags(task).includes('routine')
     && Boolean(routineTaskDate(task) && routineTaskDate(task)! <= today));
-  const fixed = open.filter((task) => ordinary(task) && !candidateIds.has(task.id) && !dates.has(task.id) && routineTaskDate(task) === today && sceneDate(task, today) === today);
+  const fixed = open.filter((task) => idleFill(task) && !candidateIds.has(task.id) && !dates.has(task.id) && routineTaskDate(task) === today && sceneDate(task, today) === today);
   const fixedMinutes = fixed.reduce((sum, task) => sum + estimateTaskMinutes(task), 0);
   const completedToday: TickTickTask[] = [];
   const seenHistory = new Set<string>();
   for (const task of state.history) {
     const day = calendarDateInTimeZone(task.completedTime);
-    if (day !== today || !ordinary(task)) continue;
+    if (day !== today || !idleFill(task)) continue;
     const key = JSON.stringify([identity(task), task.completedTime]);
     if (seenHistory.has(key)) continue;
     seenHistory.add(key);

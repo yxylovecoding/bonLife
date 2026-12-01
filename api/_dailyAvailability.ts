@@ -79,10 +79,18 @@ export function dayAvailability(options: {
   // Availability contains timed events only. All-day events and scene labels
   // do not imply occupied hours; scene eligibility is handled by the caller.
   const relevant = tasks.filter((task) => !normalizedTags(task).includes('不关我事'));
+  const dueForDay = (task: TickTickTask) => {
+    const dated = taskDay(task, timezone);
+    return Boolean(dated && (day === today ? dated <= day : dated === day));
+  };
   const important = tasks.filter((task) => precedes('important', 'daily-plan') && (task.status ?? 0) === 0 && (task.priority ?? 0) >= 5
-    && !hasHiddenTag(task) && !normalizedTags(task).includes('routine')
-    && Boolean(taskDay(task, timezone) && (day === today ? taskDay(task, timezone)! <= day : taskDay(task, timezone) === day)));
-  const commitments = [...new Map([...important, ...fixed].map((task) => [task.id, task])).values()];
+    && !hasHiddenTag(task) && !normalizedTags(task).includes('routine') && dueForDay(task));
+  // Medium priority is resident. Its occupied time is removed before idle fill,
+  // using the same slot rules as high priority, but it stays out of the important list.
+  const medium = [...new Map([...tasks, ...fixed].map((task) => [task.id, task])).values()].filter((task) =>
+    (task.status ?? 0) === 0 && (task.priority ?? 0) === 3 && !hasHiddenTag(task)
+    && !normalizedTags(task).includes('routine') && !normalizedTags(task).includes('不关我事') && dueForDay(task));
+  const commitments = [...new Map([...important, ...medium, ...fixed].map((task) => [task.id, task])).values()];
   const titleCounts = new Map<string, number>();
   for (const task of [...commitments, ...completed]) titleCounts.set(titleKey(task.title), (titleCounts.get(titleKey(task.title)) ?? 0) + 1);
   const matchingEvent = (task: TickTickTask) => {
@@ -92,7 +100,7 @@ export function dayAvailability(options: {
     const unique = [...new Map(matching.map((event) => [`${event.start}/${event.end}`, event])).values()];
     return unique.length === 1 ? unique[0] : undefined;
   };
-  for (const task of new Set([...relevant, ...important])) {
+  for (const task of new Set([...relevant, ...important, ...medium])) {
     const interval = taskInterval(task, estimate);
     if (interval && !matchingEvent(task)) busy.push(interval);
   }
@@ -114,7 +122,9 @@ export function dayAvailability(options: {
   const importantReservations = important.map(task => ({ task, additionalMinutes: uncovered(task, now) }));
   const importantAdditionalMinutes = importantReservations.reduce((sum, item) => sum + item.additionalMinutes, 0);
   const fullDayImportantMinutes = important.reduce((sum, task) => sum + uncovered(task), 0);
-  const fixedOrdinary = fixed.filter(task => (task.priority ?? 0) < 5);
+  const mediumAdditionalMinutes = medium.reduce((sum, task) => sum + uncovered(task, now), 0);
+  const fullDayMediumMinutes = medium.reduce((sum, task) => sum + uncovered(task), 0);
+  const fixedOrdinary = fixed.filter(task => (task.priority ?? 0) <= 1);
   const reserved = fixedOrdinary.reduce((sum, task) => sum + uncovered(task, now), 0);
   const fullDayReserved = fixedOrdinary.reduce((sum, task) => sum + uncovered(task), 0);
   const completedMinutes = completed.reduce((sum, task) => sum + uncovered(task), 0);
@@ -122,8 +132,8 @@ export function dayAvailability(options: {
   const slots = full.map(([start, end]): TimeSlot => [Math.max(start, now), end]).filter(([start, end]) => end > start);
   const remainingWindows = windows.map(([start, end]): TimeSlot => [Math.max(start, now), end]).filter(([start, end]) => end > start);
   const windowMinutes = Math.floor(slotMinutes(remainingWindows));
-  occupySlots(slots, importantAdditionalMinutes + reserved, false);
-  const totalMinutes = Math.floor(Math.max(0, slotMinutes(full) - fullDayReserved - fullDayImportantMinutes));
+  occupySlots(slots, importantAdditionalMinutes + mediumAdditionalMinutes + reserved, false);
+  const totalMinutes = Math.floor(Math.max(0, slotMinutes(full) - fullDayReserved - fullDayImportantMinutes - fullDayMediumMinutes));
   const remainingMinutes = Math.floor(slotMinutes(slots));
   const windowFullMinutes = Math.floor(slotMinutes(windows));
   const unmatchedBusy = events.filter(e => ![...commitments, ...completed].some(t => matchingEvent(t) === e))

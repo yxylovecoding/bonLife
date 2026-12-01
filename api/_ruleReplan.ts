@@ -482,7 +482,9 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
           : id === 'scene-date' || id === 'repeat-date' || id === 'scene-eligibility' ? hasTaskLocation(task, calendarState)
           : id === 'sprays' ? /香香喷雾|除螨喷雾/.test(task.title)
           : id === 'minimum-interval' ? (task.tags ?? []).includes('at-least')
-          : ['daily-plan', 'oldest', 'urgency', 'important'].includes(id) ? (task.priority ?? 0) !== 5 && !(task.tags ?? []).some(t => ['routine', '不关我事'].includes(t))
+          : ['oldest', 'urgency'].includes(id) ? (task.priority ?? 0) <= 1 && !(task.tags ?? []).some(t => ['routine', '不关我事'].includes(t))
+          : id === 'daily-plan' ? ((task.priority ?? 0) <= 1 || (task.priority ?? 0) === 3) && !(task.tags ?? []).some(t => ['routine', '不关我事'].includes(t))
+          : id === 'important' ? (task.priority ?? 0) !== 5 && !(task.tags ?? []).some(t => ['routine', '不关我事'].includes(t))
           : false;
         if (visibilityRules.includes(id)) {
           draft.protect(id, candidates.filter(task => id === 'visibility-location' && locationUnavailable() ? needsLocation(task)
