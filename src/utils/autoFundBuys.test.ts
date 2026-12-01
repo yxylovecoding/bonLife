@@ -138,15 +138,38 @@ describe('基金自动入账与账单校对', () => {
     expect(useMonthlyStore.getState().records[0].investPositionItems?.us?.[0].pendingBuys).toBeUndefined();
   });
 
-  it('迟发净值在本月入账，上月待确认快照保持不变', () => {
+  it('迟发净值记在成交月，下月月初与上月月末相同', () => {
     const august = { ...baseRecord(), yearMonth: '2026-08' };
     fund(august).pendingBuys = [pending('late', '2026-08-31')];
     const september = createInvestmentRolloverRecord(august, '2026-09');
-    const booked = bookPendingFundBuy(september, 'late', { ...estimate, navDate: '2026-08-31' });
-    expect(booked.investmentTransactions?.[0].date).toBe('2026-09-01');
+    expect(bookPendingFundBuy(september, 'late', { ...estimate, navDate: '2026-08-31' })).toBe(september);
+    const booked = bookPendingFundBuy(august, 'late', { ...estimate, navDate: '2026-08-31' });
+    expect(booked.investmentTransactions?.[0].date).toBe('2026-08-31');
     expect(fund(booked).shares).toBe(15);
-    expect(fund(august).shares).toBe(10);
-    expect(fund(august).pendingBuys?.[0].booking).toBeUndefined();
+    const opened = createInvestmentRolloverRecord(booked, '2026-09');
+    expect(fund(opened).shares).toBe(15);
+    expect(opened.investmentTransactions ?? []).toHaveLength(0);
+  });
+
+  it('上月已经入账的确认只关闭待确认，月初不再另加一笔', () => {
+    const november = baseRecord();
+    november.yearMonth = '2026-11';
+    const order = fund(november).pendingBuys![0];
+    order.operationAt = '2026-11-09T08:57:00';
+    order.matchKey = '2026-11-09T08:57:00|中国银行1721|symbol:017641|amount:10.00';
+    november.investmentTransactions = [{
+      id: 'mail-invest:existing', date: '2026-11-10', side: 'buy', symbol: order.symbol, name: order.name,
+      shares: 6, price: 1.66, amount: 10, fee: 0, currency: 'CNY', groupKey: 'us', operationAt: order.operationAt,
+      pendingMatchKey: order.matchKey,
+    }];
+    const linked = bookPendingFundBuy(november, order.id, { navDate: '2026-11-09', shares: 5.97, price: 1.67, beforeFee: true });
+    expect(fund(linked).shares).toBe(10);
+    expect(linked.investmentTransactions).toHaveLength(1);
+    expect(fund(linked).pendingBuys?.[0].booking?.transactionId).toBe('mail-invest:existing');
+    const december = createInvestmentRolloverRecord(november, '2026-12');
+    expect(bookPendingFundBuy(december, order.id, { navDate: '2026-11-09', shares: 5.97, price: 1.67, beforeFee: true })).toBe(december);
+    expect(fund(december).shares).toBe(10);
+    expect(fund(createInvestmentRolloverRecord(linked, '2026-12')).shares).toBe(10);
   });
 
   it('父月持仓修正后重放自动入账，后续校对使用更新后的基准', () => {

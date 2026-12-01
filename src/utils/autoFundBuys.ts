@@ -8,6 +8,12 @@ import { coveredByAlipayCorrection } from './investmentCorrectionBoundary';
 const roundShares = (value: number) => Math.round(value * 10_000) / 10_000;
 const sameSymbol = (left: string, right: string) => canonicalInvestmentSymbol(left) === canonicalInvestmentSymbol(right);
 
+function monthEnd(yearMonth: string) {
+  const [year, month] = yearMonth.split('-').map(Number);
+  const day = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return `${yearMonth}-${String(day).padStart(2, '0')}`;
+}
+
 export function matchesInvestmentOrder(
   transaction: InvestmentTransactionRecord | PendingInvestmentBuy,
   entry: PendingInvestmentBuy | InvestmentTransactionRecord,
@@ -46,14 +52,38 @@ export function bookPendingFundBuy(
     || !(pending.amount && pending.amount > 0) || !(estimate.shares > 0) || !(estimate.price > 0)) return record;
   const ledger = record.investmentTransactions ?? [];
   const linked = pending.ledgerTransactionId ? ledger.find((transaction) => transaction.id === pending.ledgerTransactionId) : undefined;
-  if ((pending.ledgerTransactionId && (!linked || linked.side !== 'buy' || !sameSymbol(linked.symbol, pending.symbol)))
-    || ledger.some((transaction) => transaction !== linked && matchesInvestmentOrder(transaction, pending))) return record;
+  if (pending.ledgerTransactionId && (!linked || linked.side !== 'buy' || !sameSymbol(linked.symbol, pending.symbol))) return record;
   const sameOrders = Object.values(items).flatMap((group) => (group ?? []).flatMap((position) => position.pendingBuys ?? []))
     .filter((candidate) => pending.orderId ? candidate.orderId === pending.orderId : candidate.baseMatchKey === pending.baseMatchKey);
   if (sameOrders.length !== 1) return record;
-  // Late-published NAVs enter the current open month; closed monthly snapshots keep their pending state.
+  const existing = ledger.find((transaction) => transaction !== linked && matchesInvestmentOrder(transaction, pending));
+  if (existing?.side === 'buy' && existing.shares > 0) {
+    const group = (items[groupKey as InvestKey] ?? []).map((candidate) => candidate.id === item.id ? {
+      ...candidate,
+      pendingBuys: candidate.pendingBuys?.map((entry) => entry.id === pending.id ? {
+        ...entry,
+        booking: {
+          transactionId: existing.id,
+          date: existing.date,
+          navDate: existing.autoBuy?.navDate ?? existing.date,
+          shares: existing.shares,
+          price: existing.price,
+          beforeFee: existing.autoBuy?.beforeFee ?? false,
+        },
+      } : entry),
+    } : candidate);
+    items[groupKey as InvestKey] = group;
+    return {
+      ...syncInvestPositionItems(record, items),
+      investmentInheritanceRevision: (record.investmentInheritanceRevision ?? 0) + 1,
+    };
+  }
+  if (existing) return record;
+  // A confirmation for an earlier month belongs on that month, so the next month's first day stays equal to the previous close.
+  if (pending.operationAt.slice(0, 7) < record.yearMonth) return record;
   const effectiveDate = pending.notBefore ?? estimate.navDate;
-  const date = effectiveDate < `${record.yearMonth}-01` ? `${record.yearMonth}-01` : effectiveDate;
+  let date = effectiveDate < `${record.yearMonth}-01` ? `${record.yearMonth}-01` : effectiveDate;
+  if (date.slice(0, 7) > record.yearMonth) date = monthEnd(record.yearMonth);
   if (date.slice(0, 7) !== record.yearMonth) return record;
   const transaction: InvestmentTransactionRecord = {
     ...linked,

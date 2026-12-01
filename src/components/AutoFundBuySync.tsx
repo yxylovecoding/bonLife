@@ -44,16 +44,28 @@ export default function AutoFundBuySync() {
         }));
         if (!active || !canUpdate()) return;
         // Re-read after network I/O: an import or edit may have replaced the pending orders.
-        const latest = useMonthlyStore.getState().records.find((entry) => entry.yearMonth === yearMonth);
-        if (!latest) return;
-        let next = latest;
-        for (const { pending, symbol, month } of candidates(latest)) {
-          const history = histories.find((entry) => entry?.id === pending.id && entry.symbol === symbol && entry.month === month);
-          if (!history) continue;
-          const estimate = estimatePendingFundBuy(pending, history.bars);
-          if (estimate) next = bookPendingFundBuy(next, pending.id, estimate);
+        const open = useMonthlyStore.getState().records.find((entry) => entry.yearMonth === yearMonth);
+        if (!open) return;
+        const orders = candidates(open);
+        const byTarget = new Map<string, typeof orders>();
+        for (const order of orders) {
+          const operationMonth = order.pending.operationAt.slice(0, 7);
+          const target = useMonthlyStore.getState().records.some((entry) => entry.yearMonth === operationMonth)
+            ? operationMonth : yearMonth;
+          byTarget.set(target, [...(byTarget.get(target) ?? []), order]);
         }
-        if (next !== latest) useMonthlyStore.getState().upsert(next, { investmentSource: 'import' });
+        for (const target of [...byTarget.keys()].sort()) {
+          const record = useMonthlyStore.getState().records.find((entry) => entry.yearMonth === target);
+          if (!record) continue;
+          let next = record;
+          for (const { pending, symbol, month } of byTarget.get(target) ?? []) {
+            const history = histories.find((entry) => entry?.id === pending.id && entry.symbol === symbol && entry.month === month);
+            if (!history) continue;
+            const estimate = estimatePendingFundBuy(pending, history.bars);
+            if (estimate) next = bookPendingFundBuy(next, pending.id, estimate);
+          }
+          if (next !== record) useMonthlyStore.getState().upsert(next, { investmentSource: 'import' });
+        }
       } finally { running = false; }
     };
     const initial = window.setTimeout(() => { void refresh(); }, 250);
