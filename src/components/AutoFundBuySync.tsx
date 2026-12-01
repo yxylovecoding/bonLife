@@ -46,9 +46,9 @@ export default function AutoFundBuySync() {
         // Re-read after network I/O: an import or edit may have replaced the pending orders.
         const open = useMonthlyStore.getState().records.find((entry) => entry.yearMonth === yearMonth);
         if (!open) return;
-        const orders = candidates(open);
-        const byTarget = new Map<string, typeof orders>();
-        for (const order of orders) {
+        const latestOrders = candidates(open);
+        const byTarget = new Map<string, typeof latestOrders>();
+        for (const order of latestOrders) {
           const operationMonth = order.pending.operationAt.slice(0, 7);
           const target = useMonthlyStore.getState().records.some((entry) => entry.yearMonth === operationMonth)
             ? operationMonth : yearMonth;
