@@ -1,6 +1,6 @@
 import { kv } from './_accountKv.js';
 import { hasHiddenTag } from './_ticktickHiddenTag.js';
-import { taskLocationAllowed } from './_ticktickLocation.js';
+import { seekTaskLocationDate, taskLocationAllowed, taskSceneTags } from './_ticktickLocation.js';
 import { upstream } from './_bonClothes.js';
 import type { SceneCity } from '../src/models/types.js';
 import { readSceneCity } from '../src/utils/sceneCities.js';
@@ -25,7 +25,12 @@ export const isLaundryTask = (task: TickTickTask) => normalize(task.title) === '
 
 export interface LaundryWeather { rain: number; probability: number; sunshine: number; code: number }
 export interface LaundryForecast { fetchedAt: string; days: Record<string, LaundryWeather> }
-interface Anchor { projectId: string; repeatFlag: string; completion?: string; target: string }
+interface Anchor { projectId: string; repeatFlag: string; completion?: string; target: string; travelPark?: string }
+const addYears = (day: string, years: number) => {
+  const [year, month, date] = day.split('-').map(Number);
+  const last = new Date(Date.UTC(year + years, month, 0)).getUTCDate();
+  return new Date(Date.UTC(year + years, month - 1, Math.min(date, last))).toISOString().slice(0, 10);
+};
 export interface LaundryState { connectionId: string; anchors: Record<string, Anchor> }
 export interface LaundryDecision { id: string; target?: string; date?: string; reason: string; location?: string }
 
@@ -108,7 +113,8 @@ export function laundryAnchor(task: TickTickTask, tasks: TickTickTask[], history
   const target = fromCompletion ?? (saved?.projectId === task.projectId && saved.repeatFlag === task.repeatFlag
     && saved.completion === completion ? saved.target : routineTaskDate(task));
   if (!target) return null;
-  return state.anchors[task.id] = { projectId: task.projectId, repeatFlag: task.repeatFlag, completion, target };
+  const travelPark = saved?.projectId === task.projectId && saved.repeatFlag === task.repeatFlag ? saved.travelPark : undefined;
+  return state.anchors[task.id] = { projectId: task.projectId, repeatFlag: task.repeatFlag, completion, target, ...(travelPark ? { travelPark } : {}) };
 }
 
 interface PlanOptions {
@@ -270,6 +276,20 @@ export async function syncLaundrySchedule(api: TickTickApi, options: PlanOptions
   for (const task of tasks) {
     const anchor = laundryAnchor(task, tasks, options.history, state, options.now, options.availability?.events);
     if (!anchor) { decisions.push({ id: task.id, reason: '周期或日期不可用，保留原排期' }); continue; }
+    const travelOnly = taskSceneTags(task, options.calendarState).includes('旅');
+    let travelPlan: { date: string; reason: string } | { keep: string } | null = null;
+    if (travelOnly && options.mode !== 'appointment') {
+      const sought = seekTaskLocationDate(task, options.calendarState, options.today);
+      if ('blocked' in sought) travelPlan = { keep: '旅日地点未确认，保留原排期' };
+      else if ('date' in sought) {
+        delete anchor.travelPark;
+        travelPlan = { date: sought.date, reason: '安排在旅日' };
+      } else {
+        const parked = anchor.travelPark && anchor.travelPark > options.today ? anchor.travelPark : addYears(options.today, 1);
+        anchor.travelPark = parked;
+        travelPlan = { date: parked, reason: '没有后续旅日，安排到一年后' };
+      }
+    } else if (anchor.travelPark) delete anchor.travelPark;
     // Persist the original cycle before any write; failed/partial retries cannot drift the window.
     if (options.deferState) { const snapshot = structuredClone(state); options.deferState(() => kv.set(LAUNDRY_STATE_KEY, snapshot)); }
     else await kv.set(LAUNDRY_STATE_KEY, state);
@@ -282,7 +302,8 @@ export async function syncLaundrySchedule(api: TickTickApi, options: PlanOptions
       && defaultDay !== null && calendarDateInTimeZone(event.start) === defaultDay
       && Date.parse(event.end) > Date.parse(event.start)
       && (!anchor.completion || Date.parse(event.start) > Date.parse(anchor.completion)));
-    if ((!options.mode || options.mode === 'appointment') && day >= options.today && appointments.length === 1 && Date.parse(appointments[0].start) !== defaultStart) {
+    if ((!options.mode || options.mode === 'appointment') && day >= options.today && appointments.length === 1 && Date.parse(appointments[0].start) !== defaultStart
+      && (!travelOnly || taskLocationAllowed(task, options.calendarState, day))) {
       managedTaskIds.add(task.id);
       // A same-day move is an explicit choice, even after the original slot has
       // passed or become busy. Do not let weather planning undo it indirectly.
@@ -293,6 +314,19 @@ export async function syncLaundrySchedule(api: TickTickApi, options: PlanOptions
       continue;
     }
     if (options.mode === 'appointment') continue;
+    if (travelPlan) {
+      if ('keep' in travelPlan) {
+        decisions.push({ id: task.id, target: anchor.target, reason: travelPlan.keep });
+        continue;
+      }
+      managedTaskIds.add(task.id);
+      const changed = await moveLaundry(api, task, travelPlan.date, laundryNote(task, anchor, travelPlan.date, options, travelPlan.reason));
+      if (changed === undefined) { decisions.push({ id: task.id, target: anchor.target, reason: '任务已由用户更新，保留最新状态' }); continue; }
+      if (changed) updated++;
+      decisions.push({ id: task.id, target: anchor.target, date: travelPlan.date,
+        location: laundryLocation(options.configState, travelPlan.date, options.calendarState)?.name, reason: travelPlan.reason });
+      continue;
+    }
     // The completion-based anchor defines the cycle target for every cadence,
     // including four days; travel, weather and availability still choose the date.
     const beforeTrip = laundryBeforeTrip(anchor.target, options.trips ?? [], calendarDateInTimeZone(anchor.completion, task.timeZone));

@@ -98,12 +98,19 @@ function matchesLocation(index: LocationIndex, date: string, scenes: string[], c
 
 const calendarWeekday = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
 
-export function nextTaskLocationDate(task: TickTickTask, state: unknown, from: string, weekdays?: readonly number[] | null): string | null {
+export type LocationDateSeek = { date: string } | { blocked: true } | { none: true };
+
+export function seekTaskLocationDate(task: TickTickTask, state: unknown, from: string, weekdays?: readonly number[] | null): LocationDateSeek {
   return findDate(task, indexFor(state), from, weekdays);
 }
-function findDate(task: TickTickTask, index: LocationIndex, from: string, weekdays?: readonly number[] | null): string | null {
+
+export function nextTaskLocationDate(task: TickTickTask, state: unknown, from: string, weekdays?: readonly number[] | null): string | null {
+  const found = seekTaskLocationDate(task, state, from, weekdays);
+  return 'date' in found ? found.date : null;
+}
+function findDate(task: TickTickTask, index: LocationIndex, from: string, weekdays?: readonly number[] | null): LocationDateSeek {
   const { scenes, cities } = constraints(task, index);
-  if (!scenes.length && !cities.length) return from;
+  if (!scenes.length && !cities.length) return { date: from };
   // A fixed weekday is not a candidate on any other day, even when that day
   // is unconfirmed. Only a matching weekday can stop the search.
   const allowed = weekdays?.length ? new Set(weekdays) : null;
@@ -117,12 +124,15 @@ function findDate(task: TickTickTask, index: LocationIndex, from: string, weekda
     // incompatible scenes can still be skipped without needing their city.
     const scene = matchesScene(day, scenes);
     if (scene === false) continue;
-    if (day?.unavailable || scene === undefined) return null;
-    if (matchesLocation(index, date, scenes, cities)) return date;
+    if (day?.unavailable || scene === undefined) return { blocked: true };
+    if (matchesLocation(index, date, scenes, cities)) return { date };
   }
-  return null;
+  return { none: true };
 }
 export function createTaskLocationDateFinder(state: unknown) {
   const index = buildIndex(state);
-  return (task: TickTickTask, from: string, weekdays?: readonly number[] | null) => findDate(task, index, from, weekdays);
+  return (task: TickTickTask, from: string, weekdays?: readonly number[] | null) => {
+    const found = findDate(task, index, from, weekdays);
+    return 'date' in found ? found.date : null;
+  };
 }

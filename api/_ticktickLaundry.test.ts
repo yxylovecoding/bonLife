@@ -485,6 +485,53 @@ describe('出行前洗衣', () => {
   });
 });
 
+describe('旅日洗衣', () => {
+  const travelTask = () => task({ tags: ['旅', '当天', 'hidden'] });
+  const withTravel = (days: string[], extra: Record<string, unknown> = {}) => {
+    const plan = options({ tasks: [travelTask()], ...extra });
+    plan.calendarState.locationTags = ['旅', '居', '寄'];
+    for (const day of days) plan.calendarState.tagMap[day] = 'travel';
+    return plan;
+  };
+  it('只排在后续旅日，不提前到出行前一天', async () => {
+    const original = travelTask(), c = client(original);
+    const plan = withTravel(['2026-10-10', '2026-10-11', '2026-10-12'], { tasks: [original], availability: undefined });
+    const result = await syncLaundrySchedule(c.api, { ...plan, connectionId: 'connection',
+      trips: buildTripSourcesFromSyncState(plan.calendarState, {}) });
+    expect(result.decisions[0]).toMatchObject({ date: '2026-10-10', reason: '安排在旅日' });
+    expect(c.current().dueDate).toBe('2026-10-10T00:00:00Z');
+    expect(upstream).not.toHaveBeenCalled();
+  });
+  it('没有后续旅日时安排到一年后，次日同步不往后推', async () => {
+    const c = client(travelTask());
+    const first = await syncLaundrySchedule(c.api, { ...withTravel([]), connectionId: 'connection' });
+    expect(first.decisions[0]).toMatchObject({ date: '2027-10-05', reason: '没有后续旅日，安排到一年后' });
+    expect(c.current().dueDate).toBe('2027-10-05T00:00:00Z');
+    const second = await syncLaundrySchedule(c.api, { ...withTravel([]), connectionId: 'connection', tasks: [c.current()],
+      today: '2026-10-06', now: new Date('2026-10-06T16:00:00+08:00') });
+    expect(second.updated).toBe(0);
+    expect(second.decisions[0].date).toBe('2027-10-05');
+    expect(c.current().dueDate).toBe('2027-10-05T00:00:00Z');
+  });
+  it('一年后的占位遇到新的旅日后改到该旅日', async () => {
+    const c = client(travelTask());
+    await syncLaundrySchedule(c.api, { ...withTravel([]), connectionId: 'connection' });
+    const moved = await syncLaundrySchedule(c.api, { ...withTravel(['2026-11-02']), connectionId: 'connection', tasks: [c.current()] });
+    expect(moved.decisions[0]).toMatchObject({ date: '2026-11-02', reason: '安排在旅日' });
+    expect(c.current().dueDate).toBe('2026-11-02T00:00:00Z');
+  });
+  it('旅日地点未确认时保留原日期，不排到一年后', async () => {
+    const original = travelTask(), c = client(original);
+    const plan = withTravel(['2026-10-20'], { tasks: [original] });
+    plan.calendarState.tagMap['2026-10-06'] = 'travel';
+    plan.calendarState.bonCalLocations = { '2026-10-06': { error: 'failed' } };
+    const result = await syncLaundrySchedule(c.api, { ...plan, connectionId: 'connection' });
+    expect(result.decisions[0].reason).toContain('未确认');
+    expect(result.updated).toBe(0);
+    expect(c.api.updateTask).not.toHaveBeenCalled();
+  });
+});
+
 describe('异地实习按候选日期取天气', () => {
   it('跨城窗口分别查询北京与广州，地点跟随最终日期', async () => {
     const { BEIJING, GUANGZHOU, DEFAULT_INTERNSHIP_RULES } = await import('../src/utils/internship');
