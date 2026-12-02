@@ -19,13 +19,13 @@ import { useBillDetailStore } from '../stores/billDetailStore';
 import { useExpenseScopeOverrideStore } from '../stores/expenseScopeOverrideStore';
 import { useTripStore } from '../stores/tripStore';
 import { usePrefsStore } from '../stores/prefsStore';
-import { budgetCalendarTags, calcBudget, rollBudgetMonths } from '../calculations/budget';
+import { budgetCalendarTags, budgetSwingsForWindow, calcBudget, normalizeBudgetSwings, rollBudgetMonths } from '../calculations/budget';
 import { calculateLivingTransfer, calculateRaiseSavings, calculateTransferAllocation, resolveRaiseSavingsSettings, resolveRecurringIncomeBaseline, TRANSFER_KEYS, type TransferKey } from '../calculations/reconcileTransfers';
 import { calcHistoryStats } from '../calculations/history';
 import { calcAllocationRatios, calcRebalance, calcTopUpRebalance } from '../calculations/rebalance';
 import { calcRemainingRecurringInvestments, deductRecurringInvestments, shouldCancelRecurringInvestment } from '../calculations/recurringInvestment';
 import { investMeta, tagMeta } from '../data/mockData';
-import type { AccountSnapshot, AppConfig, DailyTag, InvestAllocTargets, InvestHoldings, InvestKey, TagKind, UsStockHoldingItem } from '../models/types';
+import type { AccountSnapshot, AppConfig, BudgetSwing, DailyTag, InvestAllocTargets, InvestHoldings, InvestKey, TagKind, UsStockHoldingItem } from '../models/types';
 import { useHolidayYears } from '../utils/holidays';
 import { normalizeDecimalPunctuation, sanitizeDecimalNumberInput } from '../utils/numberInput';
 import { tryEvalFormula } from '../utils/formula';
@@ -487,7 +487,7 @@ type ReconcileMode = 'monthStart' | 'monthMiddle';
 
 type ReconcileUndoState = {
   current: AccountSnapshot;
-  config: Pick<AppConfig, 'investAllocTargets' | 'dramDecision' | 'recurringIncomeBaseline' | 'raiseSavings'>;
+  config: Pick<AppConfig, 'investAllocTargets' | 'dramDecision' | 'recurringIncomeBaseline' | 'raiseSavings' | 'budgetSwings'>;
   revealConsumptionWishUsd: boolean;
   localAccounts: Record<keyof AccountSnapshot['accounts'], string>;
   revealedUsdAccounts: UsdVirtualAccountKey[];
@@ -529,6 +529,7 @@ const cloneReconcileUndoState = (state: ReconcileUndoState): ReconcileUndoState 
     raiseSavings: state.config.raiseSavings ? { ...state.config.raiseSavings } : undefined,
     investAllocTargets: { ...state.config.investAllocTargets },
     dramDecision: state.config.dramDecision ? { ...state.config.dramDecision } : undefined,
+    budgetSwings: state.config.budgetSwings?.map((swing) => ({ ...swing })),
   },
   localAccounts: { ...state.localAccounts },
   revealedUsdAccounts: [...state.revealedUsdAccounts],
@@ -572,7 +573,7 @@ const reconcileUndoFingerprint = (state: ReconcileUndoState) => {
   });
 };
 
-interface BudgetDetailItem { icon?: string; label: string; amount: number; note?: string; isIncome?: boolean; isLivingExpense?: boolean }
+interface BudgetDetailItem { id?: string; icon?: string; label: string; amount: number; note?: string; isIncome?: boolean; isLivingExpense?: boolean; isSwing?: boolean }
 
 const BUDGET_SCENE_META = {
   school: { icon: '🏫', label: '校' },
@@ -772,6 +773,7 @@ export default function ReconcilePage() {
   );
 
   const [expandedBudget, setExpandedBudget] = useState<BudgetKey | null>(null);
+  const [swingAmountDrafts, setSwingAmountDrafts] = useState<Record<string, string>>({});
   const [expandedTransfer, setExpandedTransfer] = useState<TransferKey | null>(null);
   const [consumptionWishOpen, setConsumptionWishOpen] = useState(revealConsumptionWishUsd);
   const hideConsumptionWishAccounts = () => {
@@ -1478,6 +1480,56 @@ export default function ReconcilePage() {
     }
     return [...grouped].map(([label, value]) => ({ icon: value.icon, label, amount: Math.round(value.amount), note: `${value.days}天`, isLivingExpense: true }));
   };
+  const budgetSwingEntries = normalizeBudgetSwings(config.budgetSwings);
+  const todayKey = formatDateKey(today);
+  const swingDetails = (window: BudgetKey) => {
+    const yearMonth = window === 'monthly' ? curYM
+      : window === 'beyond' ? `${nextYear}-${String(nextMonth + 1).padStart(2, '0')}`
+        : `${followingYear}-${String(followingMonth + 1).padStart(2, '0')}`;
+    const income: BudgetDetailItem[] = [];
+    const expense: BudgetDetailItem[] = [];
+    for (const swing of budgetSwingsForWindow(budgetSwingEntries, { yearMonth })) {
+      const item: BudgetDetailItem = {
+        id: swing.id,
+        label: swing.note.trim() || '波动',
+        amount: swing.amount,
+        note: dateLabel(swing.date),
+        isSwing: true,
+        isIncome: swing.direction === 'income',
+      };
+      (swing.direction === 'income' ? income : expense).push(item);
+    }
+    return { income, expense };
+  };
+  const monthlySwings = swingDetails('monthly');
+  const beyondSwings = swingDetails('beyond');
+  const followingSwings = swingDetails('following');
+  const patchBudgetSwing = (id: string, patch: Partial<BudgetSwing>) => {
+    const current = normalizeBudgetSwings(useConfigStore.getState().config.budgetSwings);
+    setConfig({ budgetSwings: current.map((swing) => (swing.id === id ? { ...swing, ...patch } : swing)) });
+  };
+  const addBudgetSwing = () => {
+    const current = normalizeBudgetSwings(useConfigStore.getState().config.budgetSwings);
+    setConfig({
+      budgetSwings: [...current, {
+        id: `swing-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+        date: todayKey,
+        direction: 'expense',
+        amount: 0,
+        note: '',
+      }],
+    });
+  };
+  const removeBudgetSwing = (id: string) => {
+    const current = normalizeBudgetSwings(useConfigStore.getState().config.budgetSwings);
+    setConfig({ budgetSwings: current.filter((swing) => swing.id !== id) });
+    setSwingAmountDrafts((drafts) => {
+      if (!(id in drafts)) return drafts;
+      const next = { ...drafts };
+      delete next[id];
+      return next;
+    });
+  };
   const budgetDetails: Record<BudgetKey, { income: BudgetDetailItem[]; expense: BudgetDetailItem[] }> = {
     monthly: {
       income: [
@@ -1492,36 +1544,46 @@ export default function ReconcilePage() {
             note: makeIncomeNote(item, received ? 'received' : 'upcoming'),
           };
         }),
+        ...monthlySwings.income,
       ],
       expense: [
         creditInThisMonth ? creditMonthlyItem : settledCreditItem,
         ...livingRows('monthly'),
+        ...monthlySwings.expense,
       ],
     },
     beyond: {
-      income: salaryIncomeItems(nextResolvedIncomeItems).map((item) => ({
-        isIncome: true,
-        icon: '💰',
-        label: salaryIncomeLabel(item),
-        amount: item.resolvedAmount,
-        note: makeIncomeNote(item, 'next'),
-      })),
+      income: [
+        ...salaryIncomeItems(nextResolvedIncomeItems).map((item) => ({
+          isIncome: true,
+          icon: '💰',
+          label: salaryIncomeLabel(item),
+          amount: item.resolvedAmount,
+          note: makeIncomeNote(item, 'next'),
+        })),
+        ...beyondSwings.income,
+      ],
       expense: [
         creditInThisMonth ? creditNextItem : creditMonthlyItem,
         ...livingRows('beyond'),
+        ...beyondSwings.expense,
       ],
     },
     following: {
-      income: salaryIncomeItems(followingResolvedIncomeItems).map(item => ({
-        isIncome: true,
-        icon: '💰',
-        label: salaryIncomeLabel(item),
-        amount: item.resolvedAmount,
-        note: makeIncomeNote(item, 'following'),
-      })),
+      income: [
+        ...salaryIncomeItems(followingResolvedIncomeItems).map(item => ({
+          isIncome: true,
+          icon: '💰',
+          label: salaryIncomeLabel(item),
+          amount: item.resolvedAmount,
+          note: makeIncomeNote(item, 'following'),
+        })),
+        ...followingSwings.income,
+      ],
       expense: [
         ...(!creditInThisMonth ? [creditNextItem] : []),
         ...livingRows('following'),
+        ...followingSwings.expense,
       ],
     },
   };
@@ -1622,6 +1684,7 @@ export default function ReconcilePage() {
       raiseSavings: config.raiseSavings ? { ...config.raiseSavings } : undefined,
       investAllocTargets: { ...config.investAllocTargets },
       dramDecision: config.dramDecision ? { ...config.dramDecision } : undefined,
+      budgetSwings: normalizeBudgetSwings(config.budgetSwings),
     },
     revealConsumptionWishUsd,
     localAccounts: { ...localAccounts },
@@ -1642,7 +1705,7 @@ export default function ReconcilePage() {
     dramConfigInputs: { ...dramConfigInputs },
     localFundingLeg: { ...localFundingLeg },
   }), [
-    allowRebalanceSell, config.dramDecision, config.investAllocTargets, config.recurringIncomeBaseline, config.raiseSavings, confirmed, consumptionWishOpen,
+    allowRebalanceSell, config.budgetSwings, config.dramDecision, config.investAllocTargets, config.recurringIncomeBaseline, config.raiseSavings, confirmed, consumptionWishOpen,
     current, dramConfigInputs, groupedTargetInputs, investUsdCnyInput, investUsdInputMode,
     localAccounts, localFundingLeg, localHoldings, localTransferred, localUsStockItems,
     reconcileMode, revealConsumptionWishUsd, revealedUsdAccounts,
@@ -1702,7 +1765,9 @@ export default function ReconcilePage() {
       raiseSavings: previous.state.config.raiseSavings ? { ...previous.state.config.raiseSavings } : undefined,
       investAllocTargets: { ...previous.state.config.investAllocTargets },
       dramDecision: previous.state.config.dramDecision ? { ...previous.state.config.dramDecision } : undefined,
+      budgetSwings: previous.state.config.budgetSwings?.map((swing) => ({ ...swing })) ?? [],
     });
+    setSwingAmountDrafts({});
     setRevealConsumptionWishUsd(previous.state.revealConsumptionWishUsd);
     setLocalAccounts({ ...previous.state.localAccounts });
     setRevealedUsdAccounts(new Set(previous.state.revealedUsdAccounts));
@@ -2393,7 +2458,9 @@ export default function ReconcilePage() {
           const livingExpenseTotal = detail.expense
             .filter((item) => item.isLivingExpense)
             .reduce((sum, item) => sum + item.amount, 0);
-          const livingExpenseStartIndex = detail.expense.findIndex((item) => item.isLivingExpense);
+          const expenseItems = detail.expense.filter((item) => !item.isSwing);
+          const swingExpenseItems = detail.expense.filter((item) => item.isSwing);
+          const livingExpenseStartIndex = expenseItems.findIndex((item) => item.isLivingExpense);
           return (
             <div key={row.key} style={{ marginBottom: 4 }}>
               <button
@@ -2421,8 +2488,8 @@ export default function ReconcilePage() {
                   {detail.income.length > 0 && (
                     <div style={{ padding: '10px 14px 6px' }}>
                       <div style={{ fontSize: 11, fontWeight: 600, color: C.red, marginBottom: 6 }}>收入来源</div>
-                      {detail.income.map((item) => (
-                        <div key={item.label} className="reconcile-detail-row" style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}>
+                      {detail.income.map((item, itemIndex) => (
+                        <div key={item.id ?? `${item.label}-${itemIndex}`} className="reconcile-detail-row" style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}>
                           <div><span style={{ fontSize: 13 }}>{item.icon && `${item.icon} `}{item.label}</span>
                             {item.note && <span className="reconcile-detail-note" style={{ fontSize: 11, color: C.sub }}>{item.note}</span>}
                           </div>
@@ -2439,8 +2506,8 @@ export default function ReconcilePage() {
                   {detail.expense.length > 0 && (
                     <div style={{ padding: '6px 14px 10px' }}>
                       <div style={{ fontSize: 11, fontWeight: 600, color: C.green, marginBottom: 6 }}>支出去向</div>
-                      {detail.expense.map((item, itemIndex) => (
-                        <div key={item.label} className="reconcile-detail-row" style={{
+                      {expenseItems.map((item, itemIndex) => (
+                        <div key={item.id ?? `${item.label}-${itemIndex}`} className="reconcile-detail-row" style={{
                           display: 'flex',
                           justifyContent: 'space-between',
                           padding: itemIndex === livingExpenseStartIndex && itemIndex > 0 ? '10px 0 4px' : '4px 0',
@@ -2459,6 +2526,20 @@ export default function ReconcilePage() {
                           <span style={{ color: C.green, fontVariantNumeric: 'tabular-nums' }}>-¥{formatCurrency(livingExpenseTotal)}</span>
                         </div>
                       )}
+                      {swingExpenseItems.map((item, itemIndex) => (
+                        <div key={item.id ?? `swing-${itemIndex}`} className="reconcile-detail-row" style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          padding: '4px 0',
+                          marginTop: itemIndex === 0 && expenseItems.length > 0 ? 5 : 0,
+                          borderTop: itemIndex === 0 && expenseItems.length > 0 ? '1px solid #dbe8fb' : 'none',
+                        }}>
+                          <div><span style={{ fontSize: 13 }}>{item.label}</span>
+                            {item.note && <span className="reconcile-detail-note" style={{ fontSize: 11, color: C.sub }}>{item.note}</span>}
+                          </div>
+                          <span style={{ fontSize: 13, fontWeight: 500, color: C.green, fontVariantNumeric: 'tabular-nums' }}>-¥{formatCurrency(item.amount)}</span>
+                        </div>
+                      ))}
                     </div>
                   )}
                   <div className="reconcile-wrap-row" style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 14px', backgroundColor: balance >= 0 ? '#fce8e6' : '#e6f4ea', fontSize: 13, fontWeight: 600 }}>
@@ -2472,6 +2553,77 @@ export default function ReconcilePage() {
             </div>
           );
         })}
+
+        <div className="reconcile-swing-list">
+          <div className="reconcile-wrap-row">
+            <span style={{ fontSize: 13, fontWeight: 600 }}>波动</span>
+            <button type="button" onClick={addBudgetSwing} style={{ border: 'none', background: 'transparent', color: C.blue, fontSize: 12, fontWeight: 600, cursor: 'pointer', padding: 0 }}>添加</button>
+          </div>
+          {budgetSwingEntries.map((swing, index) => {
+            const amountColor = swing.direction === 'income' ? C.red : C.green;
+            const swingLabel = `波动${index + 1}`;
+            return (
+              <div key={swing.id} className="reconcile-swing-row">
+                <input
+                  className="reconcile-swing-date"
+                  type="date"
+                  aria-label={`${swingLabel}日期`}
+                  value={swing.date}
+                  onChange={(event) => patchBudgetSwing(swing.id, { date: event.target.value })}
+                />
+                <select
+                  className="reconcile-swing-direction"
+                  aria-label={`${swingLabel}收入或支出`}
+                  value={swing.direction}
+                  onChange={(event) => patchBudgetSwing(swing.id, { direction: event.target.value === 'income' ? 'income' : 'expense' })}
+                  style={{ color: amountColor, fontWeight: 600 }}
+                >
+                  <option value="expense">支出</option>
+                  <option value="income">收入</option>
+                </select>
+                <AmountInput
+                  className="reconcile-swing-amount"
+                  aria-label={`${swingLabel}金额`}
+                  placeholder="金额"
+                  value={swingAmountDrafts[swing.id] ?? (swing.amount ? String(swing.amount) : '')}
+                  onChange={(raw) => {
+                    setSwingAmountDrafts((drafts) => ({ ...drafts, [swing.id]: raw }));
+                    const value = Number(raw);
+                    if (raw.trim() === '' || Number.isFinite(value)) {
+                      patchBudgetSwing(swing.id, { amount: raw.trim() === '' ? 0 : roundMoney(Math.max(value, 0)) });
+                    }
+                  }}
+                  onBlur={() => {
+                    setSwingAmountDrafts((drafts) => {
+                      if (!(swing.id in drafts)) return drafts;
+                      const next = { ...drafts };
+                      delete next[swing.id];
+                      return next;
+                    });
+                  }}
+                  style={{ color: amountColor, fontWeight: 600, textAlign: 'right' }}
+                />
+                <input
+                  className="reconcile-swing-note"
+                  aria-label={`${swingLabel}备注`}
+                  value={swing.note}
+                  maxLength={80}
+                  placeholder="备注"
+                  onChange={(event) => patchBudgetSwing(swing.id, { note: event.target.value.slice(0, 80) })}
+                />
+                <button
+                  type="button"
+                  aria-label={`删除${swingLabel}`}
+                  title="删除"
+                  onClick={() => removeBudgetSwing(swing.id)}
+                  style={{ width: 28, height: 28, border: 'none', background: 'transparent', color: C.sub, fontSize: 16, cursor: 'pointer', padding: 0 }}
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })}
+        </div>
       </Card>
       </div>
 

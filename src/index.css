@@ -1646,6 +1646,34 @@ input[type='number'] { -moz-appearance: textfield; }
   font-size: 12px;
 }
 
+.reconcile-swing-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.reconcile-swing-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.reconcile-swing-date { width: 138px; }
+.reconcile-swing-direction { width: 72px; }
+.reconcile-swing-amount { width: 92px; }
+.reconcile-swing-note { flex: 1 1 96px; min-width: 0; }
+.reconcile-swing-row input,
+.reconcile-swing-row select {
+  border: 1.5px solid #dadce0;
+  border-radius: 8px;
+  padding: 5px 8px;
+  font-size: 13px;
+  background: #fff;
+  outline: none;
+}
+
 .reconcile-detail-row {
   flex-wrap: wrap;
   align-items: baseline;

@@ -389,6 +389,14 @@ export interface RaiseSavingsSettings {
   manualRaiseAmount?: number; // 手动填写的每月涨薪金额
 }
 
+export interface BudgetSwing {
+  id: string;
+  date: string;
+  direction: 'income' | 'expense';
+  amount: number;
+  note: string;
+}
+
 export interface AppConfig {
   homeCity?: SceneCity | null; // 寄
   schoolCity?: SceneCity | null; // 上学城市
@@ -427,6 +435,7 @@ export interface AppConfig {
   creditPrepDays: number;     // 5
   reconcileDates: number[];   // [1, 11, 21]
   incomeItems: IncomeItem[];
+  budgetSwings?: BudgetSwing[];
   raiseSavings?: RaiseSavingsSettings;
   recurringIncomeBaseline?: number; // 涨薪优先储蓄的周期收入基本线，默认 4060 元/月
   futureFireExpenses: FutureFireExpense[];

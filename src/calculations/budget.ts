@@ -1,7 +1,7 @@
 import { dailyLivingAmount } from '../utils/cityLiving';
 import { dateRange, internshipStart, resolveDailyContext, type InternshipContext } from '../utils/internship';
 import type { ResolvedIncomeItem } from '../utils/payroll';
-import type { AppConfig, CurrentStats, DailyTag, BudgetResult, TagKind } from '../models/types';
+import type { AppConfig, BudgetSwing, CurrentStats, DailyTag, BudgetResult, TagKind } from '../models/types';
 
 // payDay === 0 means last day of month
 export function resolvePayDay(payDay: number, year: number, month: number): number {
@@ -31,6 +31,36 @@ export function budgetCalendarTags(tags: DailyTag[], today: Date, context?: Inte
   const map = Object.fromEntries(tags.map(t => [t.date, t.tag]));
   for (const date of dateRange(from, to)) if (date >= start) map[date] = resolveDailyContext(date, map[date], context).tag;
   return Object.entries(map).map(([date, tag]) => ({ date, tag }));
+}
+
+const BUDGET_SWING_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function normalizeBudgetSwings(value: unknown): BudgetSwing[] {
+  if (!Array.isArray(value)) return [];
+  const swings: BudgetSwing[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue;
+    const raw = item as Record<string, unknown>;
+    const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+    if (!id) continue;
+    const date = typeof raw.date === 'string' && BUDGET_SWING_DATE.test(raw.date) ? raw.date : '';
+    const direction = raw.direction === 'income' ? 'income' : 'expense';
+    const amountValue = typeof raw.amount === 'number' ? raw.amount : Number(raw.amount);
+    const amount = Number.isFinite(amountValue) ? Math.round(Math.max(amountValue, 0) * 100) / 100 : 0;
+    const note = typeof raw.note === 'string' ? raw.note.slice(0, 80) : '';
+    swings.push({ id, date, direction, amount, note });
+  }
+  return swings;
+}
+
+/** 日期落在本月、次月或后月时计入该月。金额为零或三个月以外的日期不进入收支。 */
+export function budgetSwingsForWindow(
+  swings: readonly BudgetSwing[],
+  window: { yearMonth: string; fromDate?: string },
+): BudgetSwing[] {
+  return swings
+    .filter((swing) => swing.amount > 0 && swing.date.startsWith(window.yearMonth) && (!window.fromDate || swing.date >= window.fromDate))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
 }
 
 /** 每月沿用上月结余；负值只结转一次，供明细与转账共用。 */
