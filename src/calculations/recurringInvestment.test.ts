@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RebalanceResult } from '../models/types';
-import { calcRemainingRecurringInvestments, deductRecurringInvestments, shouldCancelRecurringInvestment } from './recurringInvestment';
+import { actualRecurringInvestments, calcRemainingRecurringInvestments, deductRecurringInvestments } from './recurringInvestment';
 
 const suggestions = (values: Partial<RebalanceResult> = {}): RebalanceResult => ({
   us: 0, eu: 0, asia: 0, a: 0, longBond: 0, usBond: 0, gold: 0, ...values,
@@ -43,47 +43,49 @@ describe('deductRecurringInvestments', () => {
 
   it('美股定投留在人民币侧，减少美元购买需求且总投入守恒', () => {
     const before = suggestions({ us: 280, asia: 350, usBond: 140, eu: 70 });
-    const after = deductRecurringInvestments(before, { us: 210, asia: 210 });
+    const caps = { us: 210, asia: 210 };
+    const after = deductRecurringInvestments(before, caps);
     const usdNeedBefore = (before.us + before.usBond) / 7;
     const usdNeedAfter = (after.us + after.usBond) / 7;
     const cnyNeedAfter = after.asia + after.eu + 420;
+    expect(actualRecurringInvestments(before, caps)).toEqual(caps);
     expect(usdNeedBefore).toBe(60);
     expect(usdNeedAfter).toBe(30);
     expect(cnyNeedAfter).toBe(630);
     expect(cnyNeedAfter + usdNeedAfter * 7).toBe(840);
   });
 
-  it('定投超过品类需加时不产生赎回，并保留长债补足额度', () => {
-    const after = deductRecurringInvestments(
-      suggestions({ us: 100, asia: 300, eu: 300, longBond: 200 }),
-      { us: 200, asia: 200 },
-    );
-    expect(after).toEqual(suggestions({ us: 0, asia: 75, eu: 225, longBond: 200 }));
-    expect(Object.values(after).reduce((sum, amount) => sum + amount, 400)).toBe(900);
+  it('定投上限未用完时不挤占其他加仓', () => {
+    const before = suggestions({ us: 100, asia: 300, eu: 300, longBond: 200 });
+    const caps = { us: 200, asia: 200 };
+    const after = deductRecurringInvestments(before, caps);
+    expect(after).toEqual(suggestions({ us: 0, asia: 100, eu: 300, longBond: 200 }));
+    expect(actualRecurringInvestments(before, caps)).toEqual({ us: 100, asia: 200 });
+    expect(Object.values(after).reduce((sum, amount) => sum + amount, 300)).toBe(900);
   });
 
-  it('定投覆盖全部投入时不再建议手动加仓', () => {
-    const after = deductRecurringInvestments(suggestions({ us: 10, asia: 20, longBond: 20 }), { us: 100, asia: 100 });
-    expect(after).toEqual(suggestions());
+  it('定投只扣本类需加，未覆盖的加仓留在黄色', () => {
+    const before = suggestions({ us: 10, asia: 20, longBond: 20 });
+    expect(deductRecurringInvestments(before, { us: 100, asia: 100 })).toEqual(suggestions({ longBond: 20 }));
+    expect(actualRecurringInvestments(before, { us: 100, asia: 100 })).toEqual({ us: 10, asia: 20 });
     expect(deductRecurringInvestments(suggestions(), { us: 100, asia: 100 })).toEqual(suggestions());
+    expect(actualRecurringInvestments(suggestions(), { us: 100, asia: 100 })).toEqual({});
+  });
+
+  it('需加超过上限时，差额留在黄色', () => {
+    const before = suggestions({ us: 575, asia: 100 });
+    const caps = { us: 440, asia: 440 };
+    expect(actualRecurringInvestments(before, caps)).toEqual({ us: 440, asia: 100 });
+    expect(deductRecurringInvestments(before, caps)).toEqual(suggestions({ us: 135, asia: 0 }));
   });
 
   it('保留原有赎回建议，零定投时保留全部建议', () => {
     const before = suggestions({ us: -70, asia: 300, eu: 350 });
     const after = deductRecurringInvestments(before, { us: 100, asia: 100 });
     expect(after.us).toBe(-70);
-    expect(after.asia + after.eu).toBeCloseTo(450);
+    expect(after.asia).toBe(200);
+    expect(after.eu).toBe(350);
+    expect(actualRecurringInvestments(before, { us: 100, asia: 100 })).toEqual({ asia: 100 });
     expect(deductRecurringInvestments(before, { us: 0, asia: 0 })).toEqual(before);
-  });
-});
-
-describe('shouldCancelRecurringInvestment', () => {
-  it('需加低于定投时提醒取消，等于或高于时不提醒', () => {
-    expect(shouldCancelRecurringInvestment(19, 20)).toBe(true);
-    expect(shouldCancelRecurringInvestment(0, 20)).toBe(true);
-    expect(shouldCancelRecurringInvestment(-10, 20)).toBe(true);
-    expect(shouldCancelRecurringInvestment(20, 20)).toBe(false);
-    expect(shouldCancelRecurringInvestment(21, 20)).toBe(false);
-    expect(shouldCancelRecurringInvestment(0, 0)).toBe(false);
   });
 });

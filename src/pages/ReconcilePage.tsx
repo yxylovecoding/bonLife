@@ -23,7 +23,7 @@ import { budgetCalendarTags, budgetSwingsForWindow, calcBudget, normalizeBudgetS
 import { calculateLivingTransfer, calculateRaiseSavings, calculateTransferAllocation, resolveRaiseSavingsSettings, resolveRecurringIncomeBaseline, TRANSFER_KEYS, type TransferKey } from '../calculations/reconcileTransfers';
 import { calcHistoryStats } from '../calculations/history';
 import { calcAllocationRatios, calcRebalance, calcTopUpRebalance } from '../calculations/rebalance';
-import { calcRemainingRecurringInvestments, deductRecurringInvestments, shouldCancelRecurringInvestment } from '../calculations/recurringInvestment';
+import { actualRecurringInvestments, calcRemainingRecurringInvestments, deductRecurringInvestments } from '../calculations/recurringInvestment';
 import { investMeta, tagMeta } from '../data/mockData';
 import type { AccountSnapshot, AppConfig, BudgetSwing, DailyTag, InvestAllocTargets, InvestHoldings, InvestKey, TagKind, UsStockHoldingItem } from '../models/types';
 import { useHolidayYears } from '../utils/holidays';
@@ -1172,16 +1172,21 @@ export default function ReconcilePage() {
     [current.accounts.investCnyBank, current.accounts.investUsdBank, latestUsdRate],
   );
   const recurringInvestments = calcRemainingRecurringInvestments(today, holidayDataByYear);
-  const recurringInvestmentTotal = Object.values(recurringInvestments).reduce((sum, amount) => sum + amount, 0);
-  const rawRebalanceSuggested = useMemo(() => {
-    let suggested;
+  const grossRebalanceSuggested = useMemo(() => {
     if (!allowRebalanceSell && rebalanceNewFunds > 0) {
-      suggested = calcTopUpRebalance(effectiveInvestHoldings, investAllocTargets, rebalanceNewFunds, LONG_BOND_REPAY_THRESHOLD);
-    } else {
-      suggested = calcRebalance(effectiveInvestHoldings, investAllocTargets, rebalanceNewFunds, allowRebalanceSell);
+      return calcTopUpRebalance(effectiveInvestHoldings, investAllocTargets, rebalanceNewFunds, LONG_BOND_REPAY_THRESHOLD);
     }
-    return deductRecurringInvestments(suggested, recurringInvestments);
-  }, [effectiveInvestHoldings, investAllocTargets, rebalanceNewFunds, allowRebalanceSell, recurringInvestments.us, recurringInvestments.asia]);
+    return calcRebalance(effectiveInvestHoldings, investAllocTargets, rebalanceNewFunds, allowRebalanceSell);
+  }, [effectiveInvestHoldings, investAllocTargets, rebalanceNewFunds, allowRebalanceSell]);
+  const appliedRecurringInvestments = useMemo(
+    () => actualRecurringInvestments(grossRebalanceSuggested, recurringInvestments),
+    [grossRebalanceSuggested, recurringInvestments.us, recurringInvestments.asia],
+  );
+  const actualRecurringTotal = (appliedRecurringInvestments.us ?? 0) + (appliedRecurringInvestments.asia ?? 0);
+  const rawRebalanceSuggested = useMemo(
+    () => deductRecurringInvestments(grossRebalanceSuggested, recurringInvestments),
+    [grossRebalanceSuggested, recurringInvestments.us, recurringInvestments.asia],
+  );
   const rebalanceSuggested = useMemo(() => {
     const rounded = Object.fromEntries(
       investKeys.map((k) => [k, roundMoney(rawRebalanceSuggested[k] ?? 0)]),
@@ -1195,7 +1200,7 @@ export default function ReconcilePage() {
       + Math.max(current.accounts.livingBank ?? 0, 0)
       + Math.max(current.accounts.consumptionBank ?? 0, 0)
       + Math.max(current.accounts.wishJar ?? 0, 0)
-      - recurringInvestmentTotal,
+      - actualRecurringTotal,
       0,
     ));
     if (cnyNeed <= cnyCapacity || cnyNeed <= 0) return rounded;
@@ -1222,7 +1227,7 @@ export default function ReconcilePage() {
       rounded[largestKey] = roundMoney(Math.max(rounded[largestKey] + drift, 0));
     }
     return rounded;
-  }, [allowRebalanceSell, current.accounts, investKeys, rawRebalanceSuggested, rebalanceNewFunds, recurringInvestmentTotal]);
+  }, [actualRecurringTotal, allowRebalanceSell, current.accounts, investKeys, rawRebalanceSuggested, rebalanceNewFunds]);
   const rebalanceCnyGiveUpCny = useMemo(() => {
     if (allowRebalanceSell || rebalanceNewFunds <= 0) return 0;
     const rawCnyNeed = investKeys.reduce((s, k) => s + (!USD_INVEST_KEYS.includes(k) ? Math.max(rawRebalanceSuggested[k] ?? 0, 0) : 0), 0);
@@ -1236,7 +1241,7 @@ export default function ReconcilePage() {
     const isUsdKey = (k: InvestKey) => USD_INVEST_KEYS.includes(k);
     const usdBuyCny = investKeys.reduce((s, k) => s + (isUsdKey(k) ? Math.max(rebalanceSuggested[k], 0) : 0), 0);
     const usdSellCny = investKeys.reduce((s, k) => s + (isUsdKey(k) ? Math.max(-rebalanceSuggested[k], 0) : 0), 0);
-    const cnyBuy = recurringInvestmentTotal + investKeys.reduce((s, k) => s + (!isUsdKey(k) ? Math.max(rebalanceSuggested[k], 0) : 0), 0);
+    const cnyBuy = actualRecurringTotal + investKeys.reduce((s, k) => s + (!isUsdKey(k) ? Math.max(rebalanceSuggested[k], 0) : 0), 0);
     const cnySell = investKeys.reduce((s, k) => s + (!isUsdKey(k) ? Math.max(-rebalanceSuggested[k], 0) : 0), 0);
     const usdInvestCny = latestUsdRate !== null ? (current.accounts.investUsdBank ?? 0) * latestUsdRate : 0;
     const investCny = current.accounts.investCnyBank ?? 0;
@@ -1334,7 +1339,7 @@ export default function ReconcilePage() {
       cnyCashNeeded: roundMoney(cnyCashNeeded),
       cnyCashAfter: roundMoney(cnyCashAfter),
     };
-  }, [allowRebalanceSell, current.accounts, investKeys, latestUsdRate, rebalanceCnyGiveUpCny, rebalanceSuggested, recurringInvestmentTotal]);
+  }, [actualRecurringTotal, allowRebalanceSell, current.accounts, investKeys, latestUsdRate, rebalanceCnyGiveUpCny, rebalanceSuggested]);
 
   useEffect(() => {
     if (!rebalanceFunding.needConsumption && !rebalanceFunding.needWish) return;
@@ -2979,8 +2984,7 @@ export default function ReconcilePage() {
                 && groupTargetGap >= INVEST_GROUP_WARNING_THRESHOLD - 1e-9;
               const groupTargetDirection = groupRatio !== null && groupRatio > groupTargetRatio ? '偏高' : '偏低';
               const suggested = Math.round(rebalanceSuggested[k]);
-              const recurring = recurringInvestments[k] ?? 0;
-              const cancelRecurring = (k === 'us' || k === 'asia') && shouldCancelRecurringInvestment(suggested, recurring);
+              const recurring = appliedRecurringInvestments[k] ?? 0;
               const showUsd = (USD_INVEST_KEYS.includes(k) || usdRebalanceCells.has(k)) && latestUsdRate !== null;
               const remainingLabel = suggested === 0
                 ? recurring > 0 ? showUsd ? '$0' : '0' : '—'
@@ -3076,11 +3080,6 @@ export default function ReconcilePage() {
                     {recurring > 0 && (
                       <span style={{ display: 'block', fontSize: 10, fontWeight: 400, color: C.sub, whiteSpace: 'nowrap' }}>
                         (定投{fmtInt(recurring)})
-                      </span>
-                    )}
-                    {cancelRecurring && (
-                      <span role="alert" style={{ display: 'block', fontSize: 10, fontWeight: 700, color: C.red, whiteSpace: 'nowrap' }}>
-                        需加低于定投，请取消定投
                       </span>
                     )}
                   </td>

@@ -20,32 +20,27 @@ export function calcRemainingRecurringInvestments(
   return { us: days * 20, asia: days * 20 };
 }
 
-export function shouldCancelRecurringInvestment(suggestedTopUp: number, recurringAmount: number) {
-  return recurringAmount > 0 && suggestedTopUp < recurringAmount;
+export function actualRecurringInvestments(
+  suggested: RebalanceResult,
+  caps: RecurringInvestments,
+): RecurringInvestments {
+  const actual: RecurringInvestments = {};
+  for (const key of Object.keys(suggested) as InvestKey[]) {
+    const cap = Math.max(caps[key] ?? 0, 0);
+    if (suggested[key] > 0 && cap > 0) actual[key] = Math.min(suggested[key], cap);
+  }
+  return actual;
 }
 
 export function deductRecurringInvestments(
   suggested: RebalanceResult,
-  recurring: RecurringInvestments,
+  caps: RecurringInvestments,
 ): RebalanceResult {
-  const keys = Object.keys(suggested) as InvestKey[];
   const result = { ...suggested };
-  const recurringTotal = keys.reduce((sum, key) => sum + (recurring[key] ?? 0), 0);
-  const buyBudget = Math.max(keys.reduce((sum, key) => sum + Math.max(suggested[key], 0), 0) - recurringTotal, 0);
-  for (const key of keys) {
-    // 定投覆盖加仓时归零，原有赎回建议不受影响。
-    if (result[key] > 0) result[key] = Math.max(result[key] - (recurring[key] ?? 0), 0);
-  }
-  const manualBuys = keys.reduce((sum, key) => sum + Math.max(result[key], 0), 0);
-  if (manualBuys > buyBudget) {
-    // 定投超过某品类需加时，仍预留完整定投，避免其余加仓超出本次投入。
-    const longBond = Math.max(result.longBond, 0);
-    const reservedLongBond = Math.min(longBond, buyBudget);
-    const otherBuys = manualBuys - longBond;
-    const factor = otherBuys > 0 ? (buyBudget - reservedLongBond) / otherBuys : 0;
-    for (const key of keys) {
-      if (result[key] > 0) result[key] = key === 'longBond' ? reservedLongBond : result[key] * factor;
-    }
+  for (const key of Object.keys(result) as InvestKey[]) {
+    const cap = Math.max(caps[key] ?? 0, 0);
+    // 定投只吃掉本类需加，且不超过上限；赎回建议不受影响。
+    if (result[key] > 0 && cap > 0) result[key] = Math.max(result[key] - cap, 0);
   }
   return result;
 }
