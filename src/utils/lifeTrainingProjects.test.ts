@@ -8,6 +8,21 @@ const settings: TrainingSettings = { revision: '', projects: [{ key: '爬坡', n
 const roll = (tasks: TrainingTask[], entries = {}) => rollingTrainingPlan(2026, 10, '2026-10-05', { year: 2026, tasks, connected: false, syncedAt: null }, DEFAULT_CYCLE, [], entries);
 
 describe('可复用训练项目', () => {
+  it('私教与私教first、瑜伽与瑜伽队队训合并为同一项目', () => {
+    const library = trainingLibrary([source('私教first'), source('私教'), source('瑜伽队队训 (60m)'), source('瑜伽')]);
+    expect(library.filter(task => task.name === '私教')).toHaveLength(1);
+    expect(library.filter(task => task.name === '瑜伽')).toHaveLength(1);
+    expect(library.some(task => task.name === '私教first' || task.name === '瑜伽队队训')).toBe(false);
+    for (const project of ['私教', '私教first', '私教 First', '瑜伽', '瑜伽队队训', '瑜伽队队训 (60m)']) {
+      const expected = project.includes('私教') ? '私教' : '瑜伽';
+      expect(recordedTrainingProjects({ plan: '', projects: [project], completed: true, effort: 'normal' }, library)).toEqual([expected]);
+    }
+    const result = rollingTrainingPlan(2026, 10, '2026-10-05', { year: 2026, tasks: [source('私教first'), source('瑜伽队队训')],
+      connected: false, syncedAt: null, completions: [{ project: '私教first', date: '2026-10-04' }, { project: '瑜伽', date: '2026-10-03' }] }, DEFAULT_CYCLE, [], {});
+    expect(result.coverage.filter(item => item.task.name === '私教' || item.task.name === '瑜伽')).toHaveLength(2);
+    expect(result.coverage.find(item => item.task.name === '私教')).toMatchObject({ lastCompleted: '2026-10-04' });
+    expect(result.coverage.find(item => item.task.name === '瑜伽')).toMatchObject({ lastCompleted: '2026-10-03' });
+  });
   it('忽略项目的时长括号，合并爬坡并保留待办内容、旧标识及完成历史', () => {
     const remote = source('爬坡 (45m)');
     const library = trainingLibrary([remote, source('爬坡（1.5h）')]);

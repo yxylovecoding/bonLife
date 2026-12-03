@@ -7,7 +7,10 @@ import { isCalendarDate } from './outlookCalendar.js';
 export const TRAINING_MARKER = '运动是生活的第一个锚点';
 export const trainingProjectName = (name: string) => name.normalize('NFKC')
   .replace(/\s*\(\s*\d+(?:\.\d+)?\s*(?:m|h|min|mins|分钟|小时)\s*\)/gi, '').trim();
-export const trainingProjectKey = (name: string) => trainingProjectName(name).replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
+const TRAINING_SAME_PROJECTS: Record<string, string> = { 私教first: '私教', 瑜伽队队训: '瑜伽' };
+const trainingCompactKey = (name: string) => trainingProjectName(name).replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
+export const trainingProjectKey = (name: string) => TRAINING_SAME_PROJECTS[trainingCompactKey(name)] ?? trainingCompactKey(name);
+export const trainingDisplayName = (name: string) => TRAINING_SAME_PROJECTS[trainingCompactKey(name)] ?? trainingProjectName(name);
 export const isTrainingTitle = (title: string) => trainingProjectKey(title).includes(TRAINING_MARKER)
   && trainingProjectKey(title) !== TRAINING_MARKER;
 export const trainingName = (title: string) => (title.includes('运动') ? title.slice(0, title.indexOf('运动')).replace(/[\s·—\-:：]+$/u, '').trim() : title) || title;
@@ -79,7 +82,7 @@ export function trainingLibrary(tasks: TrainingTask[], settings = DEFAULT_TRAINI
   for (const task of tasks) {
     const previous = [...library.values()].find(value => trainingProjectKey(value.name) === trainingProjectKey(task.name));
     const key = previous ? trainingIdentity(previous) : trainingIdentity(task);
-    library.set(key, { ...task, key, name: trainingProjectName(task.name), rotation: task.rotation ?? true,
+    library.set(key, { ...task, key, name: trainingDisplayName(task.name), rotation: task.rotation ?? true,
       aliases: [...new Set([...(previous?.aliases ?? []), ...(task.aliases ?? []), trainingIdentity(task)])] });
   }
   for (const project of settings.projects) {
@@ -87,7 +90,7 @@ export function trainingLibrary(tasks: TrainingTask[], settings = DEFAULT_TRAINI
     // A local reusable project can later gain a same-name TickTick task. Keep
     // its saved identity and settings, but bind it to that task only once.
     if (previous && trainingIdentity(previous) !== project.key) library.delete(trainingIdentity(previous));
-    library.set(project.key, { ...(previous ?? reusable(project.name)), ...project, name: trainingProjectName(project.name),
+    library.set(project.key, { ...(previous ?? reusable(project.name)), ...project, name: trainingDisplayName(project.name),
       aliases: [...new Set([...(previous?.aliases ?? []), ...(previous ? [trainingIdentity(previous)] : [])])], id: previous?.id ?? `template:${project.key}` });
   }
   return [...library.values()].filter((task) => !isTrainingCategory(task.name)).map((task) => ({ ...task, tags: trainingTags(task) }));
