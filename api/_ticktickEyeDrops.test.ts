@@ -50,9 +50,20 @@ describe('眼药水只保留最近一次', () => {
     expect(await syncEyeDrops(f.api, structuredClone([...f.saved.values()]), now)).toEqual({ skipped: 0 });
     expect(f.updateTask).toHaveBeenCalledTimes(4);
   });
-  it('不改未来、已完成、隐藏、routine、低优先级、其他名称或非重复项', async () => {
+  it('中优先级已到期的多条只保留最晚一条', async () => {
+    const extra = { priority: 3, tags: ['always-today', '当天', 'at-least'] };
+    const tasks = ['10', '13', '15'].map(h => task(h, h, extra));
+    const f = fixture(tasks);
+    expect(await syncEyeDrops(f.api, tasks, now)).toEqual({ skipped: 2 });
+    expect(f.saved.get('15')).toEqual(task('15', '15', extra));
+    expect(f.saved.get('10')!.dueDate).toBe('2026-11-04T02:05:00.000Z');
+    expect(f.saved.get('13')!.dueDate).toBe('2026-11-04T05:05:00.000Z');
+    expect(f.saved.get('10')!.priority).toBe(3);
+    expect(f.saved.get('10')!.tags).toEqual(extra.tags);
+  });
+  it('不改未来、已完成、隐藏、routine、其他名称或非重复项', async () => {
     const tasks = [task('keep','20'), task('future','22'), task('done','10',{status:2}), task('hidden','10',{tags:['hidden']}),
-      task('routine','10',{tags:['routine']}), task('low','10',{priority:3}), task('other','10',{title:'眼药水眼膏过期'}), task('once','10',{repeatFlag:undefined})];
+      task('routine','10',{tags:['routine']}), task('other','10',{title:'眼药水眼膏过期'}), task('once','10',{repeatFlag:undefined})];
     const f=fixture(tasks); expect(await syncEyeDrops(f.api,tasks,now)).toEqual({skipped:0}); expect(f.updateTask).not.toHaveBeenCalled();
   });
   it('保留项被用户修改时停止，不盲目推进其他任务', async () => {

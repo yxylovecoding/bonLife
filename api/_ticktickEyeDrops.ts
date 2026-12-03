@@ -39,7 +39,7 @@ export async function syncEyeDrops(api: Pick<TickTickApi, 'getTask' | 'updateTas
   const today = wall(now.toISOString(), 'Asia/Shanghai').slice(0, 10);
   const midnight = Date.parse(`${today}T00:00:00+08:00`);
   const candidates = tasks.filter(task => {
-    if (!isEyeDrops(task) || !pending(task) || task.priority !== 5 || task.isAllDay !== false) return false;
+    if (!isEyeDrops(task) || !pending(task) || task.isAllDay !== false) return false;
     if (hasHiddenTag(task) || (task.tags ?? []).some(tag => tag.normalize('NFKC').trim().toLowerCase() === 'routine')) return false;
     const due = instant(task, task.timeZone || fallbackZone);
     return midnight <= due && due <= now.getTime();

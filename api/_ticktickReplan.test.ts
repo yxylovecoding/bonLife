@@ -905,6 +905,16 @@ describe('远端新增专项接入同一裁决', () => {
     }
   });
 
+  it('中优先级到期项同样只保留最近一条并隐藏较早项', async () => {
+    m.tasks = [eyeDrop('10'), eyeDrop('13')].map(item => ({ ...item, priority: 3 }));
+    vi.setSystemTime(new Date(`${day}T13:00:00+08:00`));
+    await runRuleReplan({ scope: 'hourly' });
+    expect(m.tasks.map(item => [Date.parse(item.dueDate!), item.tags, item.priority])).toEqual([
+      [Date.parse('2026-11-04T10:00:00+08:00'), ['always-today', 'hidden'], 3],
+      [Date.parse(`${day}T13:00:00+08:00`), ['always-today'], 3],
+    ]);
+  });
+
   it('12 点只有 10 点到期，13 点才把 10 点移到明天并隐藏', async () => {
     m.tasks = [eyeDrop('10'), eyeDrop('13')];
     vi.setSystemTime(new Date(`${day}T12:00:00+08:00`));
