@@ -1,7 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authenticateBonfitAgent } from './_bonfitAgentAuth.js';
 import { canonicalWxUin, consumeBindCode, revokeSelfBinding } from './_bonfitBind.js';
-import { cancelBonfitPreview, commitBonfitDay, previewBonfitDay, queryBonfit, type BonfitResult } from './_bonfitTraining.js';
+import { cancelBonfitPreview, commitBonfitDay, listBonfitLibrary, previewBonfitDay, previewBonfitProject, previewBonfitRecord, queryBonfit, type BonfitProjectChange, type BonfitResult } from './_bonfitTraining.js';
 
 function jsonBody(req: VercelRequest): Record<string, unknown> | null {
   if (!req.headers['content-type']?.toLowerCase().startsWith('application/json')) return null;
@@ -57,6 +57,21 @@ export async function handleBonfitAgent(req: VercelRequest, res: VercelResponse,
       && sameFields(fields, ['action', 'preview_id']) && typeof body.preview_id === 'string') {
       return send(await (body.action === 'commit-bonfit-day' ? commitBonfitDay(uin, body.preview_id) : cancelBonfitPreview(uin, body.preview_id)));
     }
+    if (body.action === 'list-bonfit-library' && fields.length === 1) return send(await listBonfitLibrary(uin));
+    if (body.action === 'preview-bonfit-project' && typeof body.op === 'string' && typeof body.name === 'string'
+      && (body.op === 'add' ? sameFields(fields, ['action', 'name', 'op'])
+        : body.op === 'rename' && sameFields(fields, ['action', 'name', 'op', 'replacement']) && typeof body.replacement === 'string')) {
+      return send(await previewBonfitProject(uin, { op: body.op, name: body.name, replacement: typeof body.replacement === 'string' ? body.replacement : undefined }));
+    }
+    if (recordPreview(body, fields)) {
+      return send(await previewBonfitRecord(uin, {
+        date: String(body.date),
+        ...(Array.isArray(body.changes) ? { changes: body.changes as BonfitProjectChange[] } : {}),
+        ...(typeof body.effort === 'string' ? { effort: body.effort } : {}),
+        ...(typeof body.completed === 'boolean' ? { completed: body.completed } : {}),
+        ...(typeof body.note === 'string' ? { note: body.note } : {}),
+      }));
+    }
   } catch {
     return res.status(503).json({ error: '运动记录暂不可用，请稍后重试' });
   }
@@ -65,6 +80,28 @@ export async function handleBonfitAgent(req: VercelRequest, res: VercelResponse,
 
 function sameFields(fields: string[], expected: string[]) {
   return fields.length === expected.length && expected.every(key => fields.includes(key));
+}
+
+function recordPreview(body: Record<string, unknown>, fields: string[]) {
+  if (body.action !== 'preview-bonfit-record' || typeof body.date !== 'string') return false;
+  const allowed = ['action', 'changes', 'completed', 'date', 'effort', 'note'];
+  if (!fields.every(key => allowed.includes(key)) || !['changes', 'completed', 'effort', 'note'].some(key => fields.includes(key))) return false;
+  if (fields.includes('effort') && typeof body.effort !== 'string') return false;
+  if (fields.includes('completed') && typeof body.completed !== 'boolean') return false;
+  if (fields.includes('note') && typeof body.note !== 'string') return false;
+  return !fields.includes('changes') || validChanges(body.changes);
+}
+
+function validChanges(value: unknown): value is BonfitProjectChange[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 30) return false;
+  return value.every(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+    const change = item as Record<string, unknown>;
+    const keys = Object.keys(change);
+    if (typeof change.op !== 'string' || typeof change.project !== 'string') return false;
+    if (change.op === 'replace') return keys.length === 3 && typeof change.replacement === 'string';
+    return keys.length === 2 && keys.every(key => key === 'op' || key === 'project');
+  });
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {

@@ -4,8 +4,8 @@ import { authorizeAccountScope, runAccountRequest } from './_accountScope.js';
 import { entriesKey, LIFE_SETTINGS_KEY, LIFE_TRAINING_ENTRIES_KEY, SAVE_LIFE_ENTRY } from './_bonLife.js';
 import { canonicalWxUin, isBonAccountId, wxBindKey, type WxBinding } from './_bonfitBind.js';
 import { kv as rawKv } from './_storage.js';
-import type { LifeEntry, TrainingRecord } from '../src/utils/bonLife.js';
-import { trainingDisplayName, trainingProjectKey, type TrainingProject, type TrainingSettings } from '../src/utils/lifeTraining.js';
+import { LIFE_TEXT_LIMIT, type LifeEntry, type TrainingRecord } from '../src/utils/bonLife.js';
+import { isTrainingCategory, parseTrainingSettings, trainingDisplayName, trainingProjectKey, trainingProjectName, type TrainingProject, type TrainingSettings } from '../src/utils/lifeTraining.js';
 
 export const BONFIT_PREVIEW_TTL_SECONDS = 600;
 const PREVIEW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -18,15 +18,20 @@ export interface BonfitDayView {
   effort: 'normal' | 'easy' | 'rest';
   mode: 'auto' | 'manual' | null;
   projects: BonfitDayProject[];
+  note: string;
 }
+export interface BonfitProjectChange { op: string; project: string; replacement?: string }
+export interface BonfitLibraryProject { name: string; notes: string }
 export interface BonfitResult { status: number; body: Record<string, unknown> }
 
 interface StoredPreview {
+  kind?: 'day' | 'library';
   wxUin: string;
   date: string;
   baseRevision: string;
   text: string;
-  after: TrainingRecord;
+  after?: TrainingRecord;
+  settings?: TrainingSettings;
   expiresAt: number;
 }
 
@@ -81,9 +86,19 @@ async function withBinding<T>(wxUin: string, work: (uin: string) => Promise<T>):
   });
 }
 
-async function library(): Promise<TrainingProject[]> {
+async function librarySettings(): Promise<TrainingSettings> {
   const settings = await accountKv.hget<TrainingSettings>(LIFE_SETTINGS_KEY, 'trainingProjects');
-  return Array.isArray(settings?.projects) ? settings.projects.filter(item => item && typeof item.key === 'string' && typeof item.name === 'string') : [];
+  const projects = Array.isArray(settings?.projects)
+    ? settings.projects.filter(item => item && typeof item.key === 'string' && typeof item.name === 'string') : [];
+  return { projects, revision: typeof settings?.revision === 'string' ? settings.revision : '' };
+}
+
+async function library(): Promise<TrainingProject[]> {
+  return (await librarySettings()).projects;
+}
+
+function publicProjects(projects: TrainingProject[]): BonfitLibraryProject[] {
+  return projects.map(item => ({ name: item.name, notes: item.notes ?? '' }));
 }
 
 async function readEntry(date: string): Promise<LifeEntry | null> {
@@ -92,7 +107,11 @@ async function readEntry(date: string): Promise<LifeEntry | null> {
 
 function dayView(date: string, entry: LifeEntry | null, projects: TrainingProject[]): BonfitDayView | null {
   const training = entry?.training;
-  if (!training || typeof training !== 'object') return null;
+  const note = typeof entry?.text === 'string' ? entry.text : '';
+  if (!training || typeof training !== 'object') {
+    if (!note) return null;
+    return { date, revision: typeof entry?.revision === 'string' ? entry.revision : '', completed: false, effort: 'normal', mode: null, projects: [], note };
+  }
   const keys = Array.isArray(training.projects) ? training.projects.filter((key): key is string => typeof key === 'string') : [];
   const effort = training.effort === 'easy' || training.effort === 'rest' ? training.effort : 'normal';
   return {
@@ -102,6 +121,7 @@ function dayView(date: string, entry: LifeEntry | null, projects: TrainingProjec
     effort,
     mode: training.mode === 'auto' || training.mode === 'manual' ? training.mode : null,
     projects: keys.map(key => ({ key, name: projects.find(item => item.key === key)?.name ?? trainingDisplayName(key) })),
+    note,
   };
 }
 
@@ -196,6 +216,115 @@ export async function previewBonfitDay(wxUin: string, input: { date: string; op:
   });
 }
 
+function concreteName(value: string): string | null {
+  const name = trainingProjectName(value);
+  if (!name || !trainingProjectKey(name) || isTrainingCategory(name)) return null;
+  return name;
+}
+
+function libraryOutcome(reason: 'unchanged' | 'duplicate' | 'unknown' | 'ambiguous', projects: TrainingProject[]): BonfitResult {
+  return { status: 200, body: { written: false, reason, candidates: publicProjects(projects).map(item => item.name) } };
+}
+
+export async function listBonfitLibrary(wxUin: string): Promise<BonfitResult> {
+  return withBinding(wxUin, async () => ({ status: 200, body: { projects: publicProjects(await library()) } }));
+}
+
+export async function previewBonfitProject(wxUin: string, input: { op: string; name: string; replacement?: string }, now = Date.now()): Promise<BonfitResult> {
+  if (!['add', 'rename'].includes(input.op)) return invalid('请求无效');
+  const name = projectName(input.name);
+  if (!name) return invalid('项目名称无效');
+  const replacement = input.replacement === undefined ? undefined : projectName(input.replacement);
+  if (input.op === 'rename' && !replacement) return invalid('项目名称无效');
+  return withBinding(wxUin, async uin => {
+    const current = await librarySettings();
+    const nextName = concreteName(input.op === 'add' ? name : replacement ?? '');
+    if (!nextName) return invalid('请填写具体运动项目');
+    const known = libraryHits(current.projects, trainingProjectKey(name));
+    if (input.op === 'rename' && known.length === 0) return libraryOutcome('unknown', current.projects);
+    if (input.op === 'rename' && known.length > 1) return libraryOutcome('ambiguous', known);
+    const kept = input.op === 'rename' ? known[0] : undefined;
+    if (current.projects.some(item => item.key !== kept?.key && trainingProjectKey(item.name) === trainingProjectKey(nextName))) {
+      return libraryOutcome('duplicate', current.projects);
+    }
+    if (kept && trainingProjectKey(kept.name) === trainingProjectKey(nextName)) return libraryOutcome('unchanged', current.projects);
+    if (input.op === 'add' && current.projects.length >= 60) return invalid('运动项目过多');
+    const projects = input.op === 'add'
+      ? [...current.projects, { key: randomUUID(), name: nextName, notes: '', rotation: false }]
+      : current.projects.map(item => item.key === kept?.key ? { ...item, name: nextName } : item);
+    let settings: TrainingSettings;
+    try { settings = parseTrainingSettings({ projects, revision: current.revision }); }
+    catch { return invalid('运动项目设置无效'); }
+    const id = await storePreview({
+      kind: 'library', wxUin: uin, date: '', baseRevision: current.revision, text: '', settings,
+      expiresAt: now + BONFIT_PREVIEW_TTL_SECONDS * 1000,
+    });
+    return { status: 200, body: { preview_id: id, before: { projects: publicProjects(current.projects) }, after: { projects: publicProjects(settings.projects) } } };
+  });
+}
+
+function explicitRecord(keys: string[], projects: TrainingProject[], effort: TrainingRecord['effort'], completed: boolean): TrainingRecord | BonfitResult {
+  if (keys.length > 30 || keys.some(key => key.length > 120)) return invalid('运动项目过多');
+  const plan = namesOf(keys, projects).join('\n');
+  if (plan.length > 1000) return invalid('运动内容过长');
+  return { plan, projects: keys, effort, completed, mode: 'manual' };
+}
+
+export async function previewBonfitRecord(wxUin: string, input: { date: string; changes?: BonfitProjectChange[]; effort?: string; completed?: boolean; note?: string }, now = Date.now()): Promise<BonfitResult> {
+  if (!isCalendarDate(input.date)) return invalid('请求无效');
+  if (input.effort !== undefined && input.effort !== 'normal' && input.effort !== 'easy' && input.effort !== 'rest') return invalid('请求无效');
+  if (input.completed !== undefined && typeof input.completed !== 'boolean') return invalid('请求无效');
+  const note = input.note === undefined ? undefined : input.note.normalize('NFKC');
+  if (note !== undefined && (note.length > LIFE_TEXT_LIMIT || /[\u0000-\u001f]/.test(note))) return invalid('备注过长');
+  return withBinding(wxUin, async uin => {
+    const projects = await library();
+    const entry = await readEntry(input.date);
+    const current = dayView(input.date, entry, projects);
+    let keys = current?.projects.map(item => item.key) ?? [];
+    if (input.changes) {
+      for (const change of input.changes) {
+        const project = projectName(change.project);
+        if (!project || !['add', 'replace', 'remove'].includes(change.op)) return invalid('请求无效');
+        const replacement = change.replacement === undefined ? undefined : projectName(change.replacement);
+        if (change.op === 'replace' && !replacement) return invalid('项目名称无效');
+        const resolved = resolveChange(change.op, project, replacement, trainingProjectKey(project), keys, projects, current);
+        if (!('keys' in resolved)) {
+          if (resolved.body.reason === 'unchanged' || resolved.body.reason === 'duplicate') continue;
+          return resolved;
+        }
+        keys = resolved.keys;
+      }
+    }
+    const effort = input.effort === 'easy' || input.effort === 'rest' || input.effort === 'normal' ? input.effort : current?.effort ?? 'normal';
+    const completed = input.completed !== undefined ? input.completed : current?.completed ?? keys.length > 0;
+    const text = note ?? entry?.text ?? '';
+    const editing = Boolean(input.changes || input.effort !== undefined || input.completed !== undefined);
+    const after = editing ? explicitRecord(keys, projects, effort, completed) : entry?.training;
+    if (after && 'status' in after) return after;
+    const sameProjects = (current?.projects.map(item => item.key) ?? []).join('\0') === keys.join('\0');
+    if (sameProjects && effort === (current?.effort ?? 'normal') && completed === (current?.completed ?? false) && text === (entry?.text ?? '')) {
+      return unchanged(current);
+    }
+    const id = await storePreview({
+      kind: 'day', wxUin: uin, date: input.date, baseRevision: current?.revision ?? '', text, after,
+      expiresAt: now + BONFIT_PREVIEW_TTL_SECONDS * 1000,
+    });
+    const afterEntry: LifeEntry = { text, revision: current?.revision ?? '', ...(after ? { training: after } : {}) };
+    return {
+      status: 200,
+      body: { preview_id: id, date: input.date, revision: current?.revision ?? '', before: current, after: dayView(input.date, afterEntry, projects) },
+    };
+  });
+}
+
+async function storePreview(preview: StoredPreview): Promise<string> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const id = randomUUID();
+    if (await accountKv.set(previewKey(id), preview, { nx: true, ex: BONFIT_PREVIEW_TTL_SECONDS })) return id;
+  }
+  throw new Error('运动记录保存失败');
+}
+
 function resolveChange(op: string, project: string, replacement: string | undefined, wanted: string, keys: string[], projects: TrainingProject[], current: BonfitDayView | null): { keys: string[] } | BonfitResult {
   if (!wanted) return candidates('unknown', projects.map(item => item.name));
   if (op === 'add') {
@@ -246,11 +375,12 @@ export async function commitBonfitDay(wxUin: string, previewId: string, now = Da
     const id = previewId.toLowerCase();
     const preview = await readPreview(uin, id, now);
     if (!preview) return invalid('预览不存在或已失效');
+    if (preview.kind === 'library') return commitLibrary(id, preview);
     const projects = await library();
     const mutationId = randomBytes(16).toString('hex');
     const year = Number(preview.date.slice(0, 4));
     const field = `training:${preview.date}`;
-    const entry = { text: preview.text, revision: mutationId, training: preview.after };
+    const entry = { text: preview.text, revision: mutationId, ...(preview.after ? { training: preview.after } : {}) };
     const saved = await accountKv.eval(SAVE_LIFE_ENTRY, [entriesKey(year), LIFE_TRAINING_ENTRIES_KEY],
       [field, preview.baseRevision, mutationId, JSON.stringify(entry), '', '']);
     const [ok, stored] = evalPair(saved);
@@ -259,6 +389,20 @@ export async function commitBonfitDay(wxUin: string, previewId: string, now = Da
     if (!ok) return { status: 409, body: { error: '这一天的记录已在其他地方更新', current: day } };
     return { status: 200, body: { committed: true, day } };
   });
+}
+
+async function commitLibrary(id: string, preview: StoredPreview): Promise<BonfitResult> {
+  if (!preview.settings) return invalid('预览不存在或已失效');
+  const mutationId = randomBytes(16).toString('hex');
+  const next = { ...preview.settings, revision: mutationId };
+  const saved = await accountKv.eval(SAVE_LIFE_ENTRY, [LIFE_SETTINGS_KEY],
+    ['trainingProjects', preview.baseRevision, mutationId, JSON.stringify(next), 'training-settings']);
+  const [ok, stored] = evalPair(saved);
+  await accountKv.del(previewKey(id));
+  const projects = stored && typeof stored === 'object' && Array.isArray((stored as TrainingSettings).projects)
+    ? (stored as TrainingSettings).projects : preview.settings.projects;
+  if (!ok) return { status: 409, body: { error: '项目库已在其他地方更新', current: { projects: publicProjects(projects) } } };
+  return { status: 200, body: { committed: true, projects: publicProjects(projects) } };
 }
 
 export async function cancelBonfitPreview(wxUin: string, previewId: string, now = Date.now()): Promise<BonfitResult> {

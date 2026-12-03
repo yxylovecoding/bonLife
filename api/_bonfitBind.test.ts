@@ -394,4 +394,53 @@ describe('BonFit 运动记录', () => {
     expect((await training.commitBonfitDay(uinA, (fresh.body as { preview_id: string }).preview_id, 1_000 + 600_000)).status).toBe(400);
     expect(await stored.readEntry('training:2026-12-03')).toBeNull();
   });
+
+  it('项目库可列出、新建和改名，当天可一次改多项、强度、完成和备注', async () => {
+    const { api, user } = await bindUser('library-user', uinA);
+    const stored = await writeTraining(user.accountId);
+    const listed = await callAgent(api.handle, request('POST', { action: 'list-bonfit-library' }), uinA);
+    expect(listed.body).toEqual({ projects: [{ name: '游泳', notes: '' }, { name: '瑜伽', notes: '' }] });
+    expect((await callAgent(api.handle, request('POST', { action: 'list-bonfit-library', name: '游泳' }), uinA)).status).toBe(400);
+
+    const created = await callAgent(api.handle, request('POST', { action: 'preview-bonfit-project', op: 'add', name: '私教' }), uinA);
+    expect(created.status).toBe(200);
+    const createdId = (created.body as { preview_id: string }).preview_id;
+    expect(created.body).toMatchObject({ after: { projects: [{ name: '游泳' }, { name: '瑜伽' }, { name: '私教', notes: '' }] } });
+    expect(await stored.readEntry('training:2026-12-02')).toMatchObject({ revision: 'rev-1' });
+    const settingsBefore = await stored.runAccountRequest(async () => {
+      stored.authorizeAccountScope(user.accountId);
+      return stored.kv.hget<Record<string, unknown>>(await settingsKey(), 'trainingProjects');
+    });
+    expect(settingsBefore).toMatchObject({ revision: 'settings-1' });
+    expect((await callAgent(api.handle, request('POST', { action: 'cancel-bonfit-preview', preview_id: createdId }), uinA)).body).toEqual({ cancelled: true });
+    const kept = await callAgent(api.handle, request('POST', { action: 'preview-bonfit-project', op: 'add', name: '私教' }), uinA);
+    const committed = await callAgent(api.handle, request('POST', { action: 'commit-bonfit-day', preview_id: (kept.body as { preview_id: string }).preview_id }), uinA);
+    expect(committed.body).toMatchObject({ committed: true, projects: [{ name: '游泳' }, { name: '瑜伽' }, { name: '私教', notes: '' }] });
+    expect((await callAgent(api.handle, request('POST', { action: 'preview-bonfit-project', op: 'add', name: '私教' }), uinA)).body).toMatchObject({ written: false, reason: 'duplicate' });
+    expect((await callAgent(api.handle, request('POST', { action: 'preview-bonfit-project', op: 'add', name: '有氧' }), uinA)).body).toEqual({ error: '请填写具体运动项目' });
+
+    const renamed = await callAgent(api.handle, request('POST', { action: 'preview-bonfit-project', op: 'rename', name: '私教', replacement: '私教课' }), uinA);
+    const renamedId = (renamed.body as { preview_id: string }).preview_id;
+    expect(renamed.body).toMatchObject({ after: { projects: [{ name: '游泳' }, { name: '瑜伽' }, { name: '私教课' }] } });
+    expect((await callAgent(api.handle, request('POST', { action: 'commit-bonfit-day', preview_id: renamedId }), uinA)).body).toMatchObject({ committed: true });
+    const day = await callAgent(api.handle, request('POST', { action: 'preview-bonfit-record', date: '2026-12-02', changes: [
+      { op: 'add', project: '私教课' }, { op: 'add', project: '瑜伽' },
+    ], effort: 'easy', completed: false, note: '晚上的课' }), uinA);
+    expect(day.body).toMatchObject({
+      before: { projects: [{ key: '游泳', name: '游泳' }], completed: true, effort: 'normal', note: '已有备注' },
+      after: { completed: false, effort: 'easy', note: '晚上的课' },
+    });
+    const afterProjects = (day.body as { after: { projects: { name: string }[] } }).after.projects.map(item => item.name);
+    expect(afterProjects).toEqual(['游泳', '私教课', '瑜伽']);
+    const saved = await callAgent(api.handle, request('POST', { action: 'commit-bonfit-day', preview_id: (day.body as { preview_id: string }).preview_id }), uinA);
+    expect(saved.body).toMatchObject({ committed: true, day: { completed: false, effort: 'easy', note: '晚上的课' } });
+    const entry = await stored.readEntry('training:2026-12-02');
+    expect(entry).toMatchObject({ text: '晚上的课', skin: { note: 'leak-marker' }, training: { effort: 'easy', completed: false, projects: ['游泳', expect.any(String), '瑜伽'] } });
+    expect((entry as { training: { projects: string[] } }).training.projects[1]).not.toBe('私教');
+  });
 });
+
+async function settingsKey() {
+  const { LIFE_SETTINGS_KEY } = await import('./_bonLife.js');
+  return LIFE_SETTINGS_KEY;
+}
