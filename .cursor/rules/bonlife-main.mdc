@@ -1,0 +1,8 @@
+---
+description: bonLife 修改完成后直接提交并推送到 main
+alwaysApply: true
+---
+
+bonLife 仓库的修改完成后，直接提交并推送到 `origin/main`。不要停在本地分支，不要另开 PR 等确认。
+
+不提交 `.env.local` 和密钥。每次推送同时更新首页人生时钟下的本版说明，6 个字以内。验证通过后的部署仍按 `docs/hosting-migration.md`，发布前先看部署记录，避免重复构建。
