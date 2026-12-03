@@ -1,0 +1,80 @@
+import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { authenticateBonfitAgent } from './_bonfitAgentAuth.js';
+import { canonicalWxUin, consumeBindCode, revokeSelfBinding } from './_bonfitBind.js';
+import { cancelBonfitPreview, commitBonfitDay, previewBonfitDay, queryBonfit, type BonfitResult } from './_bonfitTraining.js';
+
+function jsonBody(req: VercelRequest): Record<string, unknown> | null {
+  if (!req.headers['content-type']?.toLowerCase().startsWith('application/json')) return null;
+  try {
+    const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+    return body as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+export async function handleBonfitAgent(req: VercelRequest, res: VercelResponse, wxUin: string) {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const uin = canonicalWxUin(wxUin);
+  if (!uin) return res.status(400).json({ error: '微信身份无效' });
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    return res.status(405).json({ error: '请求方式不支持' });
+  }
+  const body = jsonBody(req);
+  if (!body || typeof body.action !== 'string') return res.status(400).json({ error: '请求格式无效' });
+  const fields = Object.keys(body).sort();
+  const send = (result: BonfitResult) => res.status(result.status).json(result.body);
+  try {
+    if (body.action === 'consume-bind' && fields.length === 2 && typeof body.code === 'string') {
+      const result = await consumeBindCode(uin, body.code);
+      if (result === 'conflict') return res.status(409).json({ error: '该微信已绑定 Bon 账号' });
+      if (result === 'invalid') return res.status(400).json({ error: '绑定码无效或已过期' });
+      return res.status(200).json({ bound: true });
+    }
+    if (body.action === 'revoke-self' && fields.length === 1) {
+      const result = await revokeSelfBinding(uin);
+      if (result === 'missing') return res.status(404).json({ error: '当前微信没有生效的绑定' });
+      return res.status(200).json({ revoked: true });
+    }
+  } catch {
+    return res.status(503).json({ error: '绑定服务暂不可用，请稍后重试' });
+  }
+  try {
+    if (body.action === 'query-bonfit' && sameFields(fields, body.project === undefined
+      ? ['action', 'end_date', 'start_date'] : ['action', 'end_date', 'project', 'start_date'])
+      && typeof body.start_date === 'string' && typeof body.end_date === 'string'
+      && (body.project === undefined || typeof body.project === 'string')) {
+      return send(await queryBonfit(uin, { startDate: body.start_date, endDate: body.end_date, project: body.project }));
+    }
+    if (body.action === 'preview-bonfit-day' && typeof body.date === 'string' && typeof body.op === 'string' && typeof body.project === 'string'
+      && sameFields(fields, body.op === 'replace' ? ['action', 'date', 'op', 'project', 'replacement'] : ['action', 'date', 'op', 'project'])
+      && (body.replacement === undefined || typeof body.replacement === 'string')) {
+      return send(await previewBonfitDay(uin, { date: body.date, op: body.op, project: body.project, replacement: typeof body.replacement === 'string' ? body.replacement : undefined }));
+    }
+    if ((body.action === 'commit-bonfit-day' || body.action === 'cancel-bonfit-preview')
+      && sameFields(fields, ['action', 'preview_id']) && typeof body.preview_id === 'string') {
+      return send(await (body.action === 'commit-bonfit-day' ? commitBonfitDay(uin, body.preview_id) : cancelBonfitPreview(uin, body.preview_id)));
+    }
+  } catch {
+    return res.status(503).json({ error: '运动记录暂不可用，请稍后重试' });
+  }
+  return res.status(400).json({ error: '请求无效' });
+}
+
+function sameFields(fields: string[], expected: string[]) {
+  return fields.length === expected.length && expected.every(key => fields.includes(key));
+}
+
+export default async function handler(req: VercelRequest, res: VercelResponse) {
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
+    return res.status(405).json({ error: '请求方式不支持' });
+  }
+  const caller = await authenticateBonfitAgent(req);
+  if (caller.status === 'unconfigured') return res.status(401).json({ error: '服务身份未配置' });
+  if (caller.status !== 'ok') return res.status(401).json({ error: '服务身份无效' });
+  return handleBonfitAgent(req, res, caller.wxUin);
+}

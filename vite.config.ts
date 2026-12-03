@@ -73,6 +73,12 @@ const searchEastmoneyFunds = async (query: string): Promise<LocalMarketSearchRes
 };
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      // The web client cannot open a local file database. Dev SSR uses the Node client.
+      '@libsql/client/web': '@libsql/client',
+    },
+  },
   plugins: [
     react(),
     {
@@ -80,10 +86,10 @@ export default defineConfig({
       configureServer(server) {
         const env = loadEnv(server.config.mode, server.config.root, '');
         for (const [key, value] of Object.entries(env)) {
-          if (/^(SYNC_SECRET|CRON_SECRET|KV_|BILL_|BONCV_)/.test(key)
+          if (/^(SYNC_SECRET|CRON_SECRET|BONFIT_AGENT_IDENTITY_SECRET|KV_|BILL_|BONCV_|STORAGE_|TURSO_)/.test(key)
             && process.env[key] === undefined) process.env[key] = value;
         }
-        const protectedRoutes = new Set(['auth', 'sync', 'sync-monthly-backup', 'ticktick-trips', 'outlook-calendar', 'latest-bill-attachment', 'boncv-profile', 'bonlife', 'bonclothes']);
+        const protectedRoutes = new Set(['auth', 'sync', 'sync-monthly-backup', 'ticktick-trips', 'outlook-calendar', 'latest-bill-attachment', 'boncv-profile', 'bonlife', 'bonclothes', 'bonfit-bind', 'bonfit-agent']);
         server.middlewares.use(async (req, res, next) => {
           const url = new URL(req.url || '/', 'http://localhost');
           const route = url.pathname.replace(/^\/api\//, '');
@@ -105,7 +111,9 @@ export default defineConfig({
               json(body: unknown) { sendJson(res, res.statusCode, body); return response; },
               send(body: string | Buffer) { res.end(body); return response; },
             }) as unknown as VercelResponse;
-            const module = await server.ssrLoadModule(`/api/${route === 'bonlife' ? '_bonLifeRoute' : route === 'bonclothes' ? '_bonClothesRoute' : route}.ts`);
+            const localApi = route === 'bonlife' ? '_bonLifeRoute' : route === 'bonclothes' ? '_bonClothesRoute'
+              : route === 'bonfit-bind' ? '_bonfitBindRoute' : route === 'bonfit-agent' ? '_bonfitAgentRoute' : route;
+            const module = await server.ssrLoadModule(`/api/${localApi}.ts`);
             await module.default(request, response);
           } catch {
             if (!res.headersSent) sendJson(res, 503, { error: '服务暂不可用，请稍后重试' });

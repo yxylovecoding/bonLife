@@ -196,5 +196,43 @@ export async function runStorageOperation(tx: StorageTransaction, operation: Sto
       [key, second, tx.now, key, second, third, tx.now, Number(args[0])]);
       return result.rows.map(row => [row.id, Number(row.bytes)]);
     }
+    case 'consume-bonfit-bind': {
+      const raw = await tx.get(key);
+      if (!raw) return [0, ''];
+      const code = json(raw);
+      if (Number(code.expiresAt) <= Number(args[0])) {
+        await tx.remove(key);
+        return [-1, ''];
+      }
+      if (code.bonAccountId !== args[1]) return [-2, ''];
+      const currentRaw = await tx.get(second);
+      const current = currentRaw ? json(currentRaw) : null;
+      if (current?.status === 'active') return [2, ''];
+      const previous = current?.bonAccountId || '';
+      if (previous !== args[5]) return [3, ''];
+      const next = json(args[2]);
+      if (next.bonAccountId !== code.bonAccountId || next.status !== 'active' || next.bindingId !== args[4]) return [-2, ''];
+      await tx.set(second, args[2]);
+      await tx.hset(third, { [args[3]]: args[4] });
+      if (previous && previous !== next.bonAccountId && fourth && fourth !== third) await tx.hdel(fourth, [args[3]]);
+      await tx.remove(key);
+      return [1, args[2]];
+    }
+    case 'revoke-bonfit-bind': {
+      const raw = await tx.get(key);
+      if (!raw) return [0, ''];
+      const current = json(raw);
+      if (args[0] === 'self') {
+        if (current.status !== 'active') return [2, ''];
+      } else if (args[0] === 'account') {
+        if (current.bonAccountId !== args[1] || current.bindingId !== args[2]) return [0, ''];
+        if (current.status !== 'active') return [2, raw];
+      } else return [-1, ''];
+      current.status = 'revoked';
+      current.revokedAt = args[3];
+      const encoded = JSON.stringify(current);
+      await tx.set(key, encoded);
+      return [1, encoded];
+    }
   }
 }

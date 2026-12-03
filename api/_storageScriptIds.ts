@@ -22,6 +22,8 @@ export const STORAGE_SCRIPT_IDS = {
   '612fcba62858af46534a0b2b8de65e8137f32bb3a0a23223d6a5db95066886cc': 'release-lock', // _ticktickLock.ts:10
   'ef500d4710651811d9614a5d119851752921a384c58b2f1419ae9b73950307c9': 'reserve-make', // _outlookWrite.ts:125
   '5124013c1a67bc9e3c3192880260c6146dbe204d1abe591eba22fecce2f7e3fa': 'compare-set', // compareAndSet
+  'ee777d2617f5ee956cad6e3207e68a18b46a3da6a7eaabe3126059476f700780': 'consume-bonfit-bind', // CONSUME_BONFIT_BIND
+  'c045622d128e3713509bf77a38eac9e576f00b6d4c1ab37e04b47cc0264a8f43': 'revoke-bonfit-bind', // REVOKE_BONFIT_BIND
 } as const;
 export type StorageOperation = typeof STORAGE_SCRIPT_IDS[keyof typeof STORAGE_SCRIPT_IDS];
 export function storageOperation(script: string): StorageOperation {

@@ -7,6 +7,8 @@
   "rewrites": [
     { "source": "/api/bonclothes", "destination": "/api/outlook-calendar?app=bonclothes" },
     { "source": "/api/bonlife", "destination": "/api/outlook-calendar?app=bonlife" },
+    { "source": "/api/bonfit-bind", "destination": "/api/auth?app=bonfit-bind" },
+    { "source": "/api/bonfit-agent", "destination": "/api/auth?app=bonfit-agent" },
     { "source": "/api/notion-readinglist", "destination": "/api/outlook-calendar?app=notion-readinglist" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ]

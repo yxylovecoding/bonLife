@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { createReadStream } from 'node:fs';
+import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +7,24 @@ import { pipeline } from 'node:stream/promises';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 
 // Keep the existing handlers and account scopes; only the hosting adapter changes.
+const serverRoot = fileURLToPath(new URL('../', import.meta.url));
+if (!process.env.BONFIT_AGENT_IDENTITY_SECRET?.trim()) {
+  for (const name of ['.env', '.env.local', '.env.production', '.env.production.local']) {
+    const path = resolve(serverRoot, name);
+    if (!existsSync(path)) continue;
+    let text = '';
+    try { text = readFileSync(path, 'utf8'); } catch { continue; }
+    for (const line of text.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eq = trimmed.indexOf('=');
+      if (eq <= 0 || trimmed.slice(0, eq).trim() !== 'BONFIT_AGENT_IDENTITY_SECRET') continue;
+      let value = trimmed.slice(eq + 1).trim();
+      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+      if (value) process.env.BONFIT_AGENT_IDENTITY_SECRET = value;
+    }
+  }
+}
 const routes = {
   auth: () => import('../api/auth.js'),
   sync: () => import('../api/sync.js'),
@@ -21,8 +39,12 @@ const routes = {
   'ticktick-trips': () => import('../api/ticktick-trips.js'),
   ping: () => import('../api/ping.js'),
 };
-const rewrites: Record<string, string> = {
-  bonlife: 'bonlife', bonclothes: 'bonclothes', 'notion-readinglist': 'notion-readinglist',
+const rewrites: Record<string, { route: 'outlook-calendar' | 'auth'; app: string }> = {
+  bonlife: { route: 'outlook-calendar', app: 'bonlife' },
+  bonclothes: { route: 'outlook-calendar', app: 'bonclothes' },
+  'notion-readinglist': { route: 'outlook-calendar', app: 'notion-readinglist' },
+  'bonfit-bind': { route: 'auth', app: 'bonfit-bind' },
+  'bonfit-agent': { route: 'auth', app: 'bonfit-agent' },
 };
 const mime: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -90,7 +112,7 @@ const server = createServer(async (req, rawResponse) => {
     if (url.pathname.startsWith('/api/')) {
       const name = url.pathname.slice(5);
       const rewrite = Object.hasOwn(rewrites, name) ? rewrites[name] : undefined;
-      const route = rewrite ? 'outlook-calendar' : name;
+      const route = rewrite ? rewrite.route : name;
       if (!Object.hasOwn(routes, route)) return res.status(404).json({ error: 'not found' });
       const contentLength = Number(req.headers['content-length'] || 0);
       if (contentLength > maxBodyBytes) { req.resume(); return res.status(413).json({ error: '请求过大' }); }
@@ -99,7 +121,7 @@ const server = createServer(async (req, rawResponse) => {
         const values = url.searchParams.getAll(key);
         query[key] = values.length === 1 ? values[0] : values;
       }
-      if (rewrite) query.app = rewrite;
+      if (rewrite) query.app = rewrite.app;
       const request = Object.assign(req, { query, body: await readBody(req) }) as VercelRequest;
       const module = await routes[route as keyof typeof routes]();
       await module.default(request, res);

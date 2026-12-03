@@ -97,7 +97,9 @@ try {
   assert.match(logout.headers.get('set-cookie'), /Secure/);
   for (const path of ['/api/sync', '/api/sync-monthly-backup', '/api/ticktick-trips',
     '/api/latest-bill-attachment', '/api/boncv-profile', '/api/outlook-calendar',
-    '/api/bonlife', '/api/bonclothes', '/api/notion-readinglist']) await check(path, 401);
+    '/api/bonlife', '/api/bonclothes', '/api/notion-readinglist', '/api/bonfit-bind']) await check(path, 401);
+  await check('/api/bonfit-agent', 405);
+  await check('/api/bonfit-agent', 401, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"action":"revoke-self","wx_uin":"1"}' });
   for (const action of ['routine-visibility', 'reading-visibility', 'hair-wash']) {
     const result = await (await check(`/api/ticktick-trips?scheduler=1&action=${action}`, 200,
       { headers: { Authorization: 'Bearer isolated-scheduler-smoke-test' } })).json();
