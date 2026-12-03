@@ -140,11 +140,15 @@ export async function queryBonfit(wxUin: string, input: { startDate: string; end
   if (!dates) return invalid('日期范围无效');
   if (input.project !== undefined && !projectName(input.project)) return invalid('项目名称无效');
   const result = await withBinding(wxUin, async () => {
-    const projects = await library();
+    const year = Number(dates[0].slice(0, 4));
+    const [projects, stored] = await Promise.all([
+      library(),
+      accountKv.hgetall<Record<string, LifeEntry>>(entriesKey(year)),
+    ]);
     const wanted = input.project === undefined ? '' : trainingProjectKey(projectName(input.project) ?? '');
     const days: BonfitDayView[] = [];
     for (const date of dates) {
-      const view = dayView(date, await readEntry(date), projects);
+      const view = dayView(date, stored?.[`training:${date}`] ?? null, projects);
       if (!view) continue;
       if (wanted && !view.projects.some(item => item.key === wanted || trainingProjectKey(item.name) === wanted)) continue;
       days.push(view);

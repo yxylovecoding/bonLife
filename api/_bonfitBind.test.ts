@@ -305,6 +305,20 @@ describe('BonFit 运动记录', () => {
     expect(JSON.stringify(closed.body)).not.toContain(uinA);
   });
 
+  it('31 天查询只读一次当年记录，不按天连着读', async () => {
+    const { api, user } = await bindUser('span-user', uinA);
+    await writeTraining(user.accountId);
+    const storage = await import('./_storage.js');
+    const hget = vi.spyOn(storage.kv, 'hget');
+    const hgetall = vi.spyOn(storage.kv, 'hgetall');
+    const queried = await callAgent(api.handle, request('POST', { action: 'query-bonfit', start_date: '2026-12-01', end_date: '2026-12-31' }), uinA);
+    expect(queried.status).toBe(200);
+    expect(queried.body).toMatchObject({ bound: true, count: 1, days: [{ date: '2026-12-02', projects: [{ key: '游泳', name: '游泳' }] }] });
+    expect(JSON.stringify(queried.body)).not.toContain('leak-marker');
+    expect(hgetall).toHaveBeenCalledTimes(1);
+    expect(hget.mock.calls.filter((call) => String(call[1]).startsWith('training:'))).toEqual([]);
+  });
+
   it('只返回绑定账号的运动日，预览不落库，确认后才保存', async () => {
     const first = await bindUser('fit-user', uinA);
     const stored = await writeTraining(first.user.accountId);
