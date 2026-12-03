@@ -1,6 +1,8 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { createSession } from './_auth.js';
 import { authenticateBonfitAgent } from './_bonfitAgentAuth.js';
 import { canonicalWxUin, consumeBindCode, revokeSelfBinding } from './_bonfitBind.js';
+import { connectHosted, connectLogin, connectionStatus } from './_bonfitConnect.js';
 import { cancelBonfitPreview, commitBonfitDay, previewBonfitDay, queryBonfit, type BonfitResult } from './_bonfitTraining.js';
 
 function jsonBody(req: VercelRequest): Record<string, unknown> | null {
@@ -37,6 +39,28 @@ export async function handleBonfitAgent(req: VercelRequest, res: VercelResponse,
       const result = await revokeSelfBinding(uin);
       if (result === 'missing') return res.status(404).json({ error: '当前微信没有生效的绑定' });
       return res.status(200).json({ revoked: true });
+    }
+    if (body.action === 'connection-status' && fields.length === 1) {
+      return res.status(200).json(await connectionStatus(uin));
+    }
+    if (body.action === 'connect-hosted' && fields.length === 1) {
+      const result = await connectHosted(uin);
+      if (result.status === 'invalid') return res.status(400).json({ error: '微信身份无效' });
+      if (result.loginAccount) await createSession(req, res, result.loginAccount);
+      return res.status(200).json({ connected: true, account: result.account });
+    }
+    if (body.action === 'connect-login') {
+      const allowed = fields.every(key => key === 'action' || key === 'username' || key === 'password');
+      const username = typeof body.username === 'string' ? body.username : '';
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (!allowed || fields.length !== 3 || !username || !password) {
+        return res.status(400).json({ error: allowed && fields.length < 3 ? '请同时填写账号和密码，或两项都留空' : '请求格式无效' });
+      }
+      const result = await connectLogin(uin, username, password);
+      if (result.status === 'incomplete') return res.status(400).json({ error: '请同时填写账号和密码，或两项都留空' });
+      if (result.status === 'rejected') return res.status(401).json({ error: '账号或密码错误' });
+      if (result.status !== 'connected') return res.status(400).json({ error: '微信身份无效' });
+      return res.status(200).json({ connected: true, account: result.account });
     }
   } catch {
     return res.status(503).json({ error: '绑定服务暂不可用，请稍后重试' });
