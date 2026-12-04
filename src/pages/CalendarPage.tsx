@@ -27,6 +27,7 @@ import InvestInstrumentPicker from '../components/InvestInstrumentPicker';
 import PendingInvestmentBuyRow from '../components/PendingInvestmentBuyRow';
 import HoldingsViewToggle from '../components/HoldingsViewToggle';
 import AlipayHoldingsSection from '../components/AlipayHoldingsSection';
+import InvestReturnsDetails from '../components/InvestReturnsDetails';
 import InvestPositionMoveMenu from '../components/InvestPositionMoveMenu';
 import TickTickTripSyncControl from '../components/TickTickTripSyncControl';
 import OutlookCalendarSyncControl from '../components/OutlookCalendarSyncControl';
@@ -4179,6 +4180,7 @@ export default function CalendarPage() {
       ) : (
         /* ── 统计年：历史明细 ── */
         <>
+          <InvestReturnsDetails records={records} asOfDate={today} />
           {/* 历史明细（按年展开） */}
           <Card title="历史明细" headerAction={
             <button
