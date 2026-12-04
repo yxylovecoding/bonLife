@@ -488,8 +488,8 @@ export interface AccountSnapshot {
   accountBalanceUpdatedAt?: string; // 最近一次手动修改或账单导入后的账户余额更新时间
   accountBalanceSync?: Partial<Record<AutoAccountBalanceKey, AccountBalanceSyncCursor>>;
   investHoldings: InvestHoldings;
-  reconcileInvestHoldings?: InvestHoldings; // 对账独立 now 持仓
-  reconcileInvestHoldingsVersion?: 2; // 缺省为旧版 now + past 合计
+  reconcileInvestHoldings?: InvestHoldings; // 对账独立总金额
+  reconcileInvestHoldingsVersion?: 2 | 3; // 2 只存 now；缺省为更早的 now + past；3 为总金额
   usStockHoldings?: UsStockHoldingItem[]; // 美股内部明细，合计对应 investHoldings.us
   raiseSavingsByMonth?: Record<string, number>; // 各月通过涨薪优先储蓄步骤实际存入的累计金额
   transfersDone: {

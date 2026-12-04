@@ -129,6 +129,22 @@ const fmtDollar = (value: number) => `$${value >= 100 ? Math.round(value).toLoca
 const fmtPct = (value: number | null, digits = 1) => value === null ? '—' : `${(value * 100).toFixed(digits)}%`;
 const roundMoney = (value: number) => Math.round(value * 100) / 100;
 
+export function resolveReconcileTotalHoldings(
+  stored: InvestHoldings | undefined,
+  version: AccountSnapshot['reconcileInvestHoldingsVersion'],
+  sourceTotal: InvestHoldings,
+  sourcePast: InvestHoldings,
+): InvestHoldings {
+  if (!stored) return sourceTotal;
+  if (version === 3) return stored;
+  if (version === 2) {
+    return Object.fromEntries(INVEST_TARGET_KEYS.map((key) => [
+      key, roundMoney((stored[key] ?? 0) + (sourcePast[key] ?? 0)),
+    ])) as unknown as InvestHoldings;
+  }
+  return stored;
+}
+
 const latestMarketBar = (chart: MarketChartResponse | null | undefined) => {
   const bars = chart?.bars?.filter((bar) => Number.isFinite(Number(bar.adjClose ?? bar.close))) ?? [];
   return bars.length > 0 ? bars[bars.length - 1] : null;
@@ -632,23 +648,24 @@ export default function ReconcilePage() {
     }
     return { now, past };
   }, [currentInvestPositionItems]);
-  const sourceInvestHoldings = sourceHoldings.now;
-  const reconcileHoldings = useMemo(() => {
-    if (!current.reconcileInvestHoldings) return sourceInvestHoldings;
-    if (current.reconcileInvestHoldingsVersion === 2) return current.reconcileInvestHoldings;
-    // 上版独立字段保存的是 now + past，首次读取时转换为 now。
-    return Object.fromEntries(INVEST_TARGET_KEYS.map((key) => [
-      key, roundMoney(Math.max(0, current.reconcileInvestHoldings![key] - sourceHoldings.past[key])),
-    ])) as unknown as InvestHoldings;
-  }, [current.reconcileInvestHoldings, current.reconcileInvestHoldingsVersion, sourceHoldings, sourceInvestHoldings]);
+  const sourceTotalHoldings = useMemo(() => Object.fromEntries(INVEST_TARGET_KEYS.map((key) => [
+    key, roundMoney(sourceHoldings.now[key] + sourceHoldings.past[key]),
+  ])) as unknown as InvestHoldings, [sourceHoldings]);
+  const reconcileHoldings = useMemo(
+    () => resolveReconcileTotalHoldings(
+      current.reconcileInvestHoldings,
+      current.reconcileInvestHoldingsVersion,
+      sourceTotalHoldings,
+      sourceHoldings.past,
+    ),
+    [current.reconcileInvestHoldings, current.reconcileInvestHoldingsVersion, sourceHoldings.past, sourceTotalHoldings],
+  );
   useEffect(() => {
-    if (syncReady && current.reconcileInvestHoldingsVersion !== 2 && currentInvestRecord) {
+    if (syncReady && current.reconcileInvestHoldingsVersion !== 3 && currentInvestRecord) {
       updateReconcileHoldings(reconcileHoldings);
     }
   }, [current.reconcileInvestHoldingsVersion, currentInvestRecord, reconcileHoldings, updateReconcileHoldings, syncReady]);
-  const reconcileTotalHoldings = useMemo(() => Object.fromEntries(INVEST_TARGET_KEYS.map((key) => [
-    key, roundMoney(reconcileHoldings[key] + sourceHoldings.past[key]),
-  ])) as unknown as InvestHoldings, [reconcileHoldings, sourceHoldings.past]);
+  const reconcileTotalHoldings = reconcileHoldings;
 
   // 账户余额本地编辑
   const [localAccounts, setLocalAccounts] = useState({
@@ -2956,15 +2973,13 @@ export default function ReconcilePage() {
         {/* 持仓表（固定列宽） */}
         <table className="reconcile-holdings" style={{ width: '100%', fontSize: 13, borderCollapse: 'collapse', marginBottom: 16, tableLayout: 'fixed' }}>
           <colgroup>
-            <col style={{ width: '20%' }} />
-            <col style={{ width: '26%' }} />
-            <col style={{ width: '30%' }} />
-            <col style={{ width: '24%' }} />
+            <col style={{ width: '32%' }} />
+            <col style={{ width: '40%' }} />
+            <col style={{ width: '28%' }} />
           </colgroup>
           <thead>
             <tr style={{ borderBottom: '2px solid #e8eaed' }}>
               <th style={thStyle}>品类</th>
-              <th style={{ ...thStyle, textAlign: 'right' }}>now</th>
               <th style={{ ...thStyle, textAlign: 'right' }}>总金额</th>
               <th style={{ ...thStyle, textAlign: 'right', color: allowRebalanceSell ? C.blue : C.orange }}>{allowRebalanceSell ? '需加/赎' : '需加'}</th>
             </tr>
@@ -2997,13 +3012,13 @@ export default function ReconcilePage() {
                 <Fragment key={k}>
                 {isGroupStart && i > 0 && (
                   <tr aria-hidden="true">
-                    <td colSpan={4} style={{ height: 8, padding: 0, backgroundColor: '#fff' }} />
+                    <td colSpan={3} style={{ height: 8, padding: 0, backgroundColor: '#fff' }} />
                   </tr>
                 )}
                 {isGroupStart && (
                   <tr>
                     <td
-                      colSpan={4}
+                      colSpan={3}
                       style={{ padding: '7px 10px', backgroundColor: groupTargetWarning ? '#fce8e6' : groupTone.header, borderBottom: `1px solid ${groupTargetWarning ? '#f28b82' : groupTone.border}` }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -3031,21 +3046,24 @@ export default function ReconcilePage() {
                     {investMeta[k].label}
 
                   </td>
-                  <td className="reconcile-holding-now" data-label="now" style={{ padding: '4px 0', textAlign: 'right' }}>
-                    <AmountInput
-                      ref={(element) => { holdingInputRefs.current[i] = element; }}
-                      aria-label={`${investMeta[k].label} now`}
-                      value={localHoldings[k]}
-                      onChange={(value) => setLocalHoldings((previous) => ({ ...previous, [k]: value }))}
-                      onBlur={(event) => commitHolding(k, event.currentTarget.value)}
-                      onKeyDown={(event) => {
-                        if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
-                        event.preventDefault();
-                        event.currentTarget.blur();
-                        holdingInputRefs.current[i + 1]?.focus();
-                      }}
-                      style={{ width: '100%', minWidth: 0, border: 'none', borderBottom: '1px solid #dadce0', outline: 'none', backgroundColor: 'transparent', textAlign: 'right', fontSize: 13, fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: C.blue }}
-                    />
+                  <td className="reconcile-holding-total" data-label="总金额" style={{ padding: '4px 0 4px 8px', textAlign: 'right' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 2 }}>
+                      <span style={{ fontSize: 12, color: C.sub, fontWeight: 600 }}>¥</span>
+                      <AmountInput
+                        ref={(element) => { holdingInputRefs.current[i] = element; }}
+                        aria-label={`${investMeta[k].label}总金额`}
+                        value={localHoldings[k]}
+                        onChange={(value) => setLocalHoldings((previous) => ({ ...previous, [k]: value }))}
+                        onBlur={(event) => commitHolding(k, event.currentTarget.value)}
+                        onKeyDown={(event) => {
+                          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+                          event.preventDefault();
+                          event.currentTarget.blur();
+                          holdingInputRefs.current[i + 1]?.focus();
+                        }}
+                        style={{ width: '100%', minWidth: 0, border: 'none', borderBottom: '1px solid #dadce0', outline: 'none', backgroundColor: 'transparent', textAlign: 'right', fontSize: 13, fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: C.blue }}
+                      />
+                    </div>
                     {k === 'longBond' && longBondRepay > 0 && (
                       <div title={`已扣除信用卡还款 ¥${fmtInt(longBondRepay)}`} style={{ marginTop: 2, color: C.sub, fontSize: 9, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                         配置净额 ¥{fmtInt(effectiveInvestHoldings.longBond)}
@@ -3056,9 +3074,6 @@ export default function ReconcilePage() {
                         待确认 ¥{fmtInt(pendingInvestHoldings[k])}
                       </div>
                     )}
-                  </td>
-                  <td className="reconcile-holding-total" data-label="总金额" style={{ padding: '8px 0 8px 8px', textAlign: 'right', color: C.sub, fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
-                    ¥{reconcileTotalHoldings[k].toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </td>
                   {/* 需加/需赎建议；正=加仓，负=赎回 */}
                   <td
@@ -3086,7 +3101,7 @@ export default function ReconcilePage() {
                 </tr>
                 {false && (
                   <tr style={{ backgroundColor: '#f8fbff', borderBottom: '1px solid #e8f0fe' }}>
-                    <td colSpan={4} style={{ padding: '8px 0 10px' }}>
+                    <td colSpan={3} style={{ padding: '8px 0 10px' }}>
                       <div style={{ border: '1px solid #d2e3fc', borderRadius: 10, padding: '8px 9px', backgroundColor: '#fff' }}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
                           <div>
@@ -3253,7 +3268,7 @@ export default function ReconcilePage() {
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
           {!currentInvestRecord && <span style={{ color: C.sub, fontSize: 11 }}>暂无本月记录</span>}
           <button type="button" disabled={!currentInvestRecord}
-            onClick={() => updateReconcileHoldings(sourceInvestHoldings)}
+            onClick={() => updateReconcileHoldings(sourceTotalHoldings)}
             style={{ border: 'none', borderRadius: 8, padding: '6px 9px', backgroundColor: currentInvestRecord ? '#e8f0fe' : '#f1f3f4', color: currentInvestRecord ? C.blue : C.sub, fontSize: 12, fontWeight: 700, cursor: currentInvestRecord ? 'pointer' : 'default' }}>
             获取持仓
           </button>

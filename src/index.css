@@ -1795,13 +1795,8 @@ input[type='number'] { -moz-appearance: textfield; }
     align-self: center;
   }
 
-  .reconcile-holding-now {
-    grid-column: 1;
-    grid-row: 2;
-  }
-
   .reconcile-holding-total {
-    grid-column: 2;
+    grid-column: 1 / -1;
     grid-row: 2;
   }
 

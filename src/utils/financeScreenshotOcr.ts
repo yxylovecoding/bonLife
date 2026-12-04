@@ -322,7 +322,7 @@ function parseInvestmentsOcr(text: string): ScreenshotParseResult {
   if (result.recognizedRows.length === 0 && result.usStockHoldings.length === 0) {
     result.notes.push('没有识别到可映射的理财金额，可以换一张更清晰或完整的截图。');
   }
-  result.notes.push('理财截图金额按 now/当前市值写入，应用前请核对金额。');
+  result.notes.push('理财截图金额写入总金额，应用前请核对金额。');
   return result;
 }
 
