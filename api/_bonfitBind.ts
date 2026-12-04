@@ -121,6 +121,10 @@ async function readCode(code: string, now: number): Promise<BindCodeRecord | nul
   return record;
 }
 
+export async function bindCodeAccount(code: string, now = Date.now()): Promise<string | null> {
+  return (await readCode(code, now))?.bonAccountId ?? null;
+}
+
 export async function consumeBindCode(wxUin: string, code: string, now = Date.now()): Promise<'bound' | 'invalid' | 'conflict'> {
   const uin = canonicalWxUin(wxUin);
   if (!uin) return 'invalid';

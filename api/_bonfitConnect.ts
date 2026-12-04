@@ -1,10 +1,13 @@
-import { authenticateAccount, registerAccount, type BoundAccount } from './_auth.js';
-import { canonicalWxUin, consumeBindCode, isBonAccountId, issueBindCode, wxBindKey, type WxBinding } from './_bonfitBind.js';
+import { randomBytes } from 'node:crypto';
+import { authenticateAccount, type BoundAccount } from './_auth.js';
+import { bindCodeAccount, canonicalWxUin, consumeBindCode, isBonAccountId, issueBindCode, revokeSelfBinding, wxBindKey, type WxBinding } from './_bonfitBind.js';
 import { kv } from './_storage.js';
 
 const USERNAME_PATTERN = /^[A-Za-z0-9._-]{3,32}$/;
 const LABEL_PREFIX = 'auth:wx-bind-label:v1:';
-const HOSTED_LABEL = '微信托管账号';
+const GUEST_LABEL = '游客账号';
+const FORMAL_LABEL = '正式账号';
+const guestKey = (wxUin: string) => `auth:wx-guest:v1:${wxUin}`;
 
 export type ConnectResult =
   | { status: 'connected'; account: string; loginAccount?: BoundAccount }
@@ -45,17 +48,52 @@ export async function connectionStatus(wxUin: string): Promise<{ connected: fals
   return { connected: true, account: await labelOf(uin) };
 }
 
+export async function ensureGuestAccount(wxUin: string): Promise<'ready' | 'invalid'> {
+  const uin = canonicalWxUin(wxUin);
+  if (!uin) return 'invalid';
+  if (await activeBinding(uin)) return 'ready';
+  const accountId = randomBytes(16).toString('hex');
+  const created = await kv.set(guestKey(uin), accountId, { nx: true });
+  const id = created ? accountId : await kv.get<string>(guestKey(uin));
+  if (typeof id !== 'string' || !isBonAccountId(id)) throw new Error('游客账号没有建成');
+  if (await activeBinding(uin)) return 'ready';
+  const consumed = await consumeBindCode(uin, (await issueBindCode(id)).code);
+  if (consumed !== 'bound' && consumed !== 'conflict') throw new Error('游客账号没有绑上');
+  if (consumed === 'bound') await kv.set(`${LABEL_PREFIX}${uin}`, GUEST_LABEL);
+  return 'ready';
+}
+
 export async function connectHosted(wxUin: string): Promise<ConnectResult> {
   const uin = canonicalWxUin(wxUin);
   if (!uin) return { status: 'invalid' };
-  if (await activeBinding(uin)) {
-    const existing = await authenticateAccount(uin, uin);
-    return { status: 'connected', account: await labelOf(uin), loginAccount: existing ?? undefined };
+  if ((await ensureGuestAccount(uin)) !== 'ready') return { status: 'invalid' };
+  return { status: 'connected', account: await labelOf(uin) };
+}
+
+export async function adoptBindCode(wxUin: string, code: string): Promise<'bound' | 'switched' | 'invalid' | 'conflict'> {
+  const uin = canonicalWxUin(wxUin);
+  if (!uin || !/^[a-f0-9]{32}$/.test(code)) return 'invalid';
+  const binding = await activeBinding(uin);
+  const guestId = await kv.get<string>(guestKey(uin));
+  const fromGuest = Boolean(binding && typeof guestId === 'string' && binding.bonAccountId === guestId);
+  if (binding && !fromGuest) return 'conflict';
+  if (!fromGuest || typeof guestId !== 'string') {
+    const consumed = await consumeBindCode(uin, code);
+    if (consumed !== 'bound') return consumed;
+    await kv.set(`${LABEL_PREFIX}${uin}`, FORMAL_LABEL);
+    return 'bound';
   }
-  const created = await registerAccount(uin, uin) ?? await authenticateAccount(uin, uin);
-  if (!created?.accountId) throw new Error('托管账号没有建成');
-  const bound = await bindAccount(uin, created.accountId, HOSTED_LABEL);
-  return { ...bound, loginAccount: created };
+  const target = await bindCodeAccount(code);
+  if (!target || target === guestId) return 'invalid';
+  if ((await revokeSelfBinding(uin)) !== 'revoked') return 'conflict';
+  const consumed = await consumeBindCode(uin, code);
+  if (consumed !== 'bound') {
+    await bindAccount(uin, guestId, GUEST_LABEL);
+    return consumed === 'conflict' ? 'conflict' : 'invalid';
+  }
+  await kv.del(guestKey(uin));
+  await kv.set(`${LABEL_PREFIX}${uin}`, FORMAL_LABEL);
+  return 'switched';
 }
 
 export async function connectLogin(wxUin: string, username: string, password: string): Promise<ConnectResult> {

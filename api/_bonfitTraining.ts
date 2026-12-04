@@ -3,6 +3,7 @@ import { kv as accountKv } from './_accountKv.js';
 import { authorizeAccountScope, runAccountRequest } from './_accountScope.js';
 import { entriesKey, LIFE_SETTINGS_KEY, LIFE_TRAINING_ENTRIES_KEY, SAVE_LIFE_ENTRY } from './_bonLife.js';
 import { canonicalWxUin, isBonAccountId, wxBindKey, type WxBinding } from './_bonfitBind.js';
+import { ensureGuestAccount } from './_bonfitConnect.js';
 import { kv as rawKv } from './_storage.js';
 import { DEFAULT_CYCLE, LIFE_TEXT_LIMIT, parseCycleSettings, type CycleSettings, type LifeEntry, type LifeGender, type TrainingRecord } from '../src/utils/bonLife.js';
 import { isTrainingCategory, parseTrainingSettings, trainingDisplayName, trainingProjectKey, trainingProjectName, type TrainingPlan, type TrainingPlanRule, type TrainingProject, type TrainingSettings } from '../src/utils/lifeTraining.js';
@@ -80,10 +81,15 @@ function previewKey(id: string) {
 async function withBinding<T>(wxUin: string, work: (uin: string) => Promise<T>): Promise<T | BonfitResult> {
   const uin = canonicalWxUin(wxUin);
   if (!uin) return invalid('微信身份无效');
-  const binding = await rawKv.get<WxBinding>(wxBindKey(uin));
+  let binding = await rawKv.get<WxBinding>(wxBindKey(uin));
+  if (!binding || binding.status !== 'active' || !isBonAccountId(binding.bonAccountId)) {
+    if ((await ensureGuestAccount(uin)) !== 'ready') return unbound();
+    binding = await rawKv.get<WxBinding>(wxBindKey(uin));
+  }
   if (!binding || binding.status !== 'active' || !isBonAccountId(binding.bonAccountId)) return unbound();
+  const accountId = binding.bonAccountId;
   return runAccountRequest(() => {
-    authorizeAccountScope(binding.bonAccountId);
+    authorizeAccountScope(accountId);
     return work(uin);
   });
 }

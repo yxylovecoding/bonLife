@@ -1,8 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { createSession } from './_auth.js';
 import { authenticateBonfitAgent } from './_bonfitAgentAuth.js';
-import { canonicalWxUin, consumeBindCode, revokeSelfBinding } from './_bonfitBind.js';
-import { connectHosted, connectLogin, connectionStatus } from './_bonfitConnect.js';
+import { canonicalWxUin, revokeSelfBinding } from './_bonfitBind.js';
+import { adoptBindCode, connectHosted, connectLogin, connectionStatus } from './_bonfitConnect.js';
 import { cancelBonfitPreview, commitBonfitDay, listBonfitLibrary, previewBonfitDay, previewBonfitGender, previewBonfitPlan, previewBonfitProject, previewBonfitRecord, queryBonfit, type BonfitProjectChange, type BonfitResult } from './_bonfitTraining.js';
 
 function jsonBody(req: VercelRequest): Record<string, unknown> | null {
@@ -30,10 +29,10 @@ export async function handleBonfitAgent(req: VercelRequest, res: VercelResponse,
   const send = (result: BonfitResult) => res.status(result.status).json(result.body);
   try {
     if (body.action === 'consume-bind' && fields.length === 2 && typeof body.code === 'string') {
-      const result = await consumeBindCode(uin, body.code);
+      const result = await adoptBindCode(uin, body.code);
       if (result === 'conflict') return res.status(409).json({ error: '该微信已绑定 Bon 账号' });
       if (result === 'invalid') return res.status(400).json({ error: '绑定码无效或已过期' });
-      return res.status(200).json({ bound: true });
+      return res.status(200).json(result === 'switched' ? { bound: true, guest_kept: true } : { bound: true });
     }
     if (body.action === 'revoke-self' && fields.length === 1) {
       const result = await revokeSelfBinding(uin);
@@ -46,7 +45,6 @@ export async function handleBonfitAgent(req: VercelRequest, res: VercelResponse,
     if (body.action === 'connect-hosted' && fields.length === 1) {
       const result = await connectHosted(uin);
       if (result.status === 'invalid') return res.status(400).json({ error: '微信身份无效' });
-      if (result.loginAccount) await createSession(req, res, result.loginAccount);
       return res.status(200).json({ connected: true, account: result.account });
     }
     if (body.action === 'connect-login') {

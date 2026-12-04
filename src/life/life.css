@@ -171,6 +171,10 @@
 .life-done-toolbar { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; align-items: center; padding: 16px 0; font-size: 11px; color: var(--life-muted); }
 .life-done-actions { display: flex; align-items: center; gap: 16px; }
 .life-done-toolbar button { color: var(--life-accent); padding: 5px 0; }
+.life-assistant-bind { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: baseline; padding: 0 0 12px; font-size: 13px; line-height: 1.6; }
+.life-assistant-bind button { color: var(--life-accent); padding: 5px 0; }
+.life-assistant-bind p { margin: 0; color: var(--life-muted); }
+.life-assistant-bind code { color: var(--life-ink, inherit); font-family: ui-monospace, monospace; letter-spacing: 0.04em; user-select: all; }
 .life-plan-details { margin-bottom: 22px; padding: 0 0 20px; border-bottom: 1px solid var(--life-line); font-size: 12px; line-height: 1.8; }
 .life-plan-details section { margin-top: 20px; }
 .life-plan-details h3 { font-size: 13px; font-weight: 500; margin: 0 0 10px; }

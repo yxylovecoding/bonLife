@@ -288,14 +288,19 @@ describe('BonFit 运动记录', () => {
     return { readEntry, entriesKey, mirror: LIFE_TRAINING_ENTRIES_KEY, runAccountRequest, authorizeAccountScope, kv };
   }
 
-  it('未绑定、错误范围和请求体里的 uin 都不会返回空成功', async () => {
+  it('第一次查询开通游客，错误范围和伪造身份不会成功', async () => {
     const api = await load();
     const { user } = await seed(api.kv);
+    const before = Number((await client.execute("SELECT COUNT(*) AS n FROM storage_keys WHERE key LIKE 'auth:account:v2:%'")).rows[0].n);
     const unbound = await callAgent(api.handle, request('POST', { action: 'query-bonfit', start_date: '2026-12-01', end_date: '2026-12-02' }), uinA);
-    expect(unbound.status).toBe(403);
-    expect(unbound.body).toEqual({ error: '当前微信还没有绑定 Bon 账号' });
-    const code = (await api.issueBindCode(user.accountId)).code;
-    expect(await api.consumeBindCode(uinA, code)).toBe('bound');
+    expect(unbound.status).toBe(200);
+    expect(unbound.body).toEqual({ bound: true, days: [], count: 0 });
+    expect(JSON.stringify(unbound.body)).not.toContain(uinA);
+    const again = await callAgent(api.handle, request('POST', { action: 'query-bonfit', start_date: '2026-12-01', end_date: '2026-12-02' }), uinA);
+    expect(again.body).toEqual({ bound: true, days: [], count: 0 });
+    expect(Number((await client.execute("SELECT COUNT(*) AS n FROM storage_keys WHERE key LIKE 'auth:wx-guest:v1:%'")).rows[0].n)).toBe(1);
+    expect(Number((await client.execute("SELECT COUNT(*) AS n FROM storage_keys WHERE key LIKE 'auth:account:v2:%'")).rows[0].n)).toBe(before);
+    expect(user.accountId).toMatch(/^[a-f0-9]{32}$/);
     expect((await callAgent(api.handle, request('POST', { action: 'query-bonfit', start_date: '2026-03-01', end_date: '2026-04-01' }), uinA)).status).toBe(400);
     expect((await callAgent(api.handle, request('POST', { action: 'query-bonfit', start_date: '2026-12-01', end_date: '2027-01-01' }), uinA)).status).toBe(400);
     const forged = await callAgent(api.handle, request('POST', { action: 'query-bonfit', start_date: '2026-12-01', end_date: '2026-12-02', wx_uin: uinB }), uinA);
