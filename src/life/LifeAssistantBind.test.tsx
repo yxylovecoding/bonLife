@@ -12,7 +12,7 @@ describe('BonFit 网页绑定码', () => {
   });
 
   it('签发请求只带 action，并把 10 分钟绑定码交给页面', async () => {
-    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => new Response(JSON.stringify({
+    const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({
       code: 'ab'.repeat(16), expiresAt: new Date(Date.now() + 600_000).toISOString(),
     }), { status: 200, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof import('../utils/authClient').accountFetch;
     const issued = await requestBindCode(fetchImpl);
