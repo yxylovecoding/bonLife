@@ -64,8 +64,6 @@ import { tryEvalFormula } from '../utils/formula';
 import { payrollCutoffMarkerDates } from '../utils/payroll';
 import {
   applyInvestAutoSumStartMonth,
-  getAverageAnnualizedRate,
-  getGroupAverageAnnualizedRate,
   getCategoryProfit,
   getInvestTotalForRate,
   getManualAccumulatedProfit,
@@ -114,13 +112,6 @@ const INVESTMENT_GROUPS = [
   { label: '债', title: '债（长债、美债）', keys: ['longBond', 'usBond'] },
   { label: '商', title: '商（黄金）', keys: ['gold'] },
 ] as const;
-const STOCK_MARKETS = [
-  { label: '美', key: 'us' },
-  { label: '欧', key: 'eu' },
-  { label: '亚', key: 'asia' },
-  { label: 'A', key: 'a' },
-] as const;
-
 type UsdRateResponse = {
   rate: number;
   date?: string;
@@ -3429,15 +3420,6 @@ export default function CalendarPage() {
     }
     return Object.entries(map).sort((a, b) => b[0].localeCompare(a[0]));
   }, [records]);
-  const averageAnnualizedRate = useMemo(() => getAverageAnnualizedRate(records), [records]);
-  const groupAverageAnnualizedRates = useMemo(() => INVESTMENT_GROUPS.map((group) => ({
-    ...group,
-    rate: getGroupAverageAnnualizedRate(records, group.keys),
-  })), [records]);
-  const stockAverageAnnualizedRates = useMemo(() => STOCK_MARKETS.map((market) => ({
-    ...market,
-    rate: getGroupAverageAnnualizedRate(records, [market.key]),
-  })), [records]);
   const allBillStatisticItems = useBillStatisticItems();
   const tripFilterLayoutOpen = tripFilterPanelOpen && !!activeTripFilterTag;
 
@@ -3452,25 +3434,6 @@ export default function CalendarPage() {
 
   const tableHeader = (
     <div style={{ marginBottom: 4 }}>
-      {yearProfitMode === 'rate' && (
-        <div aria-label="平均年化收益率" style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '4px 12px', padding: '0 10px', fontSize: 10, fontWeight: 600, marginBottom: 2 }}>
-          <span style={{ color: averageAnnualizedRate !== null ? (averageAnnualizedRate >= 0 ? C.red : C.green) : C.sub, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-            平均年化 {averageAnnualizedRate !== null ? `${(averageAnnualizedRate * 100).toFixed(1)}%` : '—'}
-          </span>
-          {groupAverageAnnualizedRates.map(({ label, title, rate }) => (
-            <span key={label} aria-label={`${label}平均年化`} title={title} style={{ color: rate !== null ? (rate >= 0 ? C.red : C.green) : C.sub, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-              {label} {rate !== null ? `${(rate * 100).toFixed(1)}%` : '—'}
-              {label === '股' && (
-                <span>（{stockAverageAnnualizedRates.map((market, index) => (
-                  <span key={market.key} style={{ color: market.rate !== null ? (market.rate >= 0 ? C.red : C.green) : C.sub }}>
-                    {index > 0 ? ' ' : ''}{market.label}{market.rate !== null ? `${(market.rate * 100).toFixed(1)}%` : '—'}
-                  </span>
-                ))}）</span>
-              )}
-            </span>
-          ))}
-        </div>
-      )}
       <div className="history-grid-heading" style={{ display: 'grid', gridTemplateColumns: HISTORY_GRID_COLUMNS, padding: '6px 10px', fontSize: 11, color: C.sub, fontWeight: 500 }}>
         <span>年/月</span>
         <span style={{ textAlign: 'right' }}>收入</span>
