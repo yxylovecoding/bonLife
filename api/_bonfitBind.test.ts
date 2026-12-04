@@ -399,7 +399,7 @@ describe('BonFit 运动记录', () => {
     const { api, user } = await bindUser('library-user', uinA);
     const stored = await writeTraining(user.accountId);
     const listed = await callAgent(api.handle, request('POST', { action: 'list-bonfit-library' }), uinA);
-    expect(listed.body).toEqual({ projects: [{ name: '游泳', notes: '' }, { name: '瑜伽', notes: '' }] });
+    expect(listed.body).toEqual({ gender: 'none', projects: [{ name: '游泳', notes: '' }, { name: '瑜伽', notes: '' }] });
     expect((await callAgent(api.handle, request('POST', { action: 'list-bonfit-library', name: '游泳' }), uinA)).status).toBe(400);
 
     const created = await callAgent(api.handle, request('POST', { action: 'preview-bonfit-project', op: 'add', name: '私教' }), uinA);
@@ -437,6 +437,32 @@ describe('BonFit 运动记录', () => {
     const entry = await stored.readEntry('training:2026-12-02');
     expect(entry).toMatchObject({ text: '晚上的课', skin: { note: 'leak-marker' }, training: { effort: 'easy', completed: false, projects: ['游泳', expect.any(String), '瑜伽'] } });
     expect((entry as { training: { projects: string[] } }).training.projects[1]).not.toBe('私教');
+
+    const gender = await callAgent(api.handle, request('POST', { action: 'preview-bonfit-gender', gender: '男' }), uinA);
+    expect(gender.body).toMatchObject({ before: { gender: 'none' }, after: { gender: 'male' } });
+    expect((await callAgent(api.handle, request('POST', { action: 'commit-bonfit-day', preview_id: (gender.body as { preview_id: string }).preview_id }), uinA)).body)
+      .toMatchObject({ committed: true, gender: 'male' });
+    const cycle = await stored.runAccountRequest(async () => {
+      stored.authorizeAccountScope(user.accountId);
+      return stored.kv.hget<Record<string, unknown>>(await settingsKey(), 'cycle');
+    });
+    expect(cycle).toMatchObject({ gender: 'male' });
+
+    const plan = await callAgent(api.handle, request('POST', { action: 'preview-bonfit-plan', rules: [
+      { project: '游泳', weekdays: [1, 4] }, { project: '瑜伽', weekdays: [6] },
+    ] }), uinA);
+    expect(plan.body).toMatchObject({ after: { rules: [{ project: '游泳', weekdays: [1, 4] }, { project: '瑜伽', weekdays: [6] }] } });
+    expect((await callAgent(api.handle, request('POST', { action: 'cancel-bonfit-preview', preview_id: (plan.body as { preview_id: string }).preview_id }), uinA)).body)
+      .toEqual({ cancelled: true });
+    expect(await stored.runAccountRequest(async () => {
+      stored.authorizeAccountScope(user.accountId);
+      return stored.kv.hget(await settingsKey(), 'trainingPlan');
+    })).toBeNull();
+    const keptPlan = await callAgent(api.handle, request('POST', { action: 'preview-bonfit-plan', rules: [{ project: '瑜伽', weekdays: [6] }] }), uinA);
+    expect((await callAgent(api.handle, request('POST', { action: 'commit-bonfit-day', preview_id: (keptPlan.body as { preview_id: string }).preview_id }), uinA)).body)
+      .toMatchObject({ committed: true, rules: [{ project: '瑜伽', weekdays: [6] }] });
+    expect((await callAgent(api.handle, request('POST', { action: 'preview-bonfit-plan', rules: [{ project: '拳击', weekdays: [6] }] }), uinA)).body)
+      .toMatchObject({ written: false, reason: 'unknown' });
   });
 });
 

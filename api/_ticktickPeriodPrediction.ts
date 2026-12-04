@@ -17,6 +17,7 @@ export async function syncPeriodPredictionTask(api: TickTickApi, options: {
   const year = Number(today.slice(0, 4));
   // January still needs the previous year's cycle anchor.
   const { cycle, periods } = await readSwimmingCycle([year - 1, year, year + 1]);
+  if (cycle.gender === 'male') return { updated: 0, created: 0 };
 
   const prediction = estimateCycle(cycle, periods, today);
   if (!prediction.nextPeriodStart) return { updated: 0, created: 0 };

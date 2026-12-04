@@ -46,11 +46,14 @@ export interface TrainingSource {
   completions?: TrainingCompletion[]; entries?: LifeEntries; periodDays?: string[];
   calendarCompletions?: TrainingCompletion[];
   settings?: TrainingSettings;
+  plan?: TrainingPlan;
   hairWash?: HairWashSchedule | null;
 }
 
 export interface TrainingProject { key: string; name: string; notes: string; rotation: boolean; tags?: TrainingTag[] }
 export interface TrainingSettings { projects: TrainingProject[]; revision: string }
+export interface TrainingPlanRule { key: string; weekdays: number[] }
+export interface TrainingPlan { revision: string; rules: TrainingPlanRule[] }
 export const DEFAULT_TRAINING_SETTINGS: TrainingSettings = { projects: [], revision: '' };
 export const trainingIdentity = (task: TrainingTask) => task.key ?? trainingProjectKey(task.name);
 export const isSwimmingTraining = (task: Pick<TrainingTask, 'title' | 'name'>) => `${task.title}${task.name}`.includes('游泳');
@@ -306,8 +309,13 @@ export function rollingTrainingPlan(year: number, month: number, today: string, 
       && (!saved.completed || date === today) && savedProjects.length && savedProjects.every(key => !isMainProject(key)) ? saved : undefined;
     const phase = cycleDay(date, settings, periods);
     const mainDone = done.some(task => !isSwimmingTraining(task));
-    const main = tasks.filter((task) => {
-      if (!allowed(task, date) || task.rotation === false || isSwimmingTraining(task) || mainDone) return false;
+    const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+    const ruled = new Set((source.plan?.rules ?? []).map(rule => rule.key));
+    const scheduled = (source.plan?.rules ?? []).filter(rule => rule.weekdays.includes(weekday))
+      .map(rule => byKey.get(rule.key)).filter((task): task is TrainingTask => Boolean(task));
+    const main = scheduled.length ? scheduled.filter(task => allowed(task, date) && !isSwimmingTraining(task) && !mainDone
+      && !(phase?.phase === 'menstrual' && /HIIT|间歇/i.test(task.name))) : tasks.filter((task) => {
+      if (!allowed(task, date) || task.rotation === false || isSwimmingTraining(task) || mainDone || ruled.has(trainingIdentity(task))) return false;
       if (phase?.phase === 'menstrual' && /HIIT|间歇/i.test(task.name)) return false;
       return true;
     }).sort((a, b) => compareTrainingOrder(last.get(trainingIdentity(a)) ?? '', last.get(trainingIdentity(b)) ?? '')

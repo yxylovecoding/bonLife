@@ -94,6 +94,7 @@ export interface LifeYear {
   skinHistory?: LifeEntries;
   symptomHistory?: LifeEntries;
 }
+export type LifeGender = 'none' | 'male' | 'female';
 export interface CycleSettings {
   lastPeriodStart: string;
   cycleLength: number;
@@ -102,6 +103,7 @@ export interface CycleSettings {
   revision: string;
   periodStarts?: string[];
   automatic?: boolean;
+  gender?: LifeGender;
 }
 export const DEFAULT_CYCLE: CycleSettings = { lastPeriodStart: '', cycleLength: 28, periodLength: 5, trainingDays: [1, 3, 5], revision: '', automatic: true };
 export interface DoneItem {
@@ -173,10 +175,12 @@ export function parseCycleSettings(value: unknown): CycleSettings {
     || !Number.isInteger(input.periodLength) || input.periodLength < 1 || input.periodLength > 10
     || (input.automatic !== undefined && typeof input.automatic !== 'boolean')
     || !Array.isArray(input.trainingDays) || input.trainingDays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)
-    || typeof input.revision !== 'string' || input.revision.length > 80) throw new Error('经期设置无效');
+    || typeof input.revision !== 'string' || input.revision.length > 80
+    || (input.gender !== undefined && !['none', 'male', 'female'].includes(input.gender))) throw new Error('经期设置无效');
   if (input.lastPeriodStart) lifeYear(input.lastPeriodStart.slice(0, 4));
   return { lastPeriodStart: input.lastPeriodStart, cycleLength: input.cycleLength, periodLength: input.periodLength,
-    trainingDays: [...new Set(input.trainingDays)].sort(), revision: input.revision, automatic: input.automatic !== false };
+    trainingDays: [...new Set(input.trainingDays)].sort(), revision: input.revision, automatic: input.automatic !== false,
+    gender: input.gender ?? 'none' };
 }
 
 export function entrySummary(kind: LifeKind, entry?: LifeEntry): string {

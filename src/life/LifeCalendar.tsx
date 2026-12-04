@@ -86,18 +86,19 @@ export default function LifeCalendar({ app, owner, onExpired }: { app: LifeAppKi
   const symptoms = useMemo(() => kind === 'well' ? [...symptomHistory('eyes', symptomEntries), ...symptomHistory('discomfort', symptomEntries)]
     : kind === 'eyes' || kind === 'discomfort' ? symptomHistory(kind, symptomEntries) : [], [kind, symptomEntries]);
   const skinSettings = current?.skinSettings ?? DEFAULT_SKIN_SETTINGS;
-  const periodSet = new Set(current?.periodDays ?? []);
   const cycle = current?.cycle ?? DEFAULT_CYCLE;
+  const recordedPeriods = cycle.gender === 'male' ? [] : current?.periodDays ?? [];
+  const periodSet = new Set(recordedPeriods);
   const cells = calendarCells(year, month);
-  const cycleEstimate = useMemo(() => ({ ...cycle, ...estimateCycle(cycle, current?.periodDays ?? [], now) }), [cycle, current?.periodDays, now]);
+  const cycleEstimate = useMemo(() => ({ ...cycle, ...estimateCycle(cycle, recordedPeriods, now) }), [cycle, recordedPeriods, now]);
   const trainingSource = useLifeTraining(year, !loading && !syncing && Boolean(current)
     && (kind === 'training' || draft?.kind === 'training' || cycleSettings), onExpired);
   const library = useMemo(() => trainingLibrary(trainingSource.current?.tasks ?? [], trainingSource.current?.settings), [trainingSource.current]);
   const hasTrainingSource = Boolean(trainingSource.current && (trainingSource.current.tasks.length || trainingSource.current.settings?.projects.length));
   const rolling = useMemo(() => hasTrainingSource ? rollingTrainingPlan(year, month, now, trainingSource.current!,
-    cycle, current?.periodDays ?? [], current?.entries ?? {}) : null, [hasTrainingSource, year, month, now, trainingSource.current, cycle, current]);
+    cycle, recordedPeriods, current?.entries ?? {}) : null, [hasTrainingSource, year, month, now, trainingSource.current, cycle, recordedPeriods, current]);
   const trainingPlan = kind === 'training' ? rolling?.plans ?? monthlyTrainingPlan(year, month, now,
-    undefined, cycle, current?.periodDays ?? [], current?.entries ?? {}) : new Map<string, TrainingRecord>();
+    undefined, cycle, recordedPeriods, current?.entries ?? {}) : new Map<string, TrainingRecord>();
   const stripItems = useMemo(() => {
     const result = new Map<string, CalendarStripItem[]>();
     const trainingNames = new Map(library.map((task) => [trainingIdentity(task), task.name]));
@@ -111,15 +112,15 @@ export default function LifeCalendar({ app, owner, onExpired }: { app: LifeAppKi
   }, [cells, current, kind, library, trainingPlan]);
   const strips = useMemo(() => calendarStripSegments(cells, stripItems), [cells, stripItems]);
   const futurePlanCount = [...trainingPlan].filter(([date, record]) => date >= now && record.plan).length;
-  const hasCycle = cells.some((date) => date && cycleDay(date, cycle, current?.periodDays ?? []));
+  const hasCycle = cells.some((date) => date && cycleDay(date, cycle, recordedPeriods));
   const todayOverview = useMemo(() => {
-    const periods = [...new Set([...(trainingSource.current?.periodDays ?? []), ...(current?.periodDays ?? [])])];
+    const periods = cycle.gender === 'male' ? [] : [...new Set([...(trainingSource.current?.periodDays ?? []), ...recordedPeriods])];
     const entries = { ...trainingSource.current?.entries, ...current?.entries };
     const training = hasTrainingSource ? rollingTrainingPlan(Number(now.slice(0, 4)), Number(now.slice(5, 7)), now,
       trainingSource.current!, cycle, periods, entries).plans.get(now)
       : plannedTraining(now, now, undefined, cycle, periods, entries[`training:${now}`]?.training);
     return { phase: cycleDay(now, cycle, periods), training };
-  }, [now, trainingSource.current, current, hasTrainingSource, cycle]);
+  }, [now, trainingSource.current, current, hasTrainingSource, cycle, recordedPeriods]);
   const todayAdvice = todayOverview.phase ? CYCLE_GUIDANCE[todayOverview.phase.phase] : null;
   const todayLoading = loading || syncing || trainingSource.busy;
 
@@ -272,7 +273,7 @@ export default function LifeCalendar({ app, owner, onExpired }: { app: LifeAppKi
         if (!date) return <div className="life-empty-day" key={`empty-${index}`} aria-hidden="true" />;
         const entry = current?.entries[`${kind}:${date}`];
         const period = periodSet.has(date);
-        const phase = visibleCycleDay(date, cycle, current?.periodDays ?? [], now);
+        const phase = visibleCycleDay(date, cycle, recordedPeriods, now);
         const phaseLabel = phase ? `${phase.estimated ? '预计·' : ''}${CYCLE_GUIDANCE[phase.phase].label}` : '';
         const planned = kind === 'training' ? trainingPlan.get(date) : undefined;
         const skinSuggestion = kind === 'skin' && date === now && (!entry || !entry.revision) ? resolveSkinRecord(date, skinSettings, skinEntries) : undefined;
@@ -331,7 +332,7 @@ export default function LifeCalendar({ app, owner, onExpired }: { app: LifeAppKi
         setWellEditing(null); setSaved(true);
       }} />}
     {draft && current && !loading && <LifeEditor key={`${draft.kind}:${draft.date}`} initial={{ ...draft,
-      makeup: draft.makeup ?? current.entries[`${draft.kind}:${draft.date}`]?.makeup }} owner={owner} skinSettings={skinSettings} skinEntries={skinEntries} symptomEntries={symptomEntries} cycle={cycle} periodDays={current.periodDays} onExpired={onExpired}
+      makeup: draft.makeup ?? current.entries[`${draft.kind}:${draft.date}`]?.makeup }} owner={owner} skinSettings={skinSettings} skinEntries={skinEntries} symptomEntries={symptomEntries} cycle={cycle} periodDays={recordedPeriods} onExpired={onExpired}
       trainingLibrary={library}
       trainingCompletions={trainingSource.current?.completions}
       calendarCompletions={trainingSource.current?.calendarCompletions}

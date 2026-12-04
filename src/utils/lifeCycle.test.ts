@@ -14,6 +14,8 @@ describe('经期与训练计划', () => {
     expect(phases[0]?.estimated).toBe(false);
     expect(phases.slice(1).every((value) => value?.estimated)).toBe(true);
     expect(cycleDay('2026-10-04', cycle, ['2026-10-04'])).toEqual({ phase: 'menstrual', day: 1, estimated: false });
+    expect(cycleDay('2026-10-04', { ...cycle, gender: 'male' }, ['2026-10-04'])).toBeNull();
+    expect(parseCycleSettings(cycle).gender).toBe('none');
   });
   it('5 天经期在第 6 天切换，后两段仍按 28 天模板，每一天恰好属于一个阶段', () => {
     expect(cyclePhaseRanges(cycle)).toEqual([

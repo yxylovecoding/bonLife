@@ -1,7 +1,9 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { createSession } from './_auth.js';
 import { authenticateBonfitAgent } from './_bonfitAgentAuth.js';
 import { canonicalWxUin, consumeBindCode, revokeSelfBinding } from './_bonfitBind.js';
-import { cancelBonfitPreview, commitBonfitDay, listBonfitLibrary, previewBonfitDay, previewBonfitProject, previewBonfitRecord, queryBonfit, type BonfitProjectChange, type BonfitResult } from './_bonfitTraining.js';
+import { connectHosted, connectLogin, connectionStatus } from './_bonfitConnect.js';
+import { cancelBonfitPreview, commitBonfitDay, listBonfitLibrary, previewBonfitDay, previewBonfitGender, previewBonfitPlan, previewBonfitProject, previewBonfitRecord, queryBonfit, type BonfitProjectChange, type BonfitResult } from './_bonfitTraining.js';
 
 function jsonBody(req: VercelRequest): Record<string, unknown> | null {
   if (!req.headers['content-type']?.toLowerCase().startsWith('application/json')) return null;
@@ -38,6 +40,28 @@ export async function handleBonfitAgent(req: VercelRequest, res: VercelResponse,
       if (result === 'missing') return res.status(404).json({ error: '当前微信没有生效的绑定' });
       return res.status(200).json({ revoked: true });
     }
+    if (body.action === 'connection-status' && fields.length === 1) {
+      return res.status(200).json(await connectionStatus(uin));
+    }
+    if (body.action === 'connect-hosted' && fields.length === 1) {
+      const result = await connectHosted(uin);
+      if (result.status === 'invalid') return res.status(400).json({ error: '微信身份无效' });
+      if (result.loginAccount) await createSession(req, res, result.loginAccount);
+      return res.status(200).json({ connected: true, account: result.account });
+    }
+    if (body.action === 'connect-login') {
+      const allowed = fields.every(key => key === 'action' || key === 'username' || key === 'password');
+      const username = typeof body.username === 'string' ? body.username : '';
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (!allowed || fields.length !== 3 || !username || !password) {
+        return res.status(400).json({ error: allowed && fields.length < 3 ? '请同时填写账号和密码，或两项都留空' : '请求格式无效' });
+      }
+      const result = await connectLogin(uin, username, password);
+      if (result.status === 'incomplete') return res.status(400).json({ error: '请同时填写账号和密码，或两项都留空' });
+      if (result.status === 'rejected') return res.status(401).json({ error: '账号或密码错误' });
+      if (result.status !== 'connected') return res.status(400).json({ error: '微信身份无效' });
+      return res.status(200).json({ connected: true, account: result.account });
+    }
   } catch {
     return res.status(503).json({ error: '绑定服务暂不可用，请稍后重试' });
   }
@@ -58,6 +82,12 @@ export async function handleBonfitAgent(req: VercelRequest, res: VercelResponse,
       return send(await (body.action === 'commit-bonfit-day' ? commitBonfitDay(uin, body.preview_id) : cancelBonfitPreview(uin, body.preview_id)));
     }
     if (body.action === 'list-bonfit-library' && fields.length === 1) return send(await listBonfitLibrary(uin));
+    if (body.action === 'preview-bonfit-gender' && sameFields(fields, ['action', 'gender']) && typeof body.gender === 'string') {
+      return send(await previewBonfitGender(uin, body.gender));
+    }
+    if (body.action === 'preview-bonfit-plan' && sameFields(fields, ['action', 'rules']) && validPlan(body.rules)) {
+      return send(await previewBonfitPlan(uin, body.rules as { project: string; weekdays: number[] }[]));
+    }
     if (body.action === 'preview-bonfit-project' && typeof body.op === 'string' && typeof body.name === 'string'
       && (body.op === 'add' ? sameFields(fields, ['action', 'name', 'op'])
         : body.op === 'rename' && sameFields(fields, ['action', 'name', 'op', 'replacement']) && typeof body.replacement === 'string')) {
@@ -90,6 +120,16 @@ function recordPreview(body: Record<string, unknown>, fields: string[]) {
   if (fields.includes('completed') && typeof body.completed !== 'boolean') return false;
   if (fields.includes('note') && typeof body.note !== 'string') return false;
   return !fields.includes('changes') || validChanges(body.changes);
+}
+
+function validPlan(value: unknown): value is { project: string; weekdays: number[] }[] {
+  if (!Array.isArray(value) || value.length > 30) return false;
+  return value.every(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+    const rule = item as Record<string, unknown>;
+    return Object.keys(rule).length === 2 && typeof rule.project === 'string' && Array.isArray(rule.weekdays)
+      && rule.weekdays.every(day => Number.isInteger(day));
+  });
 }
 
 function validChanges(value: unknown): value is BonfitProjectChange[] {

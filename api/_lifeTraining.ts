@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { decryptTickTickToken, readAllTickTickTasks, routineRecurrence, TICKTICK_CONNECTION_KEY, TickTickOpenApiClient,
   type TickTickApi, type TickTickConnection, type TickTickTask } from './_ticktickTrips.js';
 import { isCalendarDate } from '../src/utils/outlookCalendar.js';
-import { DEFAULT_TRAINING_SETTINGS, isTrainingTitle, swimmingTrainingDates, trainingName, trainingProjectKey, trainingLibrary, type TrainingCompletion, type TrainingSettings, type TrainingSource, type TrainingTask } from '../src/utils/lifeTraining.js';
+import { DEFAULT_TRAINING_SETTINGS, isTrainingTitle, swimmingTrainingDates, trainingName, trainingProjectKey, trainingLibrary, type TrainingCompletion, type TrainingPlan, type TrainingSettings, type TrainingSource, type TrainingTask } from '../src/utils/lifeTraining.js';
 import type { LifeEntries } from '../src/utils/bonLife.js';
 import { readHairWashSchedule, readSwimmingCycle, syncSwimmingSchedule } from './_lifeSwimming.js';
 import { isHairWashTitle, type HairWashSchedule } from '../src/utils/lifeSwimming.js';
@@ -79,7 +79,7 @@ export async function readTrainingSource(year: number, proposed?: TrainingSnapsh
   const [snapshot, connection, { cycle, periods }, indexed, oldEntries, settings, calendarCompletions] = await Promise.all([
     proposed ?? kv.get<TrainingSnapshot>(TRAINING_SOURCE_KEY), kv.get<TickTickConnection>(TICKTICK_CONNECTION_KEY), readSwimmingCycle([year, currentYear]),
     kv.hgetall<LifeEntries>(LIFE_TRAINING_ENTRIES_KEY), Promise.all(years.map((value) => kv.hgetall<LifeEntries>(entriesKey(value)))),
-    kv.hgetall<{ trainingProjects?: TrainingSettings }>(LIFE_SETTINGS_KEY), readCalendarTrainingCompletions(),
+    kv.hgetall<{ trainingProjects?: TrainingSettings; trainingPlan?: TrainingPlan }>(LIFE_SETTINGS_KEY), readCalendarTrainingCompletions(),
   ]);
   const current = snapshot && (!connection || snapshot.connectionId === connectionId(connection)) ? snapshot : null;
   const entries = Object.fromEntries(Object.entries(Object.assign({}, ...oldEntries, indexed)).filter(([key]) => key.startsWith('training:'))) as LifeEntries;
@@ -102,6 +102,7 @@ export async function readTrainingSource(year: number, proposed?: TrainingSnapsh
     .map(item => [`${trainingProjectKey(item.project)}:${item.date}`, item])).values()];
   return { year, tasks, hairWash: current?.hairWash ?? null,
     completions, calendarCompletions, entries, periodDays: periods, settings: settings?.trainingProjects ?? DEFAULT_TRAINING_SETTINGS,
+    plan: settings?.trainingPlan,
     connected: Boolean(connection), syncedAt: current?.syncedAt ?? null };
 }
 

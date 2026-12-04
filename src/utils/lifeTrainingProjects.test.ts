@@ -149,6 +149,14 @@ describe('可复用训练项目', () => {
     expect(result.plans.get('2026-10-05')?.projects).toEqual([]);
     expect(result.plans.get('2026-10-06')?.projects).toEqual(['游泳']);
   });
+  it('课表把项目放在指定星期，其他天不再用它轮换', () => {
+    const golf = source('高尔夫');
+    const result = rollingTrainingPlan(2026, 10, '2026-10-05', { year: 2026, tasks: [golf], connected: false, syncedAt: null,
+      plan: { revision: '', rules: [{ key: trainingIdentity(golf), weekdays: [6] }] } }, DEFAULT_CYCLE, [], {});
+    expect(new Date('2026-10-10T00:00:00Z').getUTCDay()).toBe(6);
+    expect(result.plans.get('2026-10-10')?.plan).toContain('高尔夫');
+    expect(result.plans.get('2026-10-05')?.plan ?? '').not.toContain('高尔夫');
+  });
   it('限制空名称、重复名称、重复标识和过长内容', () => {
     expect(parseTrainingSettings(settings)).toEqual(settings);
     for (const project of [{ ...settings.projects[0], name: ' ' }, { ...settings.projects[0], key: '' },

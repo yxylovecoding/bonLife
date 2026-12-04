@@ -33,6 +33,10 @@ export default function LifeCycleSettings({ initial, periodDays, year, tickTickT
     <form className="persistent-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <div className="persistent-form-body">
       <div className="life-editor-heading"><h2 id="life-cycle-title">经期与运动</h2></div>
+      <fieldset className="life-training-days"><legend>性别</legend><div>{(['none', 'female', 'male'] as const).map((gender) =>
+        <button key={gender} type="button" disabled={busy} aria-pressed={(draft.gender ?? 'none') === gender} aria-label={gender === 'male' ? '男' : gender === 'female' ? '女' : '无'}
+          onClick={() => change({ gender })}>{gender === 'male' ? '男' : gender === 'female' ? '女' : '无'}</button>)}</div></fieldset>
+      {draft.gender === 'male' ? null : <>
       <label className="life-field">最近月经开始<input type="date" min="1900-01-01" max={today} value={startEdited ? draft.lastPeriodStart : estimate.lastPeriodStart} disabled={busy}
         onChange={(event) => { setStartEdited(true); change({ lastPeriodStart: event.target.value }); }} /></label>
       <label className="life-cycle-auto"><input type="checkbox" checked={automatic} disabled={busy}
@@ -44,6 +48,7 @@ export default function LifeCycleSettings({ initial, periodDays, year, tickTickT
           onChange={(event) => change({ periodLength: Number(event.target.value) })} /></label></div>
       <p className="life-empty-state" role="status">{automatic ? estimate.cycleSamples ? '预测已更新' : '待积累周期记录' : '手动设置'}
         {estimate.nextPeriodStart && <> · 下次预计 {estimate.nextPeriodStart}{estimate.nextPeriodStart < today ? ' · 待确认' : ''}</>}</p>
+      </>}
       {tickTickTraining ? <p className="life-empty-state">运动安排 · 自动轮换</p> : <fieldset className="life-training-days"><legend>运动日</legend><div>{[1, 2, 3, 4, 5, 6, 0].map((day, index) =>
         <button key={day} type="button" disabled={busy} aria-pressed={draft.trainingDays.includes(day)} aria-label={`周${'一二三四五六日'[index]}`}
           onClick={() => change({ trainingDays: draft.trainingDays.includes(day) ? draft.trainingDays.filter((value) => value !== day) : [...draft.trainingDays, day] })}>{'一二三四五六日'[index]}</button>)}</div></fieldset>}

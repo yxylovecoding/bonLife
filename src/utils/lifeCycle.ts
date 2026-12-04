@@ -69,7 +69,7 @@ export function cyclePhaseRanges(settings: CycleSettings): { phase: CyclePhase; 
 }
 
 export function cycleDay(date: string, settings: CycleSettings, periodDays: string[]): CycleDay | null {
-  if (!isCalendarDate(date)) return null;
+  if (!isCalendarDate(date) || settings.gender === 'male') return null;
   const { days, starts } = periodHistory(settings, periodDays);
   const anchor = starts.filter((start) => start <= date).pop();
   if (!anchor) return null;

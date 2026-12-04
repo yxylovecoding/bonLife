@@ -4,8 +4,8 @@ import { authorizeAccountScope, runAccountRequest } from './_accountScope.js';
 import { entriesKey, LIFE_SETTINGS_KEY, LIFE_TRAINING_ENTRIES_KEY, SAVE_LIFE_ENTRY } from './_bonLife.js';
 import { canonicalWxUin, isBonAccountId, wxBindKey, type WxBinding } from './_bonfitBind.js';
 import { kv as rawKv } from './_storage.js';
-import { LIFE_TEXT_LIMIT, type LifeEntry, type TrainingRecord } from '../src/utils/bonLife.js';
-import { isTrainingCategory, parseTrainingSettings, trainingDisplayName, trainingProjectKey, trainingProjectName, type TrainingProject, type TrainingSettings } from '../src/utils/lifeTraining.js';
+import { DEFAULT_CYCLE, LIFE_TEXT_LIMIT, parseCycleSettings, type CycleSettings, type LifeEntry, type LifeGender, type TrainingRecord } from '../src/utils/bonLife.js';
+import { isTrainingCategory, parseTrainingSettings, trainingDisplayName, trainingProjectKey, trainingProjectName, type TrainingPlan, type TrainingPlanRule, type TrainingProject, type TrainingSettings } from '../src/utils/lifeTraining.js';
 
 export const BONFIT_PREVIEW_TTL_SECONDS = 600;
 const PREVIEW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -25,13 +25,15 @@ export interface BonfitLibraryProject { name: string; notes: string }
 export interface BonfitResult { status: number; body: Record<string, unknown> }
 
 interface StoredPreview {
-  kind?: 'day' | 'library';
+  kind?: 'day' | 'library' | 'gender' | 'plan';
   wxUin: string;
   date: string;
   baseRevision: string;
   text: string;
   after?: TrainingRecord;
   settings?: TrainingSettings;
+  gender?: LifeGender;
+  plan?: TrainingPlan;
   expiresAt: number;
 }
 
@@ -226,8 +228,68 @@ function libraryOutcome(reason: 'unchanged' | 'duplicate' | 'unknown' | 'ambiguo
   return { status: 200, body: { written: false, reason, candidates: publicProjects(projects).map(item => item.name) } };
 }
 
+const GENDERS: Record<string, LifeGender> = { none: 'none', male: 'male', female: 'female', 无: 'none', 男: 'male', 女: 'female' };
+
+async function readCycle(): Promise<CycleSettings> {
+  const stored = await accountKv.hget<CycleSettings>(LIFE_SETTINGS_KEY, 'cycle');
+  if (!stored || typeof stored !== 'object') return { ...DEFAULT_CYCLE };
+  try { return parseCycleSettings({ ...DEFAULT_CYCLE, ...stored, revision: stored.revision ?? '' }); }
+  catch { return { ...DEFAULT_CYCLE, gender: stored.gender }; }
+}
+
+async function readPlan(): Promise<TrainingPlan> {
+  const stored = await accountKv.hget<TrainingPlan>(LIFE_SETTINGS_KEY, 'trainingPlan');
+  const rules = Array.isArray(stored?.rules) ? stored.rules.filter(rule => rule && typeof rule.key === 'string' && Array.isArray(rule.weekdays)) : [];
+  return { revision: typeof stored?.revision === 'string' ? stored.revision : '', rules };
+}
+
+function namedRules(rules: TrainingPlanRule[], projects: TrainingProject[]) {
+  return rules.map(rule => ({ project: projects.find(item => item.key === rule.key)?.name ?? trainingDisplayName(rule.key), weekdays: rule.weekdays }));
+}
+
 export async function listBonfitLibrary(wxUin: string): Promise<BonfitResult> {
-  return withBinding(wxUin, async () => ({ status: 200, body: { projects: publicProjects(await library()) } }));
+  return withBinding(wxUin, async () => ({ status: 200, body: { projects: publicProjects(await library()), gender: (await readCycle()).gender ?? 'none' } }));
+}
+
+export async function previewBonfitGender(wxUin: string, gender: string, now = Date.now()): Promise<BonfitResult> {
+  const next = GENDERS[gender];
+  if (!next) return invalid('性别无效');
+  return withBinding(wxUin, async uin => {
+    const current = await readCycle();
+    if ((current.gender ?? 'none') === next) return { status: 200, body: { written: false, reason: 'unchanged', gender: next } };
+    const id = await storePreview({
+      kind: 'gender', gender: next, wxUin: uin, date: '', baseRevision: current.revision ?? '', text: '',
+      expiresAt: now + BONFIT_PREVIEW_TTL_SECONDS * 1000,
+    });
+    return { status: 200, body: { preview_id: id, before: { gender: current.gender ?? 'none' }, after: { gender: next } } };
+  });
+}
+
+export async function previewBonfitPlan(wxUin: string, rules: { project: string; weekdays: number[] }[], now = Date.now()): Promise<BonfitResult> {
+  if (!Array.isArray(rules) || rules.length > 30) return invalid('请求无效');
+  return withBinding(wxUin, async uin => {
+    const projects = await library();
+    const current = await readPlan();
+    const next: TrainingPlanRule[] = [];
+    for (const rule of rules) {
+      const name = projectName(rule.project);
+      if (!name || !Array.isArray(rule.weekdays)) return invalid('请求无效');
+      const weekdays = [...new Set(rule.weekdays)].sort((left, right) => left - right);
+      if (!weekdays.length || weekdays.some(day => !Number.isInteger(day) || day < 0 || day > 6)) return invalid('星期无效');
+      const known = libraryHits(projects, trainingProjectKey(name));
+      if (!known.length) return candidates('unknown', projects.map(item => item.name));
+      if (known.length > 1) return candidates('ambiguous', known.map(item => item.name));
+      if (next.some(item => item.key === known[0].key)) return invalid('项目重复');
+      next.push({ key: known[0].key, weekdays });
+    }
+    const same = current.rules.length === next.length && current.rules.every((rule, index) => rule.key === next[index].key && rule.weekdays.join() === next[index].weekdays.join());
+    if (same) return { status: 200, body: { written: false, reason: 'unchanged', rules: namedRules(current.rules, projects) } };
+    const id = await storePreview({
+      kind: 'plan', plan: { revision: current.revision, rules: next }, wxUin: uin, date: '', baseRevision: current.revision, text: '',
+      expiresAt: now + BONFIT_PREVIEW_TTL_SECONDS * 1000,
+    });
+    return { status: 200, body: { preview_id: id, before: { rules: namedRules(current.rules, projects) }, after: { rules: namedRules(next, projects) } } };
+  });
 }
 
 export async function previewBonfitProject(wxUin: string, input: { op: string; name: string; replacement?: string }, now = Date.now()): Promise<BonfitResult> {
@@ -376,6 +438,8 @@ export async function commitBonfitDay(wxUin: string, previewId: string, now = Da
     const preview = await readPreview(uin, id, now);
     if (!preview) return invalid('预览不存在或已失效');
     if (preview.kind === 'library') return commitLibrary(id, preview);
+    if (preview.kind === 'gender') return commitGender(id, preview);
+    if (preview.kind === 'plan') return commitPlan(id, preview);
     const projects = await library();
     const mutationId = randomBytes(16).toString('hex');
     const year = Number(preview.date.slice(0, 4));
@@ -389,6 +453,33 @@ export async function commitBonfitDay(wxUin: string, previewId: string, now = Da
     if (!ok) return { status: 409, body: { error: '这一天的记录已在其他地方更新', current: day } };
     return { status: 200, body: { committed: true, day } };
   });
+}
+
+async function commitSetting(id: string, field: string, baseRevision: string, value: unknown, marker: string) {
+  const mutationId = randomBytes(16).toString('hex');
+  const next = { ...(value as object), revision: mutationId };
+  const saved = await accountKv.eval(SAVE_LIFE_ENTRY, [LIFE_SETTINGS_KEY],
+    [field, baseRevision, mutationId, JSON.stringify(next), marker]);
+  const [ok, stored] = evalPair(saved);
+  await accountKv.del(previewKey(id));
+  return { ok, stored, revision: mutationId };
+}
+
+async function commitGender(id: string, preview: StoredPreview): Promise<BonfitResult> {
+  if (!preview.gender) return invalid('预览不存在或已失效');
+  const current = await readCycle();
+  const next = parseCycleSettings({ ...current, gender: preview.gender, revision: current.revision ?? '' });
+  const saved = await commitSetting(id, 'cycle', preview.baseRevision, next, 'cycle');
+  if (!saved.ok) return { status: 409, body: { error: '性别已在其他地方更新', current: { gender: current.gender ?? 'none' } } };
+  return { status: 200, body: { committed: true, gender: preview.gender } };
+}
+
+async function commitPlan(id: string, preview: StoredPreview): Promise<BonfitResult> {
+  if (!preview.plan) return invalid('预览不存在或已失效');
+  const saved = await commitSetting(id, 'trainingPlan', preview.baseRevision, { rules: preview.plan.rules }, 'training-plan');
+  const projects = await library();
+  if (!saved.ok) return { status: 409, body: { error: '训练课表已在其他地方更新', current: { rules: namedRules((await readPlan()).rules, projects) } } };
+  return { status: 200, body: { committed: true, rules: namedRules(preview.plan.rules, projects) } };
 }
 
 async function commitLibrary(id: string, preview: StoredPreview): Promise<BonfitResult> {
