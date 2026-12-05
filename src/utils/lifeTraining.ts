@@ -219,6 +219,21 @@ export function swimmingTrainingDates(task: TrainingTask, today: string, through
   return dates;
 }
 
+function visibleTrainingRecord(saved: TrainingRecord | undefined, done: TrainingTask[], tasks: TrainingTask[]): TrainingRecord {
+  if (!done.length) return saved ?? { plan: '', effort: 'normal', completed: false, mode: 'auto' };
+  const doneKeys = done.map(trainingIdentity);
+  const savedCompleted = saved?.completed ? recordedTrainingProjects(saved, tasks) : [];
+  if (saved?.completed && doneKeys.every(key => savedCompleted.includes(key))) return saved;
+  const completed = [...new Set([...savedCompleted, ...doneKeys])];
+  if (saved?.plan.trim() && !saved.completed && saved.effort !== 'rest') {
+    const pending = recordedTrainingProjects(saved, tasks);
+    return { ...saved, plan: [saved.plan, ...done.map(task => `${task.name} · 已完成`)].join('\n'),
+      projects: [...new Set([...pending, ...doneKeys])], completed: false };
+  }
+  return { ...saved, plan: tasks.filter(task => completed.includes(trainingIdentity(task))).map(task => task.name).join('\n'),
+    projects: completed, effort: saved?.effort === 'rest' ? 'normal' : saved?.effort ?? 'normal', completed: true, mode: saved?.mode ?? 'auto' };
+}
+
 export function rollingTrainingPlan(year: number, month: number, today: string, source: TrainingSource,
   settings: CycleSettings, periods: string[], localEntries: LifeEntries, allowed: (task: TrainingTask, date: string) => boolean = () => true) {
   // Category-only TickTick tasks remain readable as history, but cannot become
@@ -293,9 +308,7 @@ export function rollingTrainingPlan(year: number, month: number, today: string, 
     const done = [...(actual.get(date) ?? [])].map((key) => byKey.get(key)!);
     byDate.set(date, done);
     const saved = entries[`training:${date}`]?.training;
-    plans.set(date, saved ?? (done.length ? { plan: done.map((task) => task.name).join('\n'), effort: 'normal',
-      completed: true, mode: 'auto', projects: done.map(trainingIdentity) }
-      : { plan: '', effort: 'normal', completed: false, mode: 'auto' }));
+    plans.set(date, visibleTrainingRecord(saved, done, tasks));
   }
   // Future days are a forecast. Each new visit starts from actual completions,
   // so an uncompleted past plan cannot silently move the rotation forward.
@@ -325,7 +338,7 @@ export function rollingTrainingPlan(year: number, month: number, today: string, 
     if (independentSwimming) suggested = suggested.filter(task => !savedProjects.includes(trainingIdentity(task)));
     let record: TrainingRecord;
     if (saved && !independentSwimming && (saved.completed || saved.mode !== 'auto')) {
-      record = saved;
+      record = visibleTrainingRecord(saved, done, tasks);
     } else {
       const effort = independentSwimming ? 'normal' : saved?.effort ?? 'normal';
       record = automaticTraining(date, suggested, settings, periods, effort);

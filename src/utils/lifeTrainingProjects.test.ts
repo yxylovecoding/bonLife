@@ -50,6 +50,27 @@ describe('可复用训练项目', () => {
     expect(completedTrainingRecord('2026-10-05', library, manual)).toMatchObject({ projects: ['游泳'], completed: true });
     expect(completedTrainingRecord('2026-10-05', library)).toMatchObject({ projects: [], completed: false, mode: 'auto' });
   });
+  it('月历合并本地记录和日历私教完成，和弹窗的已选项目一致', () => {
+    const privateTraining = { ...source('私教'), rotation: false };
+    const yoga = { ...source('瑜伽'), rotation: false };
+    const date = '2026-12-05';
+    const completions = [{ project: '私教', date }];
+    const base = { year: 2026, tasks: [privateTraining, yoga], connected: false, syncedAt: null, completions,
+      calendarCompletions: completions };
+    const emptySaved = { plan: '', effort: 'normal' as const, completed: false, mode: 'manual' as const };
+    const entry = (training: typeof emptySaved | ReturnType<typeof completedTrainingRecord>) =>
+      ({ [`training:${date}`]: { text: '', revision: '', training } });
+    const empty = rollingTrainingPlan(2026, 12, '2026-12-06', base, DEFAULT_CYCLE, [], entry(emptySaved));
+    expect(empty.plans.get(date)).toMatchObject({ plan: '私教', projects: ['私教'], completed: true });
+    expect([...empty.completedByDate.get(date)!]).toEqual(['私教']);
+    expect(completedTrainingRecord(date, trainingLibrary(base.tasks), emptySaved, completions).projects).toEqual(['私教']);
+    const savedYoga = completedTrainingRecord(date, trainingLibrary(base.tasks),
+      { plan: '瑜伽', projects: ['瑜伽'], effort: 'normal', completed: true });
+    const both = rollingTrainingPlan(2026, 12, '2026-12-06', base, DEFAULT_CYCLE, [], entry(savedYoga));
+    expect(both.plans.get(date)).toMatchObject({ projects: ['瑜伽', '私教'], completed: true });
+    expect(both.plans.get(date)?.plan).toContain('私教');
+    expect(both.plans.get(date)?.plan).toContain('瑜伽');
+  });
   it('TickTick 改名为燃脂操后绑定同名自建项目，保留原记录标识且不重复排课', () => {
     const project = { key: 'custom-cardio', name: '燃脂操', notes: '30 分钟', rotation: true, tags: ['有氧'] as const };
     const configured = { revision: '', projects: [{ ...project, tags: [...project.tags] }] };
