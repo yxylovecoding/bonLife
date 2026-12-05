@@ -72,16 +72,30 @@ export function trainingTask(task: TickTickTask, year: number, adjustDate: (date
     scheduledDate: date ?? undefined, repeatFlag: task.repeatFlag };
 }
 
+async function readTrainingSync(proposed?: TrainingSnapshot) {
+  const [snapshot, connection, calendarCompletions] = await Promise.all([
+    proposed ?? kv.get<TrainingSnapshot>(TRAINING_SOURCE_KEY), kv.get<TickTickConnection>(TICKTICK_CONNECTION_KEY),
+    readCalendarTrainingCompletions(),
+  ]);
+  const current = snapshot && (!connection || snapshot.connectionId === connectionId(connection)) ? snapshot : null;
+  const completions = [...new Map([...(current?.completions ?? []), ...calendarCompletions]
+    .map(item => [`${trainingProjectKey(item.project)}:${item.date}`, item])).values()];
+  return { current, completions, calendarCompletions, connected: Boolean(connection) };
+}
+
+export async function readTrainingCompletions(): Promise<TrainingCompletion[]> {
+  return (await readTrainingSync()).completions;
+}
+
 export async function readTrainingSource(year: number, proposed?: TrainingSnapshot): Promise<TrainingSource> {
   const today = shanghaiDay();
   const currentYear = Number(today.slice(0, 4));
   const years = [...new Set([currentYear - 1, currentYear, year])].filter((value) => value >= 1900);
-  const [snapshot, connection, { cycle, periods }, indexed, oldEntries, settings, calendarCompletions] = await Promise.all([
-    proposed ?? kv.get<TrainingSnapshot>(TRAINING_SOURCE_KEY), kv.get<TickTickConnection>(TICKTICK_CONNECTION_KEY), readSwimmingCycle([year, currentYear]),
+  const [{ current, completions, calendarCompletions, connected }, { cycle, periods }, indexed, oldEntries, settings] = await Promise.all([
+    readTrainingSync(proposed), readSwimmingCycle([year, currentYear]),
     kv.hgetall<LifeEntries>(LIFE_TRAINING_ENTRIES_KEY), Promise.all(years.map((value) => kv.hgetall<LifeEntries>(entriesKey(value)))),
-    kv.hgetall<{ trainingProjects?: TrainingSettings; trainingPlan?: TrainingPlan }>(LIFE_SETTINGS_KEY), readCalendarTrainingCompletions(),
+    kv.hgetall<{ trainingProjects?: TrainingSettings; trainingPlan?: TrainingPlan }>(LIFE_SETTINGS_KEY),
   ]);
-  const current = snapshot && (!connection || snapshot.connectionId === connectionId(connection)) ? snapshot : null;
   const entries = Object.fromEntries(Object.entries(Object.assign({}, ...oldEntries, indexed)).filter(([key]) => key.startsWith('training:'))) as LifeEntries;
   const tasks = (current?.tasks ?? []).map((task) => {
     const result = trainingTask(task, year);
@@ -98,12 +112,10 @@ export async function readTrainingSource(year: number, proposed?: TrainingSnapsh
     tasks.push({ id: `calendar:${key}`, key, name: project, title: project, rotation: false,
       schedule: '', dates: [], notes: '', links: [] });
   }
-  const completions = [...new Map([...(current?.completions ?? []), ...calendarCompletions]
-    .map(item => [`${trainingProjectKey(item.project)}:${item.date}`, item])).values()];
   return { year, tasks, hairWash: current?.hairWash ?? null,
     completions, calendarCompletions, entries, periodDays: periods, settings: settings?.trainingProjects ?? DEFAULT_TRAINING_SETTINGS,
     plan: settings?.trainingPlan,
-    connected: Boolean(connection), syncedAt: current?.syncedAt ?? null };
+    connected, syncedAt: current?.syncedAt ?? null };
 }
 
 export function trainingCompletions(tasks: TickTickTask[], today: string): TrainingCompletion[] {

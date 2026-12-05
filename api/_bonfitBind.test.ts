@@ -310,7 +310,7 @@ describe('BonFit 运动记录', () => {
     expect(JSON.stringify(closed.body)).not.toContain(uinA);
   });
 
-  it('31 天查询只读一次当年记录，不按天连着读', async () => {
+  it('31 天查询批量读运动记录，不按天连着读', async () => {
     const { api, user } = await bindUser('span-user', uinA);
     await writeTraining(user.accountId);
     const storage = await import('./_storage.js');
@@ -320,8 +320,49 @@ describe('BonFit 运动记录', () => {
     expect(queried.status).toBe(200);
     expect(queried.body).toMatchObject({ bound: true, count: 1, days: [{ date: '2026-12-02', projects: [{ key: '游泳', name: '游泳' }] }] });
     expect(JSON.stringify(queried.body)).not.toContain('leak-marker');
-    expect(hgetall).toHaveBeenCalledTimes(1);
+    expect(hgetall).toHaveBeenCalledTimes(2);
     expect(hget.mock.calls.filter((call) => String(call[1]).startsWith('training:'))).toEqual([]);
+  });
+
+  it('合并账号内同步完成和手动记录，去重且保留手动备注', async () => {
+    const { api, user } = await bindUser('sync-user', uinA);
+    const stored = await writeTraining(user.accountId);
+    const { CALENDAR_TRAINING_KEY } = await import('./_lifeCalendarTraining.js');
+    const { TRAINING_SOURCE_KEY } = await import('./_lifeTraining.js');
+    await stored.runAccountRequest(async () => {
+      stored.authorizeAccountScope(user.accountId);
+      await stored.kv.set(CALENDAR_TRAINING_KEY, { completions: [
+        { date: '2026-12-01', project: '私教 First' },
+        { date: '2026-12-02', project: '游泳' },
+        { date: '2026-12-04', project: '瑜伽' },
+      ] });
+      await stored.kv.set(TRAINING_SOURCE_KEY, { completions: [
+        { date: '2026-12-01', project: '私教' },
+        { date: '2026-12-03', project: '跑步' },
+      ] });
+      await stored.kv.hset(stored.mirror, {
+        'training:2026-12-02': {
+          text: '索引中的备注', revision: 'indexed-rev',
+          training: { plan: '游泳', effort: 'easy', completed: true, mode: 'manual', projects: ['游泳'] },
+        },
+        'training:2026-12-04': {
+          text: '计划备注', revision: 'planned-rev',
+          training: { plan: '游泳', effort: 'normal', completed: false, mode: 'auto', projects: ['游泳'] },
+        },
+      });
+    });
+    const query = { action: 'query-bonfit', start_date: '2026-12-01', end_date: '2026-12-04' };
+    expect((await callAgent(api.handle, request('POST', query), uinA)).body).toMatchObject({ bound: true, count: 4, days: [
+      { date: '2026-12-01', completed: true, projects: [{ key: '私教', name: '私教' }] },
+      { date: '2026-12-02', completed: true, effort: 'easy', note: '索引中的备注', revision: 'indexed-rev', projects: [{ name: '游泳' }] },
+      { date: '2026-12-03', completed: true, projects: [{ name: '跑步' }] },
+      { date: '2026-12-04', completed: true, note: '计划备注', projects: [{ name: '瑜伽' }] },
+    ] });
+    expect((await callAgent(api.handle, request('POST', { ...query, project: '私教first' }), uinA)).body)
+      .toMatchObject({ count: 1, days: [{ date: '2026-12-01', projects: [{ name: '私教' }] }] });
+    const other = await bindUser('other-sync-user', uinB);
+    expect((await callAgent(other.api.handle, request('POST', query), uinB)).body).toEqual({ bound: true, count: 0, days: [] });
+    expect(await stored.readEntry('training:2026-12-01')).toBeNull();
   });
 
   it('只返回绑定账号的运动日，预览不落库，确认后才保存', async () => {

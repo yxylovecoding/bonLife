@@ -5,6 +5,7 @@ import { entriesKey, LIFE_SETTINGS_KEY, LIFE_TRAINING_ENTRIES_KEY, SAVE_LIFE_ENT
 import { canonicalWxUin, isBonAccountId, wxBindKey, type WxBinding } from './_bonfitBind.js';
 import { ensureGuestAccount } from './_bonfitConnect.js';
 import { kv as rawKv } from './_storage.js';
+import { readTrainingCompletions } from './_lifeTraining.js';
 import { DEFAULT_CYCLE, LIFE_TEXT_LIMIT, parseCycleSettings, type CycleSettings, type LifeEntry, type LifeGender, type TrainingRecord } from '../src/utils/bonLife.js';
 import { isTrainingCategory, parseTrainingSettings, trainingDisplayName, trainingProjectKey, trainingProjectName, type TrainingPlan, type TrainingPlanRule, type TrainingProject, type TrainingSettings } from '../src/utils/lifeTraining.js';
 
@@ -163,20 +164,51 @@ function dayHits(keys: string[], wanted: string, name: string) {
   return keys.filter(key => key === wanted || trainingProjectKey(key) === wanted || trainingDisplayName(key) === name);
 }
 
+function includeSyncedCompletions(date: string, saved: BonfitDayView | null, syncedNames: string[], library: TrainingProject[]): BonfitDayView | null {
+  if (!syncedNames.length) return saved;
+  const projects = new Map<string, BonfitDayProject>();
+  // A planned exercise counts as completed only after it was logged or synced.
+  if (saved?.completed && saved.effort !== 'rest') {
+    for (const project of saved.projects) projects.set(trainingProjectKey(project.name) || project.key, project);
+  }
+  for (const name of syncedNames) {
+    const key = trainingProjectKey(name);
+    if (!key || projects.has(key)) continue;
+    const known = library.find(item => item.key === key || trainingProjectKey(item.name) === key);
+    projects.set(key, { key: known?.key ?? key, name: known?.name ?? trainingDisplayName(name) });
+  }
+  if (!projects.size) return saved;
+  return {
+    date, revision: saved?.revision ?? '', completed: true, effort: saved?.effort === 'easy' ? 'easy' : 'normal',
+    mode: saved?.mode ?? 'auto', projects: [...projects.values()], note: saved?.note ?? '',
+  };
+}
+
 export async function queryBonfit(wxUin: string, input: { startDate: string; endDate: string; project?: string }): Promise<BonfitResult> {
   const dates = datesInRange(input.startDate, input.endDate);
   if (!dates) return invalid('日期范围无效');
   if (input.project !== undefined && !projectName(input.project)) return invalid('项目名称无效');
   const result = await withBinding(wxUin, async () => {
     const year = Number(dates[0].slice(0, 4));
-    const [projects, stored] = await Promise.all([
+    const [projects, stored, indexed, completions] = await Promise.all([
       library(),
       accountKv.hgetall<Record<string, LifeEntry>>(entriesKey(year)),
+      accountKv.hgetall<Record<string, LifeEntry>>(LIFE_TRAINING_ENTRIES_KEY),
+      readTrainingCompletions(),
     ]);
+    const syncedByDate = new Map<string, string[]>();
+    for (const { date, project } of completions) {
+      if (date < input.startDate || date > input.endDate) continue;
+      const names = syncedByDate.get(date);
+      if (names) names.push(project);
+      else syncedByDate.set(date, [project]);
+    }
     const wanted = input.project === undefined ? '' : trainingProjectKey(projectName(input.project) ?? '');
     const days: BonfitDayView[] = [];
     for (const date of dates) {
-      const view = dayView(date, stored?.[`training:${date}`] ?? null, projects);
+      const field = `training:${date}`;
+      const saved = dayView(date, indexed?.[field] ?? stored?.[field] ?? null, projects);
+      const view = includeSyncedCompletions(date, saved, syncedByDate.get(date) ?? [], projects);
       if (!view) continue;
       if (wanted && !view.projects.some(item => item.key === wanted || trainingProjectKey(item.name) === wanted)) continue;
       days.push(view);
