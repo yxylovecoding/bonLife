@@ -5,7 +5,7 @@ import { entriesKey, LIFE_SETTINGS_KEY, LIFE_TRAINING_ENTRIES_KEY, SAVE_LIFE_ENT
 import { canonicalWxUin, isBonAccountId, wxBindKey, type WxBinding } from './_bonfitBind.js';
 import { ensureGuestAccount } from './_bonfitConnect.js';
 import { kv as rawKv } from './_storage.js';
-import { readTrainingCompletions, readTrainingProjectSources } from './_lifeTraining.js';
+import { readTrainingCompletions, readTrainingProjectSources, readTrainingProjectSourcesWithCompletions } from './_lifeTraining.js';
 import { DEFAULT_CYCLE, LIFE_TEXT_LIMIT, parseCycleSettings, type CycleSettings, type LifeEntry, type LifeGender, type TrainingRecord } from '../src/utils/bonLife.js';
 import { isTrainingCategory, parseTrainingSettings, trainingDisplayName, trainingIdentity, trainingLibrary, trainingProjectKey, trainingProjectName, type TrainingPlan, type TrainingPlanRule, type TrainingProject, type TrainingSettings } from '../src/utils/lifeTraining.js';
 
@@ -106,15 +106,18 @@ async function library(): Promise<TrainingProject[]> {
   return (await librarySettings()).projects;
 }
 
-async function visibleLibrary(settings?: TrainingSettings): Promise<TrainingProject[]> {
-  const saved = settings ?? await librarySettings();
-  const sources = await readTrainingProjectSources(saved);
+function visibleLibraryFromSources(saved: TrainingSettings, sources: Awaited<ReturnType<typeof readTrainingProjectSources>>): TrainingProject[] {
   const imported = trainingLibrary(sources, saved);
   const savedKeys = new Set(saved.projects.map(item => item.key));
   const synced = imported.filter(item => !savedKeys.has(trainingIdentity(item)) && item.aliases?.length);
   return [...saved.projects.map(item => ({ ...item, name: trainingDisplayName(item.name) })), ...synced.map(item => ({
     key: trainingProjectKey(item.name), name: item.name, notes: item.notes, rotation: item.rotation ?? false,
   }))];
+}
+
+async function visibleLibrary(settings?: TrainingSettings): Promise<TrainingProject[]> {
+  const saved = settings ?? await librarySettings();
+  return visibleLibraryFromSources(saved, await readTrainingProjectSources(saved));
 }
 
 function publicProjects(projects: TrainingProject[]): BonfitLibraryProject[] {
@@ -173,6 +176,10 @@ function libraryHits(projects: TrainingProject[], wanted: string) {
 
 function dayHits(keys: string[], wanted: string, name: string) {
   return keys.filter(key => key === wanted || trainingProjectKey(key) === wanted || trainingDisplayName(key) === name);
+}
+
+function syncedNamesOn(date: string, completions: { date: string; project: string }[]): string[] {
+  return completions.filter(item => item.date === date).map(item => item.project);
 }
 
 function includeSyncedCompletions(date: string, saved: BonfitDayView | null, syncedNames: string[], library: TrainingProject[]): BonfitDayView | null {
@@ -237,9 +244,12 @@ export async function previewBonfitDay(wxUin: string, input: { date: string; op:
   if (input.op === 'replace' && !replacement) return invalid('项目名称无效');
   if (input.op !== 'replace' && input.replacement !== undefined) return invalid('请求无效');
   return withBinding(wxUin, async uin => {
-    const projects = await visibleLibrary();
-    const entry = await readEntry(input.date);
+    const [settings, entry] = await Promise.all([librarySettings(), readEntry(input.date)]);
+    const { tasks, completions } = await readTrainingProjectSourcesWithCompletions(settings);
+    const projects = visibleLibraryFromSources(settings, tasks);
+    const syncedNames = syncedNamesOn(input.date, completions);
     const current = dayView(input.date, entry, projects);
+    const before = includeSyncedCompletions(input.date, current, syncedNames, projects);
     const keys = current?.projects.map(item => item.key) ?? [];
     const wanted = trainingProjectKey(project);
     const resolved = resolveChange(input.op, project, replacement, wanted, keys, projects, current);
@@ -257,8 +267,9 @@ export async function previewBonfitDay(wxUin: string, input: { date: string; op:
         return {
           status: 200,
           body: {
-            preview_id: id, date: input.date, revision: preview.baseRevision, before: current,
-            after: { projects: namesOf(record.projects ?? [], projects).map((name, index) => ({ key: record.projects?.[index] ?? '', name })), completed: record.completed, effort: record.effort, mode: 'manual' },
+            preview_id: id, date: input.date, revision: preview.baseRevision, before,
+            after: includeSyncedCompletions(input.date, dayView(input.date,
+              { text: preview.text, revision: preview.baseRevision, training: record }, projects), syncedNames, projects),
           },
         };
       }
@@ -392,9 +403,12 @@ export async function previewBonfitRecord(wxUin: string, input: { date: string; 
   const note = input.note === undefined ? undefined : input.note.normalize('NFKC');
   if (note !== undefined && (note.length > LIFE_TEXT_LIMIT || /[\u0000-\u001f]/.test(note))) return invalid('备注过长');
   return withBinding(wxUin, async uin => {
-    const projects = await visibleLibrary();
-    const entry = await readEntry(input.date);
+    const [settings, entry] = await Promise.all([librarySettings(), readEntry(input.date)]);
+    const { tasks, completions } = await readTrainingProjectSourcesWithCompletions(settings);
+    const projects = visibleLibraryFromSources(settings, tasks);
+    const syncedNames = syncedNamesOn(input.date, completions);
     const current = dayView(input.date, entry, projects);
+    const before = includeSyncedCompletions(input.date, current, syncedNames, projects);
     let keys = current?.projects.map(item => item.key) ?? [];
     if (input.changes) {
       for (const change of input.changes) {
@@ -427,7 +441,8 @@ export async function previewBonfitRecord(wxUin: string, input: { date: string; 
     const afterEntry: LifeEntry = { text, revision: current?.revision ?? '', ...(after ? { training: after } : {}) };
     return {
       status: 200,
-      body: { preview_id: id, date: input.date, revision: current?.revision ?? '', before: current, after: dayView(input.date, afterEntry, projects) },
+      body: { preview_id: id, date: input.date, revision: current?.revision ?? '', before,
+        after: includeSyncedCompletions(input.date, dayView(input.date, afterEntry, projects), syncedNames, projects) },
     };
   });
 }
@@ -493,7 +508,8 @@ export async function commitBonfitDay(wxUin: string, previewId: string, now = Da
     if (preview.kind === 'library') return commitLibrary(id, preview);
     if (preview.kind === 'gender') return commitGender(id, preview);
     if (preview.kind === 'plan') return commitPlan(id, preview);
-    const projects = await library();
+    const [projects, completions] = await Promise.all([library(), readTrainingCompletions()]);
+    const syncedNames = syncedNamesOn(preview.date, completions);
     const mutationId = randomBytes(16).toString('hex');
     const year = Number(preview.date.slice(0, 4));
     const field = `training:${preview.date}`;
@@ -502,7 +518,7 @@ export async function commitBonfitDay(wxUin: string, previewId: string, now = Da
       [field, preview.baseRevision, mutationId, JSON.stringify(entry), '', '']);
     const [ok, stored] = evalPair(saved);
     await accountKv.del(previewKey(id));
-    const day = dayView(preview.date, stored, projects);
+    const day = includeSyncedCompletions(preview.date, dayView(preview.date, stored, projects), syncedNames, projects);
     if (!ok) return { status: 409, body: { error: '这一天的记录已在其他地方更新', current: day } };
     return { status: 200, body: { committed: true, day } };
   });

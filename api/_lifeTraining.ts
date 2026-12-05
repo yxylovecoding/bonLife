@@ -103,10 +103,14 @@ function includeCalendarProjects(tasks: TrainingTask[], calendarCompletions: Tra
   return tasks;
 }
 
-export async function readTrainingProjectSources(settings: TrainingSettings): Promise<TrainingTask[]> {
-  const { current, calendarCompletions } = await readTrainingSync();
+export async function readTrainingProjectSourcesWithCompletions(settings: TrainingSettings): Promise<{ tasks: TrainingTask[]; completions: TrainingCompletion[] }> {
+  const { current, calendarCompletions, completions } = await readTrainingSync();
   const tasks = (current?.tasks ?? []).map(task => ({ ...trainingTaskDetails(task), schedule: '', dates: [], links: [] }));
-  return includeCalendarProjects(tasks, calendarCompletions, settings);
+  return { tasks: includeCalendarProjects(tasks, calendarCompletions, settings), completions };
+}
+
+export async function readTrainingProjectSources(settings: TrainingSettings): Promise<TrainingTask[]> {
+  return (await readTrainingProjectSourcesWithCompletions(settings)).tasks;
 }
 
 export async function readTrainingSource(year: number, proposed?: TrainingSnapshot): Promise<TrainingSource> {

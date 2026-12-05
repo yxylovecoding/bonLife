@@ -441,6 +441,52 @@ describe('BonFit 运动记录', () => {
     expect(await stored.readEntry('training:2026-12-03')).toBeNull();
   });
 
+  it('新增当天项目时预览和提交保留同步完成的私教', async () => {
+    const { api, user } = await bindUser('synced-day-user', uinA);
+    const stored = await writeTraining(user.accountId);
+    const { CALENDAR_TRAINING_KEY } = await import('./_lifeCalendarTraining.js');
+    await stored.runAccountRequest(async () => {
+      stored.authorizeAccountScope(user.accountId);
+      await stored.kv.set(CALENDAR_TRAINING_KEY, { completions: [{ date: '2026-12-05', project: '私教 First' }] });
+    });
+    const beforeSync = await stored.runAccountRequest(async () => {
+      stored.authorizeAccountScope(user.accountId);
+      return stored.kv.get(CALENDAR_TRAINING_KEY);
+    });
+    const preview = await callAgent(api.handle, request('POST', {
+      action: 'preview-bonfit-day', date: '2026-12-05', op: 'add', project: '瑜伽',
+    }), uinA);
+    expect(preview.body).toMatchObject({ before: { completed: true, projects: [{ name: '私教' }] } });
+    expect((preview.body as { after: { projects: { name: string }[] } }).after.projects.map(item => item.name).sort())
+      .toEqual(['瑜伽', '私教'].sort());
+    expect(await stored.readEntry('training:2026-12-05')).toBeNull();
+    expect((await callAgent(api.handle, request('POST', {
+      action: 'cancel-bonfit-preview', preview_id: (preview.body as { preview_id: string }).preview_id,
+    }), uinA)).body).toEqual({ cancelled: true });
+    const record = await callAgent(api.handle, request('POST', {
+      action: 'preview-bonfit-record', date: '2026-12-05', changes: [{ op: 'add', project: '瑜伽' }], completed: true,
+    }), uinA);
+    expect(record.body).toMatchObject({ before: { projects: [{ name: '私教' }] } });
+    expect((record.body as { after: { projects: { name: string }[] } }).after.projects.map(item => item.name).sort())
+      .toEqual(['瑜伽', '私教'].sort());
+    const committed = await callAgent(api.handle, request('POST', {
+      action: 'commit-bonfit-day', preview_id: (record.body as { preview_id: string }).preview_id,
+    }), uinA);
+    expect(committed.status).toBe(200);
+    expect((committed.body as { day: { projects: { name: string }[] } }).day.projects.map(item => item.name).sort())
+      .toEqual(['瑜伽', '私教'].sort());
+    const queried = await callAgent(api.handle, request('POST', {
+      action: 'query-bonfit', start_date: '2026-12-05', end_date: '2026-12-05',
+    }), uinA);
+    expect((queried.body as { days: { projects: { name: string }[] }[] }).days[0].projects.map(item => item.name).sort())
+      .toEqual(['瑜伽', '私教'].sort());
+    expect(await stored.readEntry('training:2026-12-05')).toMatchObject({ training: { projects: ['瑜伽'] } });
+    expect(await stored.runAccountRequest(async () => {
+      stored.authorizeAccountScope(user.accountId);
+      return stored.kv.get(CALENDAR_TRAINING_KEY);
+    })).toEqual(beforeSync);
+  });
+
   it('项目库显示同步项目并合并别名，已有同步项目可选且不会重复新建', async () => {
     const { api, user } = await bindUser('synced-library-user', uinA);
     const stored = await writeTraining(user.accountId);
