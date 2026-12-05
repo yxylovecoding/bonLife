@@ -441,6 +441,34 @@ describe('BonFit 运动记录', () => {
     expect(await stored.readEntry('training:2026-12-03')).toBeNull();
   });
 
+  it('项目库显示同步项目并合并别名，已有同步项目可选且不会重复新建', async () => {
+    const { api, user } = await bindUser('synced-library-user', uinA);
+    const stored = await writeTraining(user.accountId);
+    const { TRAINING_SOURCE_KEY } = await import('./_lifeTraining.js');
+    const { CALENDAR_TRAINING_KEY } = await import('./_lifeCalendarTraining.js');
+    await stored.runAccountRequest(async () => {
+      stored.authorizeAccountScope(user.accountId);
+      await stored.kv.set(TRAINING_SOURCE_KEY, { tasks: [
+        { id: 'training-1', projectId: 'training', title: '私教first 运动是生活的第一个锚点', content: '约课' },
+        { id: 'training-2', projectId: 'training', title: '瑜伽队队训 运动是生活的第一个锚点' },
+      ] });
+      await stored.kv.set(CALENDAR_TRAINING_KEY, { completions: [
+        { date: '2026-12-01', project: '私教' }, { date: '2026-12-03', project: '跑步' },
+      ] });
+    });
+    const list = { action: 'list-bonfit-library' };
+    expect((await callAgent(api.handle, request('POST', list), uinA)).body).toEqual({ gender: 'none', projects: [
+      { name: '游泳', notes: '' }, { name: '瑜伽', notes: '' }, { name: '私教', notes: '约课' }, { name: '跑步', notes: '' },
+    ] });
+    expect((await callAgent(api.handle, request('POST', { action: 'preview-bonfit-project', op: 'add', name: '私教 First' }), uinA)).body)
+      .toMatchObject({ written: false, reason: 'duplicate' });
+    expect((await callAgent(api.handle, request('POST', { action: 'preview-bonfit-day', date: '2026-12-05', op: 'add', project: '私教' }), uinA)).body)
+      .toMatchObject({ after: { projects: [{ key: '私教', name: '私教' }] } });
+    expect(await stored.readEntry('training:2026-12-05')).toBeNull();
+    const other = await bindUser('another-library-user', uinB);
+    expect((await callAgent(other.api.handle, request('POST', list), uinB)).body).toEqual({ gender: 'none', projects: [] });
+  });
+
   it('项目库可列出、新建和改名，当天可一次改多项、强度、完成和备注', async () => {
     const { api, user } = await bindUser('library-user', uinA);
     const stored = await writeTraining(user.accountId);

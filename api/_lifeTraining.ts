@@ -33,12 +33,16 @@ function taskDate(task: TickTickTask): string | null {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: task.timeZone || 'Asia/Shanghai' }).format(date);
 }
 
+function trainingTaskDetails(task: TickTickTask) {
+  const notes = [...new Set([task.content, task.desc, ...(task.items ?? []).map((item) => item.title)].filter((value): value is string => Boolean(value)))].join('\n');
+  return { id: `${task.projectId}:${task.id}`, title: task.title, name: trainingName(task.title), notes };
+}
+
 export function trainingTask(task: TickTickTask, year: number, adjustDate: (date: string) => string = (date) => date): TrainingTask {
   const date = taskDate(task);
-  const name = trainingName(task.title);
-  const notes = [...new Set([task.content, task.desc, ...(task.items ?? []).map((item) => item.title)].filter((value): value is string => Boolean(value)))].join('\n');
+  const details = trainingTaskDetails(task);
   const links: TrainingTask['links'] = [];
-  for (const match of notes.matchAll(/https:\/\/[^\s<>\[\]()（）]+/g)) {
+  for (const match of details.notes.matchAll(/https:\/\/[^\s<>\[\]()（）]+/g)) {
     try {
       const url = new URL(match[0]);
       if (!url.username && !url.password && !links.some((link) => link.url === url.href)) links.push({ title: `跟练 ${links.length + 1}`, url: url.href });
@@ -68,7 +72,7 @@ export function trainingTask(task: TickTickTask, year: number, adjustDate: (date
     const adjusted = adjustDate(date);
     if (adjusted.startsWith(`${year}-`)) dates.add(adjusted);
   }
-  return { id: `${task.projectId}:${task.id}`, title: task.title, name, schedule, dates: [...dates].sort(), notes, links,
+  return { ...details, schedule, dates: [...dates].sort(), links,
     scheduledDate: date ?? undefined, repeatFlag: task.repeatFlag };
 }
 
@@ -85,6 +89,24 @@ async function readTrainingSync(proposed?: TrainingSnapshot) {
 
 export async function readTrainingCompletions(): Promise<TrainingCompletion[]> {
   return (await readTrainingSync()).completions;
+}
+
+function includeCalendarProjects(tasks: TrainingTask[], calendarCompletions: TrainingCompletion[], settings: TrainingSettings) {
+  const known = new Set(trainingLibrary(tasks, settings).map(task => trainingProjectKey(task.name)));
+  for (const { project } of calendarCompletions) {
+    const key = trainingProjectKey(project);
+    if (known.has(key)) continue;
+    known.add(key);
+    tasks.push({ id: `calendar:${key}`, key, name: project, title: project, rotation: false,
+      schedule: '', dates: [], notes: '', links: [] });
+  }
+  return tasks;
+}
+
+export async function readTrainingProjectSources(settings: TrainingSettings): Promise<TrainingTask[]> {
+  const { current, calendarCompletions } = await readTrainingSync();
+  const tasks = (current?.tasks ?? []).map(task => ({ ...trainingTaskDetails(task), schedule: '', dates: [], links: [] }));
+  return includeCalendarProjects(tasks, calendarCompletions, settings);
 }
 
 export async function readTrainingSource(year: number, proposed?: TrainingSnapshot): Promise<TrainingSource> {
@@ -104,15 +126,7 @@ export async function readTrainingSource(year: number, proposed?: TrainingSnapsh
     return result;
   });
   const projects = settings?.trainingProjects ?? DEFAULT_TRAINING_SETTINGS;
-  const known = new Set(trainingLibrary(tasks, projects).map(task => trainingProjectKey(task.name)));
-  for (const { project } of calendarCompletions) {
-    const key = trainingProjectKey(project);
-    if (known.has(key)) continue;
-    known.add(key);
-    tasks.push({ id: `calendar:${key}`, key, name: project, title: project, rotation: false,
-      schedule: '', dates: [], notes: '', links: [] });
-  }
-  return { year, tasks, hairWash: current?.hairWash ?? null,
+  return { year, tasks: includeCalendarProjects(tasks, calendarCompletions, projects), hairWash: current?.hairWash ?? null,
     completions, calendarCompletions, entries, periodDays: periods, settings: settings?.trainingProjects ?? DEFAULT_TRAINING_SETTINGS,
     plan: settings?.trainingPlan,
     connected, syncedAt: current?.syncedAt ?? null };
