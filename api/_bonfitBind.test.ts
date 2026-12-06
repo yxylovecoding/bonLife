@@ -406,6 +406,41 @@ describe('BonFit 运动记录', () => {
     expect((await callAgent(first.api.handle, request('POST', { action: 'commit-bonfit-day', preview_id: previewId }), uinA)).status).toBe(400);
   });
 
+  it('按显示名称识别 UUID 项目，并在移除后保留同步私教', async () => {
+    const { api, user } = await bindUser('uuid-yoga-user', uinA);
+    const stored = await writeTraining(user.accountId);
+    const { entriesKey, LIFE_SETTINGS_KEY } = await import('./_bonLife.js');
+    const { CALENDAR_TRAINING_KEY } = await import('./_lifeCalendarTraining.js');
+    const yogaId = '1211f566-ce4c-45bb-89dc-be83864ecaee';
+    await stored.runAccountRequest(async () => {
+      stored.authorizeAccountScope(user.accountId);
+      await stored.kv.hset(LIFE_SETTINGS_KEY, { trainingProjects: { revision: 'uuid-settings', projects: [
+        { key: yogaId, name: '瑜伽', notes: '', rotation: false },
+      ] } });
+      await stored.kv.hset(entriesKey(2026), { 'training:2026-12-05': {
+        text: '', revision: 'uuid-day', training: { plan: '瑜伽', effort: 'normal', completed: true, mode: 'manual', projects: [yogaId] },
+      } });
+      await stored.kv.set(CALENDAR_TRAINING_KEY, { completions: [{ date: '2026-12-05', project: '私教 First' }] });
+    });
+    const alreadyAdded = await callAgent(api.handle, request('POST', {
+      action: 'preview-bonfit-day', date: '2026-12-05', op: 'add', project: '瑜伽',
+    }), uinA);
+    expect(alreadyAdded.body).toMatchObject({ written: false, reason: 'unchanged' });
+    const removing = await callAgent(api.handle, request('POST', {
+      action: 'preview-bonfit-day', date: '2026-12-05', op: 'remove', project: '瑜伽',
+    }), uinA);
+    expect(removing.body).toMatchObject({ before: { projects: [{ key: yogaId, name: '瑜伽' }, { name: '私教' }] }, after: { projects: [{ name: '私教' }] } });
+    const removeId = (removing.body as { preview_id: string }).preview_id;
+    expect(removeId).toMatch(/^[0-9a-f-]{36}$/);
+    expect((await callAgent(api.handle, request('POST', { action: 'commit-bonfit-day', preview_id: removeId }), uinA)).body)
+      .toMatchObject({ committed: true, day: { projects: [{ name: '私教' }] } });
+    const adding = await callAgent(api.handle, request('POST', {
+      action: 'preview-bonfit-day', date: '2026-12-05', op: 'add', project: '瑜伽',
+    }), uinA);
+    expect((adding.body as { after: { projects: { name: string }[] } }).after.projects.map(item => item.name).sort())
+      .toEqual(['瑜伽', '私教'].sort());
+  });
+
   it('取消不写入，版本冲突不覆盖云端，过期预览不能提交', async () => {
     const { api, user } = await bindUser('conflict-user', uinA);
     const stored = await writeTraining(user.accountId);

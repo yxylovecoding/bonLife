@@ -174,8 +174,12 @@ function libraryHits(projects: TrainingProject[], wanted: string) {
   return projects.filter(item => item.key === wanted || trainingProjectKey(item.name) === wanted);
 }
 
-function dayHits(keys: string[], wanted: string, name: string) {
-  return keys.filter(key => key === wanted || trainingProjectKey(key) === wanted || trainingDisplayName(key) === name);
+function dayHits(keys: string[], wanted: string, projects: TrainingProject[]) {
+  return keys.filter(key => {
+    const saved = projects.find(item => item.key === key);
+    return key === wanted || trainingProjectKey(key) === wanted
+      || trainingProjectKey(saved?.name ?? trainingDisplayName(key)) === wanted;
+  });
 }
 
 function syncedNamesOn(date: string, completions: { date: string; project: string }[]): string[] {
@@ -458,7 +462,7 @@ async function storePreview(preview: StoredPreview): Promise<string> {
 function resolveChange(op: string, project: string, replacement: string | undefined, wanted: string, keys: string[], projects: TrainingProject[], current: BonfitDayView | null): { keys: string[] } | BonfitResult {
   if (!wanted) return candidates('unknown', projects.map(item => item.name));
   if (op === 'add') {
-    const present = dayHits(keys, wanted, project);
+    const present = dayHits(keys, wanted, projects);
     if (present.length === 1) return unchanged(current);
     if (present.length > 1) return candidates('ambiguous', namesOf(present, projects));
     const known = libraryHits(projects, wanted);
@@ -466,7 +470,7 @@ function resolveChange(op: string, project: string, replacement: string | undefi
     if (known.length > 1) return candidates('ambiguous', known.map(item => item.name));
     return { keys: [...keys, known[0].key] };
   }
-  const present = dayHits(keys, wanted, project);
+  const present = dayHits(keys, wanted, projects);
   if (present.length === 0) return candidates('unknown', namesOf(keys, projects));
   if (present.length > 1) return candidates('ambiguous', namesOf(present, projects));
   if (op === 'remove') return { keys: keys.filter(key => key !== present[0]) };
