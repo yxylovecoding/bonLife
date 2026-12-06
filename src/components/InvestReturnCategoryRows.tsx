@@ -6,6 +6,8 @@ import { suggestedReturnGroupName } from '../utils/investReturnDetails';
 
 type ReturnGroup = NonNullable<NonNullable<AppConfig['investmentReturnGroups']>[InvestPositionGroupKey]>[number];
 
+const EMPTY_RETURN_GROUPS: NonNullable<AppConfig['investmentReturnGroups']> = {};
+
 interface CategoryRow {
   key: string;
   label: string;
@@ -29,7 +31,7 @@ export default function InvestReturnCategoryRows({ rows, itemReturns }: {
   rows: CategoryRow[];
   itemReturns: InvestItemReturns;
 }) {
-  const groups = useConfigStore((state) => state.config.investmentReturnGroups ?? {});
+  const groups = useConfigStore((state) => state.config.investmentReturnGroups) ?? EMPTY_RETURN_GROUPS;
   const setConfig = useConfigStore((state) => state.setConfig);
   const [expanded, setExpanded] = useState<string[]>([]);
   const [selected, setSelected] = useState<Record<string, string[]>>({});
