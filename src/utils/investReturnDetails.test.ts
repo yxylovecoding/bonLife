@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { InvestHoldings, InvestKey, InvestPositionItem, MonthlyRecord } from '../models/types';
 import { buildInvestReturnCalendar, RETURN_CATEGORY_KEYS } from './investReturnDetails';
+import { summarizeInvestPositionItems } from './investPositionItems';
 
 function record(
   yearMonth: string,
@@ -82,8 +83,8 @@ describe('品类收益明细', () => {
 
     const calendar = buildInvestReturnCalendar(records, '2026-01-31');
     expect(calendar.byMonth['2026-01'].byCategory.us).toBe(250);
-    expect(calendar.byMonth['2026-01'].byCategory.asia).toBeNull();
-    expect(calendar.byMonth['2026-01'].total).toBe(250);
+    expect(calendar.byMonth['2026-01'].byCategory.asia).toBe(-30);
+    expect(calendar.byMonth['2026-01'].total).toBe(220);
     expect(calendar.byYear['2026'].byCategory.us).toBe(250);
     expect(calendar.allTime.byCategory.us).toBe(650);
     expect(calendar.allTime.byCategory.asia).toBe(-30);
@@ -102,6 +103,45 @@ describe('品类收益明细', () => {
     expect(calendar.allTime.byCategory.a).toBe(180);
     expect(calendar.byYear['2025'].total).toBe(80);
     expect(Object.keys(calendar.byMonth)).toHaveLength(2);
+  });
+
+  it('月、年和投资以来均纳入未分类账户及汇总账户', () => {
+    const previous = record('2025-12', { us: 50 }, 900);
+    const current = record('2026-01', {}, 0);
+    current.investPositionItems = {
+      us: [positionItem('us', 210.72)],
+      account: [{ ...positionItem('account', 0), status: 'closed', historicalProfitCny: 1000 }],
+      aggregate: [positionItem('aggregate', 249.24)],
+    };
+
+    const calendar = buildInvestReturnCalendar([previous, current], '2026-01-31');
+
+    expect(calendar.allTime).toMatchObject({
+      total: 1459.96, byCategory: { us: 210.72 }, uncategorized: 1249.24,
+    });
+    const period = { total: 559.96, byCategory: { us: 160.72 }, uncategorized: 399.24 };
+    expect(calendar.byMonth['2026-01']).toMatchObject(period);
+    expect(calendar.byYear['2026']).toMatchObject(period);
+  });
+
+  it('只使用当月行情更新当前收益，跳过没有投资余额的账单月份', () => {
+    const previous = record('2026-01', {}, 0);
+    const current = record('2026-03', {}, 0);
+    const items = {
+      a: [{ ...positionItem('fund', 50), symbol: 'FUND', quoteCurrency: 'CNY', shares: 100, costPrice: 1 }],
+    };
+    previous.investPositionItems = items;
+    current.investPositionItems = items;
+    const blankMonth = { ...record('2026-02', {}, 0), investBreakdownProfit: undefined };
+    const currentSummary = summarizeInvestPositionItems(items, {
+      FUND: { price: 2, currency: 'CNY', fxRateToCny: 1, live: true },
+    });
+
+    const calendar = buildInvestReturnCalendar([previous, blankMonth, current], '2026-03-15', currentSummary);
+
+    expect(calendar.allTime).toMatchObject({ total: 100, byCategory: { a: 100 } });
+    expect(calendar.byMonth['2026-02']).toBeUndefined();
+    expect(calendar.byMonth['2026-03']).toMatchObject({ total: 50, byCategory: { a: 50 } });
   });
 
   it('品类顺序与展示一致', () => {

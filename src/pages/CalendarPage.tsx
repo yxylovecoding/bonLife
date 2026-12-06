@@ -2244,6 +2244,27 @@ function MajorExpensesSection({ state }: { state: MonthFormState }) {
   );
 }
 
+function InvestmentReturnsSection({ records, today, syncReady }: {
+  records: MonthlyRecord[];
+  today: string;
+  syncReady: boolean;
+}) {
+  const currentRecord = records.find((record) => record.yearMonth === today.slice(0, 7));
+  const storedItems = currentRecord?.investPositionItems;
+  const items = useMemo(() => storedItems
+    ? investPositionItemsFromDraftGroups(investPositionDraftGroupsFromItems(storedItems))
+    : {}, [storedItems]);
+  const { marketsBySymbol } = useInvestPositionMarkets(
+    items,
+    syncReady,
+    currentRecord?.investProfitComponents?.us?.rate ?? null,
+  );
+  const currentSummary = useMemo(() => storedItems
+    ? summarizeInvestPositionItems(items, marketsBySymbol)
+    : undefined, [storedItems, items, marketsBySymbol]);
+  return <InvestReturnsDetails records={records} asOfDate={today} currentSummary={currentSummary} />;
+}
+
 function MonthFormCards(props: MonthFormProps & { subtitle?: string }) {
   const state = useMonthForm(props);
   const majorTotal = state.majorExpenses.reduce((s, e) => s + Math.round(e.amount || 0), 0);
@@ -4143,7 +4164,7 @@ export default function CalendarPage() {
       ) : (
         /* ── 统计年：历史明细 ── */
         <>
-          <InvestReturnsDetails records={records} asOfDate={today} />
+          <InvestmentReturnsSection records={records} today={today} syncReady={syncReady} />
           {/* 历史明细（按年展开） */}
           <Card title="历史明细" headerAction={
             <button

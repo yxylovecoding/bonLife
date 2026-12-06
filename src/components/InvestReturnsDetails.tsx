@@ -3,6 +3,7 @@ import Card from './Card';
 import { formatCurrency } from './CurrencyDisplay';
 import { investMeta } from '../data/mockData';
 import type { MonthlyRecord } from '../models/types';
+import type { InvestPositionSummary } from '../utils/investPositionItems';
 import {
   buildInvestReturnCalendar,
   RETURN_CATEGORY_KEYS,
@@ -39,15 +40,16 @@ function profitColor(value: number | null) {
   return value === null ? C.sub : value >= 0 ? C.red : C.green;
 }
 
-export default function InvestReturnsDetails({ records, asOfDate }: {
+export default function InvestReturnsDetails({ records, asOfDate, currentSummary }: {
   records: MonthlyRecord[];
   asOfDate: string;
+  currentSummary?: InvestPositionSummary;
 }) {
   const [granularity, setGranularity] = useState<'month' | 'year'>('year');
   const [selectedPeriod, setSelectedPeriod] = useState<string | null>(null);
   const [windowYear, setWindowYear] = useState(() => Number(asOfDate.slice(0, 4)));
   const [sortByProfit, setSortByProfit] = useState(false);
-  const calendar = useMemo(() => buildInvestReturnCalendar(records, asOfDate), [records, asOfDate]);
+  const calendar = useMemo(() => buildInvestReturnCalendar(records, asOfDate, currentSummary), [records, asOfDate, currentSummary]);
 
   const minimumYear = granularity === 'year'
     ? Math.min(calendar.currentYear, calendar.earliestYear + 5)
@@ -102,17 +104,19 @@ export default function InvestReturnsDetails({ records, asOfDate }: {
   const label = periodLabel(selectedPeriod, calendar.currentYear);
   const summaryTotal = activePeriod?.total ?? null;
 
-  const rows = RETURN_CATEGORY_KEYS.map((key) => ({
+  const rows = RETURN_CATEGORY_KEYS.map<{ key: string; label: string; color: string; value: number | null }>((key) => ({
     key,
     label: investMeta[key].label,
     color: investMeta[key].color,
     value: activePeriod?.byCategory[key] ?? null,
   }));
+  if (activePeriod?.uncategorized) {
+    rows.push({ key: 'uncategorized', label: '未分类', color: C.sub, value: activePeriod.uncategorized });
+  }
   const visibleRows = sortByProfit
     ? [...rows].sort((a, b) => {
       const rank = (value: number | null) => value === null ? Number.NEGATIVE_INFINITY : value;
-      return rank(b.value) - rank(a.value)
-        || RETURN_CATEGORY_KEYS.indexOf(a.key) - RETURN_CATEGORY_KEYS.indexOf(b.key);
+      return rank(b.value) - rank(a.value);
     })
     : rows;
 

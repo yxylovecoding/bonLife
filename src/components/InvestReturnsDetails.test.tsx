@@ -46,6 +46,16 @@ describe('收益日历与品类明细', () => {
     expect(html).toContain('+¥50.00');
   });
 
+  it('投资以来显示账本累计总额，并单列未分类收益', () => {
+    const html = renderToStaticMarkup(
+      <InvestReturnsDetails records={[record('2026-01', 210.72, 0, 1459.96)]} asOfDate="2026-01-31" />,
+    );
+
+    expect(html).toContain('投资以来收益 +¥1,459.96');
+    expect(html).toContain('>未分类<');
+    expect(html).toContain('>+¥1,249.24<');
+  });
+
   it('没有记录时仍显示七个品类且收益留空', () => {
     const html = renderToStaticMarkup(<InvestReturnsDetails records={[]} asOfDate="2026-01-31" />);
 
