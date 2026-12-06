@@ -3046,7 +3046,7 @@ export default function ReconcilePage() {
                     {investMeta[k].label}
 
                   </td>
-                  <td className="reconcile-holding-total" data-label="总金额" style={{ padding: '4px 0 4px 8px', textAlign: 'right' }}>
+                  <td className="reconcile-holding-total" style={{ padding: '4px 0 4px 8px', textAlign: 'right' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 2 }}>
                       <span style={{ fontSize: 12, color: C.sub, fontWeight: 600 }}>¥</span>
                       <AmountInput
@@ -3078,7 +3078,6 @@ export default function ReconcilePage() {
                   {/* 需加/需赎建议；正=加仓，负=赎回 */}
                   <td
                     className="reconcile-holding-suggestion"
-                    data-label={allowRebalanceSell ? '需加/赎' : '需加'}
                     onClick={() => {
                       if (latestUsdRate === null || suggested === 0) return;
                       setUsdRebalanceCells((prev) => {
