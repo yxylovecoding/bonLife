@@ -1,4 +1,4 @@
-import type { InvestKey, MonthlyRecord } from '../models/types';
+import type { InvestKey, InvestPositionGroupKey, MonthlyRecord } from '../models/types';
 import { getCategoryProfit } from './investRecords';
 import { summarizeInvestPositionItems, type InvestPositionSummary } from './investPositionItems';
 import { hasInvestmentEndingState } from './investmentRollover';
@@ -15,6 +15,14 @@ export interface PeriodProfits {
   uncategorized: number | null;
 }
 
+export interface InvestItemReturn {
+  id: string;
+  name: string;
+  value: number;
+}
+
+export type InvestItemReturns = Partial<Record<InvestPositionGroupKey, InvestItemReturn[]>>;
+
 export interface InvestReturnCalendar {
   allTime: PeriodProfits;
   byMonth: Record<string, PeriodProfits>;
@@ -24,6 +32,17 @@ export interface InvestReturnCalendar {
   asOfMonth: string;
 }
 
+export function suggestedReturnGroupName(names: string[]): string {
+  const first = names[0]?.trim() ?? '';
+  if (names.length < 2) return first;
+  for (let length = first.length; length >= 2; length -= 1) {
+    for (let start = 0; start + length <= first.length; start += 1) {
+      const common = first.slice(start, start + length).replace(/^[\s\-_·（(【\[]+|[\s\-_·）)】\]]+$/gu, '').trim();
+      if (common.length >= 2 && names.slice(1).every((name) => name.includes(common))) return common;
+    }
+  }
+  return first;
+}
 const roundMoney = (value: number) => Math.round(value * 100) / 100;
 
 function emptyPeriod(): PeriodProfits {
@@ -129,4 +148,54 @@ export function buildInvestReturnCalendar(
     currentYear,
     asOfMonth,
   };
+}
+
+export function buildInvestItemReturns(
+  records: readonly MonthlyRecord[],
+  asOfDate: string,
+  period: string | null,
+  currentSummary?: InvestPositionSummary,
+): InvestItemReturns {
+  const asOfMonth = asOfDate.slice(0, 7);
+  const visible = records.filter((record) => record.yearMonth <= asOfMonth && record.investPositionItems)
+    .sort((a, b) => a.yearMonth.localeCompare(b.yearMonth));
+  const totals = new Map<string, InvestItemReturn & { category: InvestPositionGroupKey }>();
+  let previous = new Map<string, number>();
+  let previousItems = new Map<string, { category: InvestPositionGroupKey; id: string; name: string }>();
+  for (const [index, record] of visible.entries()) {
+    const summary = record.yearMonth === asOfMonth && currentSummary
+      ? currentSummary : summarizeInvestPositionItems(record.investPositionItems!);
+    const current = new Map<string, number>();
+    const currentItems = new Map<string, { category: InvestPositionGroupKey; id: string; name: string }>();
+    if (period === null) totals.clear();
+    for (const [category, items] of Object.entries(record.investPositionItems!) as [InvestPositionGroupKey, NonNullable<MonthlyRecord['investPositionItems']>[InvestPositionGroupKey]][]) {
+      for (const item of items ?? []) {
+        const key = category + ':' + item.id;
+        current.set(key, summary.metricsById[item.id]?.totalProfitCny ?? 0);
+        currentItems.set(key, { category, id: item.id, name: item.name });
+        if (period === null || period === record.yearMonth || period === record.yearMonth.slice(0, 4)) {
+          const value = period === null
+            ? current.get(key)!
+            : index ? roundMoney(current.get(key)! - (previous.get(key) ?? 0)) : 0;
+          const prior = totals.get(key);
+          totals.set(key, { category, id: item.id, name: item.name, value: roundMoney((prior?.value ?? 0) + value) });
+        }
+      }
+    }
+    if (index && period !== null && (period === record.yearMonth || period === record.yearMonth.slice(0, 4))) {
+      for (const [key, oldValue] of previous) {
+        if (current.has(key)) continue;
+        const oldItem = previousItems.get(key)!;
+        const prior = totals.get(key);
+        totals.set(key, { ...oldItem, value: roundMoney((prior?.value ?? 0) - oldValue) });
+      }
+    }
+    previous = current;
+    previousItems = currentItems;
+  }
+  const result: InvestItemReturns = {};
+  for (const item of totals.values()) {
+    (result[item.category] ??= []).push({ id: item.id, name: item.name, value: item.value });
+  }
+  return result;
 }

@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
 import Card from './Card';
+import InvestReturnCategoryRows from './InvestReturnCategoryRows';
 import { formatCurrency } from './CurrencyDisplay';
 import { investMeta } from '../data/mockData';
 import type { MonthlyRecord } from '../models/types';
 import type { InvestPositionSummary } from '../utils/investPositionItems';
 import {
   buildInvestReturnCalendar,
+  buildInvestItemReturns,
   RETURN_CATEGORY_KEYS,
   type PeriodProfits,
 } from '../utils/investReturnDetails';
@@ -102,6 +104,7 @@ export default function InvestReturnsDetails({ records, asOfDate, currentSummary
     ? (selectedPeriod.includes('-') ? calendar.byMonth[selectedPeriod] : calendar.byYear[selectedPeriod])
     : calendar.allTime;
   const label = periodLabel(selectedPeriod, calendar.currentYear);
+  const itemReturns = useMemo(() => buildInvestItemReturns(records, asOfDate, selectedPeriod, currentSummary), [records, asOfDate, selectedPeriod, currentSummary]);
   const summaryTotal = activePeriod?.total ?? null;
 
   const rows = RETURN_CATEGORY_KEYS.map<{ key: string; label: string; color: string; value: number | null }>((key) => ({
@@ -225,26 +228,10 @@ export default function InvestReturnsDetails({ records, asOfDate, currentSummary
             color: sortByProfit ? C.blue : C.sub,
           }}
         >
-          {sortByProfit ? '默认顺序' : '盈亏排序'} {sortByProfit ? '▲' : '▼'}
+          {sortByProfit ? '盈亏排序 ▼' : '默认顺序 ▲'}
         </button>
       }>
-        <div>
-          {visibleRows.map((row) => (
-            <div key={row.key} style={{
-              display: 'flex', alignItems: 'center', gap: 10, padding: '11px 2px',
-              borderBottom: '1px solid #f1f3f4',
-            }}>
-              <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', backgroundColor: row.color, flexShrink: 0 }} />
-              <span style={{ fontSize: 13, color: '#202124' }}>{row.label}</span>
-              <span style={{
-                marginLeft: 'auto', fontSize: 13, fontWeight: 600, fontVariantNumeric: 'tabular-nums',
-                color: profitColor(row.value),
-              }}>
-                {signedMoney(row.value)}
-              </span>
-            </div>
-          ))}
-        </div>
+        <InvestReturnCategoryRows rows={visibleRows} itemReturns={itemReturns} />
       </Card>
     </>
   );

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { InvestHoldings, InvestKey, InvestPositionItem, MonthlyRecord } from '../models/types';
-import { buildInvestReturnCalendar, RETURN_CATEGORY_KEYS } from './investReturnDetails';
+import { buildInvestItemReturns, buildInvestReturnCalendar, RETURN_CATEGORY_KEYS, suggestedReturnGroupName } from './investReturnDetails';
 import { summarizeInvestPositionItems } from './investPositionItems';
 
 function record(
@@ -144,6 +144,39 @@ describe('品类收益明细', () => {
     expect(calendar.byMonth['2026-03']).toMatchObject({ total: 50, byCategory: { a: 50 } });
   });
 
+  it('逐支收益按所选月份、年度和投资以来展示', () => {
+    const first = record('2025-12', {}, 0);
+    const second = record('2026-01', {}, 0);
+    const third = record('2026-02', {}, 0);
+    first.investPositionItems = { us: [
+      { ...positionItem('a', 10), name: '标普A' },
+      { ...positionItem('b', 20), name: '标普B' },
+    ] };
+    second.investPositionItems = { us: [
+      { ...positionItem('a', 15), name: '标普A' },
+      { ...positionItem('b', 25), name: '标普B' },
+    ] };
+    third.investPositionItems = { us: [
+      { ...positionItem('a', 18), name: '标普A' },
+      { ...positionItem('b', 21), name: '标普B' },
+    ] };
+    const records = [first, second, third];
+    expect(buildInvestItemReturns(records, '2026-02-28', null).us?.map((item) => item.value)).toEqual([18, 21]);
+    expect(buildInvestItemReturns(records, '2026-02-28', '2026-01').us?.map((item) => item.value)).toEqual([5, 5]);
+    expect(buildInvestItemReturns(records, '2026-02-28', '2026').us?.map((item) => item.value)).toEqual([8, 1]);
+    expect(suggestedReturnGroupName(['标普A', '标普B'])).toBe('标普');
+    expect(suggestedReturnGroupName(['易方达标普500A', '华夏标普500B'])).toBe('标普500');
+  });
+  it('清仓条目消失后仍按负向收益计入对应月份', () => {
+    const first = record('2026-01', {}, 0);
+    const second = record('2026-02', {}, 0);
+    first.investPositionItems = { us: [{ ...positionItem('a', 30), name: '标普A' }] };
+    second.investPositionItems = { us: [positionItem('b', 50)] };
+    expect(buildInvestItemReturns([first, second], '2026-02-28', '2026-02').us).toEqual([
+      { id: 'b', name: 'b', value: 50 },
+      { id: 'a', name: '标普A', value: -30 },
+    ]);
+  });
   it('品类顺序与展示一致', () => {
     expect([...RETURN_CATEGORY_KEYS] as InvestKey[]).toEqual([
       'us', 'asia', 'eu', 'a', 'longBond', 'usBond', 'gold',
