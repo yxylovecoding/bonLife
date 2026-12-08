@@ -4,6 +4,7 @@ import { BEIJING, GUANGZHOU, DEFAULT_INTERNSHIP_RULES } from '../src/utils/inter
 import { laundryEventPlan, LAUNDRY_EVENT_PROPERTY, syncLaundryOutlook } from './_outlookLaundry';
 import { chargingEventPlan, syncChargingOutlook } from './_outlookCharging';
 import { hairWashEventPlan, syncHairWashOutlook } from './_outlookHairWash';
+import { swimmingEventPlan, syncSwimmingOutlook } from './_outlookSwimming';
 import { syncElectricVehiclePickup } from './_electricVehiclePickup';
 import { OUTLOOK_WRITE_KEY, sealOutlookWrite } from './_outlookWrite';
 import { LAUNDRY_STATE_KEY } from './_ticktickLaundry';
@@ -75,6 +76,56 @@ function makeRelay() {
     encrypted: sealOutlookWrite({ webhookUrl: 'https://hook.eu1.make.com/0123456789abcdef0123456789abcdef' }) });
   return relay;
 }
+
+it('游泳预约依照各自时刻创建，改期只更新原日程，实际完成后开启下一周期', async () => {
+  const title = '游泳-运动💪🏻是生活的第一个锚点🪝';
+  const dates = ['2026-10-08', '2026-10-09', '2026-10-12'];
+  const next = '2026-10-15';
+  const calendarState = {
+    locationTags: ['广州', '北京'], cityMap: { [dates[0]]: GUANGZHOU, [dates[1]]: BEIJING, [dates[2]]: GUANGZHOU },
+  };
+  calendarState.cityMap[next] = GUANGZHOU;
+  task = { ...task, title, tags: ['广州', 'hidden'], createdTime: '2026-10-01T00:00:00Z',
+    startDate: `${dates[0]}T12:15:00+0800`, dueDate: `${dates[0]}T12:15:00+0800`, content: '' };
+  const other = { ...task, id: 'other', tags: ['北京'], createdTime: '2026-10-02T00:00:00Z',
+    startDate: `${dates[1]}T21:00:00+0800`, dueDate: `${dates[1]}T22:00:00+0800` };
+  const preparation = { ...task, id: 'prep', title: '下班准备游泳' };
+  const wrongCity = { ...task, id: 'wrong-city', tags: ['北京'], createdTime: '2026-10-03T00:00:00Z' };
+  vi.mocked(api.getTask).mockImplementation(async (_projectId, taskId) => structuredClone(taskId === 'wash' ? task : other));
+  const sync = (history: TickTickTask[] = [], today = '2026-10-05') => syncSwimmingOutlook(api, {
+    ...options(), today, now: new Date(`${today}T04:00:00Z`), history, excludedTaskIds: new Set(),
+    tasks: [task, other, preparation, wrongCity], calendarState,
+  });
+  expect(await sync()).toMatchObject({ created: 2, updated: 0 });
+  expect(events.get('event-1')).toMatchObject({ subject: '游泳', start: { dateTime: `${dates[0]}T12:15:00` }, end: { dateTime: `${dates[0]}T13:00:00` } });
+  expect(events.get('event-2')).toMatchObject({ start: { dateTime: `${dates[1]}T21:00:00` }, end: { dateTime: `${dates[1]}T22:00:00` } });
+  vi.mocked(fetch).mockClear();
+  expect(await sync()).toMatchObject({ skipped: 2 });
+  expect(fetch).not.toHaveBeenCalled();
+
+  task.startDate = `${dates[0]}T13:05:00+0800`;
+  task.dueDate = `${dates[0]}T14:00:00+0800`;
+  expect(await sync()).toMatchObject({ created: 0, updated: 1 });
+  expect(events.get('event-1').start.dateTime).toBe(`${dates[0]}T13:05:00`);
+  task.startDate = task.dueDate = `${dates[2]}T12:00:00+0800`;
+  expect(await sync()).toMatchObject({ created: 0, updated: 1 });
+  expect(events.get('event-1').start.dateTime).toBe(`${dates[2]}T12:00:00`);
+  const completed = { ...task, id: 'completion', status: 2, completedTime: `${dates[2]}T13:00:00+0800` };
+  task.startDate = task.dueDate = `${next}T12:00:00+0800`;
+  expect(await sync([completed], '2026-10-13')).toMatchObject({ created: 1, updated: 0 });
+  expect(events.get('event-1').start.dateTime).toBe(`${dates[2]}T12:00:00`);
+  expect(events.get('event-3').start.dateTime).toBe(`${next}T12:00:00`);
+});
+
+it('游泳结束时刻缺失时沿用待办估时，全天和已完成任务不创建', () => {
+  const swim = { ...task, title: '游泳 (30m)', startDate: '2026-10-08T21:00:00', dueDate: undefined, content: '' };
+  expect(swimmingEventPlan(swim, '2026-10-05', {})).toMatchObject({
+    start: { dateTime: '2026-10-08T21:00:00' }, end: { dateTime: '2026-10-08T21:30:00' },
+  });
+  expect(swimmingEventPlan({ ...swim, isAllDay: true }, '2026-10-05', {})).toBeNull();
+  expect(swimmingEventPlan({ ...swim, status: 2 }, '2026-10-05', {})).toBeNull();
+});
+
 it('合并接车待办时清理关联的未来预约副本，重复同步不调用 Outlook', async () => {
   task = { ...task, title: '接电动车', repeatFlag: undefined, content: '(20m)\nBonBills charging pickup: life/charge/initial' };
   const sync = () => syncElectricVehiclePickup(api, { ...options(), history: [], excludedTaskIds: new Set(), mode: 'outlook' });

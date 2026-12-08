@@ -1,5 +1,5 @@
 import { kv } from './_accountKv.js';
-import { routineOccurrenceKey, routineTaskDate, type TickTickApi, type TickTickTask } from './_ticktickTrips.js';
+import { lastRoutineCompletion, routineOccurrenceKey, routineTaskDate, type TickTickApi, type TickTickTask } from './_ticktickTrips.js';
 import { syncTaskOutlook, type EventSpec } from './_outlookTaskEvents.js';
 
 interface Cycle { projectId: string; repeatFlag?: string; completion?: string; target: string }
@@ -11,7 +11,7 @@ export interface RecurringTaskEventOptions {
 const pending = (task: TickTickTask) => (task.status ?? 0) === 0 && !task.completedTime;
 
 export async function syncRecurringTaskOutlook(api: TickTickApi, options: RecurringTaskEventOptions,
-  spec: Omit<EventSpec, 'cycle'> & { cyclesKey: string }) {
+  spec: Omit<EventSpec, 'cycle'> & { cyclesKey: string; completionBySeries?: boolean }) {
   const byId = new Map(options.tasks.map(task => [task.id, task]));
   const tasks = options.tasks.filter(task => {
     if (!spec.plan(task)) return false;
@@ -32,8 +32,11 @@ export async function syncRecurringTaskOutlook(api: TickTickApi, options: Recurr
     const sameRule = previous?.projectId === task.projectId && previous.repeatFlag === task.repeatFlag;
     const family = routineOccurrenceKey(task);
     const unique = options.tasks.filter(candidate => pending(candidate) && routineOccurrenceKey(candidate) === family).length === 1;
-    const completion = [...options.history.filter(record => record.projectId === task.projectId
-      && (record.id === task.id || (unique && routineOccurrenceKey(record) === family))).map(record => record.completedTime),
+    const completions = spec.completionBySeries
+      ? [lastRoutineCompletion(task, options.tasks, options.history, now)]
+      : options.history.filter(record => record.projectId === task.projectId
+        && (record.id === task.id || (unique && routineOccurrenceKey(record) === family))).map(record => record.completedTime);
+    const completion = [...completions,
       ...(sameRule ? [previous.completion] : [])]
       .filter((value): value is string => Boolean(value) && Number.isFinite(Date.parse(value!)) && Date.parse(value!) <= now.getTime())
       .sort((a, b) => Date.parse(b) - Date.parse(a))[0];

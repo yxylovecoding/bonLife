@@ -31,6 +31,18 @@ describe('规则优先级与前序', () => {
 });
 
 describe('分组、命名与删除', () => {
+  it('旧账号自动获得 Outlook 游泳规则并排在游泳规则后', () => {
+    const current = readRuleConfig(defaultRuleConfig());
+    const old = { ...current, order: current.order.filter(id => id !== 'outlook-swimming'),
+      groups: current.groups!.map(group => ({ ...group, rules: group.rules.filter(id => id !== 'outlook-swimming') })),
+      predecessors: { ...current.predecessors } };
+    delete old.predecessors['outlook-swimming'];
+    const updated = readRuleConfig(old);
+    expect(updated.groups!.find(group => group.rules.includes('outlook-pickup'))?.rules).toContain('outlook-swimming');
+    expect(updated.predecessors['outlook-swimming']).toEqual(['swimming']);
+    expect(ruleBefore(updated, 'swimming', 'outlook-swimming')).toBe(true);
+  });
+
   const grouped = () => {
     const config = defaultRuleConfig(); config.predecessors = {};
     return updateRuleGroups(config, [

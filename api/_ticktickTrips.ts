@@ -694,6 +694,28 @@ export function routineOccurrenceKey(task: TickTickTask): string {
   return JSON.stringify([task.projectId, task.parentId ?? '', task.title]);
 }
 
+export function lastRoutineCompletion(task: TickTickTask, tasks: TickTickTask[], history: TickTickTask[], now: Date) {
+  const family = routineOccurrenceKey(task);
+  const candidates = tasks.filter(candidate => (candidate.status ?? 0) === 0 && !candidate.completedTime
+    && routineOccurrenceKey(candidate) === family);
+  const created = (record: TickTickTask) => Date.parse(record.createdTime ?? '');
+  const origin = created(task);
+  const sameSeries = (record: TickTickTask) => {
+    if (routineOccurrenceKey(record) !== family) return false;
+    // TickTick gives completed occurrences new IDs but retains the series creation time.
+    const recordOrigin = created(record);
+    if (Number.isFinite(origin) && Number.isFinite(recordOrigin)) {
+      return recordOrigin === origin && candidates.every(candidate => Number.isFinite(created(candidate)))
+        && candidates.filter(candidate => created(candidate) === origin).length === 1;
+    }
+    return candidates.length === 1;
+  };
+  return history.filter(record => record.projectId === task.projectId && (record.id === task.id || sameSeries(record))
+    && (record.status ?? 2) === 2 && record.completedTime
+    && Number.isFinite(Date.parse(record.completedTime)) && Date.parse(record.completedTime) <= now.getTime())
+    .map(record => record.completedTime!).sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+}
+
 export function matchCompletedOccurrences(tasks: TickTickTask[], completed: TickTickTask[]) {
   const identity = (task: TickTickTask) => JSON.stringify([task.projectId, task.id]);
   const completedIds = new Set(completed.map(identity));

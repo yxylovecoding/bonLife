@@ -170,7 +170,7 @@ async function syncEvents(request: GraphClient, connection: WriteConnection, api
     // Recheck task completion/date/content immediately before calendar writes.
     const fresh = await api.getTask(task.projectId, task.id);
     if (spec.cycle(fresh) !== cycle || JSON.stringify(spec.plan(fresh)) !== JSON.stringify(plan)) continue;
-    // Vehicles follow exact task times; other schedules retain manual same-day times.
+    // Some rules follow exact task times; others retain manual same-day times.
     const desired = spec.timeSource === 'task' ? plan : desiredPlan(event, plan);
     let changed = false;
     await keepLease();

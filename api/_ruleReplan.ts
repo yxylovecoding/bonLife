@@ -31,6 +31,7 @@ import { isRainReminder, isRainReminderOnDay, planRainReminder } from './_tickti
 import { syncLaundryOutlook } from './_outlookLaundry.js';
 import { syncChargingOutlook } from './_outlookCharging.js';
 import { syncHairWashOutlook } from './_outlookHairWash.js';
+import { swimmingEventPlan, syncSwimmingOutlook } from './_outlookSwimming.js';
 import { syncEyeDrops, isEyeDrops } from './_ticktickEyeDrops.js';
 import { syncTickTickTemplates } from './_ticktickTemplateSync.js';
 import { isElectricVehiclePickup, syncElectricVehiclePickup } from './_electricVehiclePickup.js';
@@ -453,7 +454,7 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
       // Outlook writers consume final, confirmed task dates. They are deferred
       // effects of their rule nodes, never interleaved with date proposals.
       const outlookPending: SchedulingRuleId[] = [];
-      if (options.scope === 'full' && !sleeping) for (const id of ['outlook-laundry', 'outlook-charging', 'outlook-hair', 'outlook-pickup'] as const) {
+      if (options.scope === 'full' && !sleeping) for (const id of ['outlook-laundry', 'outlook-charging', 'outlook-hair', 'outlook-pickup', 'outlook-swimming'] as const) {
         handlers[id] = async () => { if (calendarError) throw new RuleDeferredError(); if (historyError) throw new Error('来源未确认'); outlookPending.push(id); };
       }
       for (const id of config.removed ?? []) delete handlers[id];
@@ -711,8 +712,14 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
           afterRule: async id => {
             if (!outlookPending.includes(id) || !allowed(id)) return;
             const result = run.results.find(r => r.id === id)!;
+            if (id === 'outlook-swimming' && !allowed('swimming')) {
+              result.status = 'skipped'; result.reason = '游泳排期尚未确认'; propagate(); return;
+            }
             const relevant = draft.values().filter(t => pending(t) && !excluded.has(t.id) && (id === 'outlook-laundry' ? isLaundryTask(t)
-              : id === 'outlook-pickup' ? isElectricVehiclePickup(t) : t.title.normalize('NFKC').trim() === (id === 'outlook-hair' ? '洗头' : '电动车充电')));
+              : id === 'outlook-pickup' ? isElectricVehiclePickup(t)
+              : id === 'outlook-swimming' ? !abandonedToday.has(t.id) && swimmingEventPlan(t, today, calendarState)
+              : t.title.normalize('NFKC').trim() === (id === 'outlook-hair' ? '洗头' : '电动车充电')));
+            if (id === 'outlook-swimming') result.matched = relevant.length;
             if (relevant.some(t => !draft.datesConfirmed(t.id))) {
               result.status = 'skipped'; result.reason = '待办最终日期尚未确认，请将相应日期规则设为前序'; propagate(); return;
             }
@@ -721,9 +728,12 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
             try {
               let effects: { created?: number; updated?: number };
               const writeConnection = await kv.get<{ calendarId?: string }>(OUTLOOK_WRITE_KEY);
-              if (!writeConnection?.calendarId && relevant.some(task => !task.tags?.includes('不关我事') && (routineTaskDate(task) ?? '') >= today)) throw new Error('Outlook 写入日历未连接');
+              if (!writeConnection?.calendarId && relevant.some(task => id === 'outlook-swimming'
+                || !task.tags?.includes('不关我事') && (routineTaskDate(task) ?? '') >= today)) throw new Error('Outlook 写入日历未连接');
               if (id === 'outlook-charging') effects = await syncChargingOutlook(api, effectOptions);
               else if (id === 'outlook-hair') effects = await syncHairWashOutlook(api, effectOptions);
+              else if (id === 'outlook-swimming') effects = await syncSwimmingOutlook(api, { ...effectOptions, calendarState, now,
+                excludedTaskIds: new Set([...effectOptions.excludedTaskIds, ...abandonedToday]) });
               else if (id === 'outlook-pickup') {
                 const pickup = await syncElectricVehiclePickup(api, { ...effectOptions, mode: 'outlook' });
                 effects = pickup.outlook ?? {};

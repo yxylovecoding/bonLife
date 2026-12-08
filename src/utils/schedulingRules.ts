@@ -38,6 +38,7 @@ export const SCHEDULING_RULES = [
   ['outlook-charging', 'Outlook 充电', '与电动车充电待办的开始、结束时间一致。', 'outlook'],
   ['outlook-hair', 'Outlook 洗头', '跟随洗头待办日期，默认 22:00–22:30；同日手动改时保留。', 'outlook'],
   ['outlook-pickup', 'Outlook 接车', '与接电动车待办的开始、结束时间一致。', 'outlook'],
+  ['outlook-swimming', 'Outlook 游泳', '跟随已确认的游泳待办时间，改期更新原日程。', 'outlook'],
 ] as const;
 
 export type SchedulingRuleId = typeof SCHEDULING_RULES[number][0];
@@ -75,7 +76,9 @@ export interface SchedulingRun {
 export const ruleIds = SCHEDULING_RULES.map(rule => rule[0]);
 export const ruleTitle = (id: SchedulingRuleId, config?: Pick<SchedulingRuleConfig, 'names'>) => config?.names?.[id] ?? SCHEDULING_RULES.find(rule => rule[0] === id)?.[1] ?? id;
 export const activeRuleOrder = (config: SchedulingRuleConfig) => config.order.filter(id => !config.removed?.includes(id));
-const defaultPredecessors: SchedulingRuleConfig['predecessors'] = { 'moving-date': ['template-content'], 'outlook-pickup': ['vehicle-pickup'] };
+const defaultPredecessors: SchedulingRuleConfig['predecessors'] = {
+  'moving-date': ['template-content'], 'outlook-pickup': ['vehicle-pickup'], 'outlook-swimming': ['swimming'],
+};
 export const defaultRuleConfig = (): SchedulingRuleConfig => ({ version: 0, order: [...ruleIds], predecessors: structuredClone(defaultPredecessors) });
 
 function initialGroups(order: SchedulingRuleId[]): SchedulingRuleGroup[] {

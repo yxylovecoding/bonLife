@@ -9,7 +9,7 @@ import type { AppConfig, TagKind } from '../src/models/types.js';
 import type { OutlookAvailability } from '../src/utils/outlookCalendar.js';
 import { dayAvailability, type AvailabilityProfile } from './_dailyAvailability.js';
 import { cycleEnd, estimateTaskMinutes } from './_ticktickDailyPlan.js';
-import { calendarDateInTimeZone, nextRoutineSceneDate, isAlwaysTodayTask, routineOccurrenceKey, routineTaskDate, shiftTickTickDate,
+import { calendarDateInTimeZone, nextRoutineSceneDate, isAlwaysTodayTask, lastRoutineCompletion, routineTaskDate, shiftTickTickDate,
   type TickTickApi, type TickTickTask, type TickTickTripSource } from './_ticktickTrips.js';
 
 export const LAUNDRY_STATE_KEY = 'ticktick:laundry-weather:v1';
@@ -70,28 +70,6 @@ export async function readLaundryForecast(location: SceneCity, today: string, no
   return result;
 }
 
-function lastCompletion(task: TickTickTask, tasks: TickTickTask[], history: TickTickTask[], now: Date) {
-  const family = routineOccurrenceKey(task);
-  const candidates = tasks.filter(candidate => pending(candidate) && routineOccurrenceKey(candidate) === family);
-  const created = (record: TickTickTask) => Date.parse(record.createdTime ?? '');
-  const origin = created(task);
-  // Recurring occurrences get new IDs but keep the series creation time.
-  // Distinguish separately created, same-named laundry tasks without using
-  // mutable tags, due dates or recurrence intervals as identity.
-  const sameSeries = (record: TickTickTask) => {
-    if (routineOccurrenceKey(record) !== family) return false;
-    if (Number.isFinite(origin) && Number.isFinite(created(record))) {
-      return created(record) === origin && candidates.every(candidate => Number.isFinite(created(candidate)))
-        && candidates.filter(candidate => created(candidate) === origin).length === 1;
-    }
-    return candidates.length === 1;
-  };
-  return history.filter(record => record.projectId === task.projectId && (record.id === task.id
-    || sameSeries(record)) && (record.status ?? 2) === 2 && record.completedTime
-    && Number.isFinite(Date.parse(record.completedTime)) && Date.parse(record.completedTime) <= now.getTime())
-    .map(record => record.completedTime!).sort((a, b) => Date.parse(b) - Date.parse(a))[0];
-}
-
 export function laundryAnchor(task: TickTickTask, tasks: TickTickTask[], history: TickTickTask[], state: LaundryState, now: Date,
   outlookEvents: OutlookAvailability['events'] = []): Anchor | null {
   // Do not change finite rules or reinterpret an unknown cadence as five days.
@@ -103,7 +81,7 @@ export function laundryAnchor(task: TickTickTask, tasks: TickTickTask[], history
   const outlook = tasks.filter(candidate => pending(candidate) && isLaundryTask(candidate)).length === 1
     ? outlookEvents.filter(event => normalize(event.title) === '洗衣服' && !event.taskLink
       && Date.parse(event.start) < Date.parse(event.end) && Date.parse(event.end) <= now.getTime()).map(event => event.end) : [];
-  const completion = [lastCompletion(task, tasks, history, now),
+  const completion = [lastRoutineCompletion(task, tasks, history, now),
     ...(saved?.projectId === task.projectId && saved.repeatFlag === task.repeatFlag ? [saved.completion] : []), ...outlook]
     .filter((value): value is string => Boolean(value) && Number.isFinite(Date.parse(value!)) && Date.parse(value!) <= now.getTime())
     .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
