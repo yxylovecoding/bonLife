@@ -55,6 +55,19 @@ const config = (first: SchedulingRuleId[], predecessors = {}) => { const value =
 const status = (result: any, id: SchedulingRuleId) => result.rules.results.find((r: any) => r.id === id);
 
 describe('日历故障隔离与恢复', () => {
+  it.each(['full', 'hourly', 'visibility'] as const)('%s 固定今日即使排在前面也遵守最短间隔', async scope => {
+    config(['always-today', 'minimum-interval', 'scene-eligibility']);
+    const original = task('dentist', { title: '洗牙', priority: 5, tags: ['at-least', 'always-today'],
+      repeatFlag: 'RRULE:FREQ=WEEKLY;INTERVAL=25', repeatFrom: '1' });
+    m.tasks = [original];
+    m.history = [{ ...original, id: 'completed', status: 2, completedTime: '2026-11-02T09:00:00+0800' }];
+    const options = { scope, visibilityKind: 'all' as const };
+    const report = await runRuleReplan(options);
+    expect(status(report, 'always-today').status).toBe('success');
+    expect(m.tasks[0].dueDate).toBe('2027-04-26T00:00:00+0800');
+    await runRuleReplan(options);
+    expect(m.write).toHaveBeenCalledOnce();
+  });
   it('工休未确认时保留班任务日期与显隐，不能在清理旧隐藏时释放', async () => {
     m.realLocations = true;
     m.data.set('app-config', { config: { schoolCity: BEIJING } });

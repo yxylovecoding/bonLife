@@ -1,7 +1,6 @@
-import { cycleEnd } from './_ticktickDailyPlan.js';
 import { nextTaskLocationDate } from './_ticktickLocation.js';
 import { isPendingTickTickTask as pending } from './_ticktickTaskState.js';
-import { calendarDateInTimeZone, routineOccurrenceKey, routineTaskDate, routineTaskPayload, type TickTickApi, type TickTickTask } from './_ticktickTrips.js';
+import { calendarDateInTimeZone, cycleEnd, routineOccurrenceKey, routineTaskDate, routineTaskPayload, type TickTickApi, type TickTickTask } from './_ticktickTrips.js';
 
 export const isChargingTask = (task: TickTickTask) => task.title.normalize('NFKC').trim() === '电动车充电';
 export const vehicleNewTags = (tags: string[] = []) => [...new Set([...tags.filter(tag => !['routine', 'bon-hidden', '活'].includes(tag)), '当天'])];

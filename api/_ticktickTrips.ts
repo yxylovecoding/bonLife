@@ -2,7 +2,7 @@ import { bonCalTrips } from '../src/boncal/trips.js';
 import { cleanTravelTitle } from '../src/boncal/events.js';
 import { dateTimeFormatter } from './_dateTimeFormat.js';
 import { canAdvanceEyeDrop, eyeDropShanghaiDay, isEyeDrops } from './_ticktickEyeDrops.js';
-import { currentRule, precedes } from './_rulePolicy.js';
+import { currentRule, precedes, ruleEnabled } from './_rulePolicy.js';
 import { collectCompleted } from './_ticktickCompleted.js';
 import { hasNewTaskCompletion, isPendingTickTickTask } from './_ticktickTaskState.js';
 import { schedulingStage } from './_schedulingFailure.js';
@@ -635,6 +635,21 @@ export function routineRecurrence(repeatFlag: string | undefined): 'none' | 'dai
   }
 }
 
+export function cycleEnd(task: TickTickTask, anchorDay: string): string | null {
+  if (routineRecurrence(task.repeatFlag) === 'unknown' || !task.repeatFlag) return null;
+  try {
+    const rule = ICAL.Recur.fromString(task.repeatFlag.replace(/^RRULE:/i, ''));
+    const iterator = rule.iterator(ICAL.Time.fromDateString(anchorDay));
+    for (let i = 0; i < 370; i++) {
+      const next = iterator.next();
+      if (!next) return null;
+      const day = next.toString().slice(0, 10);
+      if (day > anchorDay) return day;
+    }
+  } catch { /* Unsupported recurrence keeps its existing date. */ }
+  return null;
+}
+
 export function getTickTickRoutineExcludedTaskIds(template: TickTickTemplate, state: TickTickTripSyncState): Set<string> {
   const ids = new Set(template.tasks.map((task) => task.id));
   ids.add(template.rootTask.id);
@@ -694,7 +709,7 @@ export function routineOccurrenceKey(task: TickTickTask): string {
   return JSON.stringify([task.projectId, task.parentId ?? '', task.title]);
 }
 
-export function lastRoutineCompletion(task: TickTickTask, tasks: TickTickTask[], history: TickTickTask[], now: Date) {
+function lastRoutineCompletionRecord(task: TickTickTask, tasks: TickTickTask[], history: TickTickTask[], now: Date) {
   const family = routineOccurrenceKey(task);
   const candidates = tasks.filter(candidate => (candidate.status ?? 0) === 0 && !candidate.completedTime
     && routineOccurrenceKey(candidate) === family);
@@ -713,7 +728,11 @@ export function lastRoutineCompletion(task: TickTickTask, tasks: TickTickTask[],
   return history.filter(record => record.projectId === task.projectId && (record.id === task.id || sameSeries(record))
     && (record.status ?? 2) === 2 && record.completedTime
     && Number.isFinite(Date.parse(record.completedTime)) && Date.parse(record.completedTime) <= now.getTime())
-    .map(record => record.completedTime!).sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+    .sort((a, b) => Date.parse(b.completedTime!) - Date.parse(a.completedTime!))[0];
+}
+
+export function lastRoutineCompletion(task: TickTickTask, tasks: TickTickTask[], history: TickTickTask[], now: Date) {
+  return lastRoutineCompletionRecord(task, tasks, history, now)?.completedTime;
 }
 
 export function matchCompletedOccurrences(tasks: TickTickTask[], completed: TickTickTask[]) {
@@ -918,9 +937,12 @@ export function routineSceneMatchesDate(task: TickTickTask, calendarState: unkno
   return taskLocationAllowed(task, calendarState, date);
 }
 
-export async function syncTickTickAlwaysToday(api: TickTickApi, options: { tasks?: TickTickTask[]; today?: string; calendarState?: unknown; protectedTaskIds?: ReadonlySet<string> } = {}) {
+export async function syncTickTickAlwaysToday(api: TickTickApi, options: {
+  tasks?: TickTickTask[]; today?: string; calendarState?: unknown; protectedTaskIds?: ReadonlySet<string>; history?: TickTickTask[];
+} = {}) {
   const tasks = options.tasks ?? await readAllTickTickTasks(api, [0]);
-  const today = options.today ?? calendarDateInTimeZone(new Date().toISOString())!;
+  const now = new Date();
+  const today = options.today ?? calendarDateInTimeZone(now.toISOString())!;
   // A skipped eye-drop slot is already scheduled for its next occurrence.
   // Only yesterday's (or older) tagged slots need to be aligned to today.
   const needsToday = (task: TickTickTask) => !isEyeDrops(task) || isPastEyeDrop(task, today) && canAdvanceEyeDrop(task);
@@ -957,12 +979,23 @@ export async function syncTickTickAlwaysToday(api: TickTickApi, options: { tasks
     // A new recurring occurrence may have appeared after the history snapshot.
     // Leave concurrently advanced/edited dates for the next fresh read.
     if (task.repeatFlag && datesChanged) continue;
-    // Fixed-today is bounded by both city and 寄/居/旅, even when its rule runs first.
-    const locationDate = nextTaskLocationDate(task, calendarState, today);
+    const eyeDay = isEyeDrops(task) ? eyeDropShanghaiDay(task) : null;
+    let from = today;
+    if (ruleEnabled('minimum-interval') && task.repeatFlag?.trim()
+      && (task.tags ?? []).some(tag => tag.normalize('NFKC').trim().toLowerCase() === 'at-least')) {
+      const existing = eyeDay ?? calendarDateInTimeZone(task.dueDate || task.startDate, 'Asia/Shanghai');
+      const last = lastRoutineCompletionRecord(task, tasks, options.history ?? completed, now);
+      const anchor = String(task.repeatFrom) === '0' ? last && routineTaskDate(last)
+        : calendarDateInTimeZone(last?.completedTime, 'Asia/Shanghai');
+      const earliest = last && anchor ? cycleEnd(task, anchor) : existing;
+      if (last && !earliest) continue;
+      if (earliest && earliest > today) from = existing && existing > earliest ? existing : earliest;
+    }
+    // Both constraints apply before fixed-today may propose a date.
+    const locationDate = nextTaskLocationDate(task, calendarState, from);
     if (!locationDate) continue;
     // The date writer expects a task-local day. A midnight Beijing slot may
     // still belong to the previous calendar day in the task's timezone.
-    const eyeDay = isEyeDrops(task) ? eyeDropShanghaiDay(task) : null;
     const target = eyeDay ? addCalendarDays(routineTaskDate(task)!, calendarDayDifference(locationDate, eyeDay)) : locationDate;
     const saved = await updateRoutineTaskDate(api, task, target, true, true);
     if (!saved) continue;

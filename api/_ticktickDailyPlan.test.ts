@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { cycleEnd, estimateTaskMinutes, planTickTickDay, refreshDailyHistory, type DailyPlanState } from './_ticktickDailyPlan';
-import { TickTickOpenApiClient, syncTickTickRoutines, type TickTickApi, type TickTickTask } from './_ticktickTrips';
+import { estimateTaskMinutes, planTickTickDay, refreshDailyHistory, type DailyPlanState } from './_ticktickDailyPlan';
+import { cycleEnd, TickTickOpenApiClient, syncTickTickRoutines, type TickTickApi, type TickTickTask } from './_ticktickTrips';
 import { withRulePolicy } from './_rulePolicy';
 import { defaultRuleConfig, removeSchedulingRule } from '../src/utils/schedulingRules';
 import { BEIJING, GUANGZHOU } from '../src/utils/internship';

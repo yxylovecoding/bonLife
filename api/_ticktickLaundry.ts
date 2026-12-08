@@ -8,8 +8,8 @@ import { normalizeDayOverrides, resolveDailyContext, resolveCalendarState } from
 import type { AppConfig, TagKind } from '../src/models/types.js';
 import type { OutlookAvailability } from '../src/utils/outlookCalendar.js';
 import { dayAvailability, type AvailabilityProfile } from './_dailyAvailability.js';
-import { cycleEnd, estimateTaskMinutes } from './_ticktickDailyPlan.js';
-import { calendarDateInTimeZone, nextRoutineSceneDate, isAlwaysTodayTask, lastRoutineCompletion, routineTaskDate, shiftTickTickDate,
+import { estimateTaskMinutes } from './_ticktickDailyPlan.js';
+import { calendarDateInTimeZone, cycleEnd, nextRoutineSceneDate, isAlwaysTodayTask, lastRoutineCompletion, routineTaskDate, shiftTickTickDate,
   type TickTickApi, type TickTickTask, type TickTickTripSource } from './_ticktickTrips.js';
 
 export const LAUNDRY_STATE_KEY = 'ticktick:laundry-weather:v1';

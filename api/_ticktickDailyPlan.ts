@@ -3,13 +3,12 @@ import { isPendingTickTickTask as pending } from './_ticktickTaskState.js';
 import { hasHiddenTag } from './_ticktickHiddenTag.js';
 import { hasTaskLocation } from './_ticktickLocation.js';
 import { precedes, ruleEnabled } from './_rulePolicy.js';
-import ICAL from 'ical.js';
 import type { OutlookAvailability } from '../src/utils/outlookCalendar.js';
 import type { TickTickPlanDetails } from '../src/utils/tickTickPlanDetails.js';
 import { dayAvailability, occupySlots, type AvailabilityProfile } from './_dailyAvailability.js';
 import { collectCompleted } from './_lifeDone.js';
 import { annotatedMinutes, describedMinutes } from './_taskDuration.js';
-import { calendarDateInTimeZone, createRoutineSceneDateFinder, isAlwaysTodayTask, routineOccurrenceKey, routineRecurrence, separateTickTickSprays, sprayKind,
+import { calendarDateInTimeZone, createRoutineSceneDateFinder, cycleEnd, isAlwaysTodayTask, routineOccurrenceKey, routineRecurrence, separateTickTickSprays, sprayKind,
   routineTaskDate, type TickTickApi, type TickTickTask } from './_ticktickTrips.js';
 
 export const DAILY_PLAN_KEY = 'ticktick:daily-plan:v1';
@@ -65,22 +64,6 @@ export function estimateTaskDuration(task: TickTickTask): { minutes: number; dur
     : /徒步|出去玩|音乐剧|讲座|电影|ktv/i.test(task.title) ? 90
     : /运动|力训|游泳|力扣/.test(task.title) ? 45 : 15;
   return { minutes, durationBasis: '未标注时长，采用任务默认估时' };
-}
-
-// The next interval starts at the last actual completion, never at a date we moved.
-export function cycleEnd(task: TickTickTask, lastDay: string): string | null {
-  if (routineRecurrence(task.repeatFlag) === 'unknown' || !task.repeatFlag) return null;
-  try {
-    const rule = ICAL.Recur.fromString(task.repeatFlag.replace(/^RRULE:/i, ''));
-    const iterator = rule.iterator(ICAL.Time.fromDateString(lastDay));
-    for (let i = 0; i < 370; i++) {
-      const next = iterator.next();
-      if (!next) return null;
-      const day = next.toString().slice(0, 10);
-      if (day > lastDay) return day;
-    }
-  } catch { /* Unsupported recurrence keeps its existing date. */ }
-  return null;
 }
 
 export async function refreshDailyHistory(api: TickTickApi, tasks: TickTickTask[], state: DailyPlanState, now = new Date(), extraProjectIds: string[] = []) {

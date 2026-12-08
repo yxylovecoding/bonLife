@@ -31,6 +31,41 @@ beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date(`${day}T00:00:0
 afterEach(() => vi.useRealTimers());
 
 describe('always-today 截止日期', () => {
+  it('高优先级也先遵守 at-least，保留已改回的周期日，到期后才固定今日', async () => {
+    vi.setSystemTime(new Date('2026-12-08T16:30:00+08:00'));
+    const dueDate = '2027-04-28T00:00:00+0800';
+    const original = makeTask('active', { title: '洗牙', priority: 5, dueDate,
+      tags: ['at-least', 'always-today', '当天'], repeatFlag: 'RRULE:FREQ=WEEKLY;WKST=MO;INTERVAL=25',
+      repeatFrom: '1', createdTime: '2026-03-03T10:48:30+08:00' });
+    const completed = { ...original, id: 'past', status: 2, completedTime: '2026-11-04T09:16:40+08:00' };
+    const f = fixture([original]);
+    const options = { calendarState: {}, history: [completed] };
+    expect((await syncTickTickAlwaysToday(f.api, options)).updated).toBe(0);
+    expect(f.saved.get(original.id)).toEqual(original);
+    f.saved.get(original.id)!.dueDate = '2026-12-08T00:00:00+0800';
+    expect((await syncTickTickAlwaysToday(f.api, options)).updated).toBe(1);
+    expect(f.saved.get(original.id)).toEqual(original);
+    vi.setSystemTime(new Date('2027-04-29T10:00:00+08:00'));
+    await syncTickTickAlwaysToday(f.api, options);
+    expect(f.saved.get(original.id)?.dueDate).toBe('2027-04-29T00:00:00+0800');
+  });
+  it('地点在周期日之后才匹配时，选第一个同时满足的日期', async () => {
+    const original = makeTask('weekly', { tags: ['always-today', 'at-least', '北京'],
+      repeatFlag: 'RRULE:FREQ=WEEKLY', repeatFrom: '1' });
+    const completed = { ...original, id: 'past', status: 2, completedTime: '2026-10-17T09:00:00+08:00' };
+    const f = fixture([original]);
+    await syncTickTickAlwaysToday(f.api, { history: [completed], calendarState: {
+      cityMap: { [day]: BEIJING, '2026-10-24': GUANGZHOU, '2026-10-25': BEIJING },
+    } });
+    expect(f.saved.get(original.id)?.dueDate).toBe('2026-10-25T00:00:00+0800');
+  });
+  it('没有可匹配的完成记录时保留已经排定的未来周期日', async () => {
+    const original = makeTask('weekly', { tags: ['always-today', 'at-least'],
+      repeatFlag: 'RRULE:FREQ=WEEKLY', dueDate: '2026-10-25T00:00:00+0800' });
+    const f = fixture([original]);
+    await syncTickTickAlwaysToday(f.api, { calendarState: {}, history: [] });
+    expect(f.updateTask).not.toHaveBeenCalled();
+  });
   it('北京任务跨年排到二月，重复同步不拉回今天，到达后才恢复固定今日', async () => {
     const today = '2026-11-10', arrival = '2027-02-12';
     vi.setSystemTime(new Date(`${today}T10:00:00+08:00`));
@@ -260,8 +295,8 @@ describe('always-today 截止日期', () => {
     await expect(syncTickTickAlwaysToday(f.api)).rejects.toThrow('更新结果未确认');
   });
 
-  it('完整同步先遵守场景，适用日优先于洗头跟随、重复周期和普通轮换', async () => {
-    const f = fixture([makeTask('fixed', { tags: ['always-today', '旅', '洗头', 'at-least'], content: '(30m)',
+  it('完整同步先遵守场景，没有最短间隔的固定项仍优先于洗头跟随和普通轮换', async () => {
+    const f = fixture([makeTask('fixed', { tags: ['always-today', '旅', '洗头'], content: '(30m)',
       repeatFlag: 'RRULE:FREQ=WEEKLY', dueDate: '2026-11-05T00:00:00+0800' }),
     makeTask('wash', { title: '洗头', tags: [], dueDate: '2026-10-25T00:00:00+0800' }),
     makeTask('ordinary', { tags: [], content: '(30m)', dueDate: `${day}T00:00:00+0800` })]);

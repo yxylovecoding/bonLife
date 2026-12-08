@@ -14,6 +14,12 @@ vi.mock('./_accountKv.js', () => ({ kv: {
 } }));
 beforeEach(() => data.clear());
 
+it('默认顺序先检查地点与最短间隔，再运行固定今日', () => {
+  const { order } = readRuleConfig(defaultRuleConfig());
+  expect(order.indexOf('scene-eligibility')).toBeLessThan(order.indexOf('always-today'));
+  expect(order.indexOf('minimum-interval')).toBeLessThan(order.indexOf('always-today'));
+});
+
 it('规则诊断区分快照缺失及读取错误，不泄露上游正文和模板标题', () => {
   expect(schedulingRuleFailureReason(new Error('待办快照中不存在该任务'))).toContain('不在本轮快照');
   expect(schedulingRuleFailureReason(new Error('TickTick 500: PRIVATE response'))).toBe('TickTick 读取失败（HTTP 500），已保留原安排');

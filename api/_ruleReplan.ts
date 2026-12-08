@@ -297,7 +297,7 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
             && (locationUnavailable() || taskLocationUnavailable(task, calendarState, today))).map(t => t.id));
           draft.protect('always-today', held);
           const candidates = draft.values().filter(task => !held.has(task.id));
-          await syncTickTickAlwaysToday(branch.api, { tasks: candidates, today, calendarState, protectedTaskIds: abandonedToday });
+          await syncTickTickAlwaysToday(branch.api, { tasks: candidates, today, calendarState, protectedTaskIds: abandonedToday, history: state.history });
           const matched = candidates.filter(task => pending(task) && isAlwaysTodayTask(task) && !isEyeDrops(task));
           matched.forEach(task => useLocation('always-today', task));
           branch.claimDates(matched.map(t => t.id));
@@ -310,7 +310,7 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
           handlers[id] = async () => {
             if (id === 'scene-eligibility') {
               if (locationUnavailable()) throw new RuleDeferredError('boncal 地点未确认，保留原安排');
-            } else if (calendarError) throw new RuleDeferredError();
+            } else if (calendarError && id !== 'minimum-interval') throw new RuleDeferredError();
             if (category === 'selection' && historyError) throw new Error('数据未刷新');
             if (category !== 'calendar' || !calendarEvidence) return;
             const raw = (storedCalendar ?? {}) as { tagMap?: Record<string, string>; manualTagDates?: Record<string, boolean>; outlookApplied?: Record<string, { tag: string }> };
