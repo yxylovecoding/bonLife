@@ -53,6 +53,27 @@ it('跟踪本次 Orche 的云端状态，没有快照的失败也返回给页面
   expect(fetch.mock.calls.at(-1)![0]).not.toContain('jobId');
 });
 
+it('手动提交后立即读取新任务，丢弃之前尚未返回的登录任务状态', async () => {
+  let jobId = 'manual-login';
+  let resolveLogin!: (value: Response) => void;
+  const queued = { state: 'queued', message: 'Orchestrate 排队中…' };
+  fetch.mockImplementationOnce(() => new Promise(resolve => { resolveLogin = resolve; }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ details: plan, progress: queued })));
+  const events = { ...callbacks(), getJobId: () => jobId, onProgress: vi.fn() };
+  watcher = watchPlanDetails(events);
+  await vi.advanceTimersByTimeAsync(0);
+  jobId = 'manual-new';
+  watcher.refresh();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  expect(fetch.mock.calls[1][0]).toContain('jobId=manual-new');
+  expect(events.onProgress).toHaveBeenCalledExactlyOnceWith(queued, 'manual-new');
+  resolveLogin(response(null, 401));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(events.onProgress).toHaveBeenCalledOnce();
+  expect(events.onExpired).not.toHaveBeenCalled();
+});
+
 it('页面隐藏时暂停读取，返回页面和聚焦均刷新，关闭后移除监听和定时器', async () => {
   watcher = watchPlanDetails(callbacks()); await vi.advanceTimersByTimeAsync(0);
   page.visibilityState = 'hidden';

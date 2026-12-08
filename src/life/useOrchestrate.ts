@@ -4,12 +4,15 @@ import { currentTickTickPlan, type TickTickPlanDetails } from '../utils/tickTick
 import { watchPlanDetails } from './watchPlanDetails';
 import type { OrchestrateProgress } from '../utils/orchestrateProgress';
 
-export function useOrchestrate(onExpired: () => void, loginJobId?: string) {
+export function useOrchestrate(onExpired: () => void, { loginJobId, initiallyOpen = false }: {
+  loginJobId?: string; initiallyOpen?: boolean;
+} = {}) {
   const [replanning, setReplanning] = useState(false);
   const [replanMessage, setReplanMessage] = useState('');
   const [replanError, setReplanError] = useState('');
-  const [detailsOpen, setDetailsOpen] = useState(() => Boolean(loginJobId) || typeof location !== 'undefined' && new URLSearchParams(location.search).get('orche') === '1');
-  const [detailsLoading, setDetailsLoading] = useState(Boolean(loginJobId));
+  const viewLatest = typeof location !== 'undefined' && new URLSearchParams(location.search).get('orche') === '1';
+  const [detailsOpen, setDetailsOpen] = useState(initiallyOpen || viewLatest);
+  const [detailsLoading, setDetailsLoading] = useState(initiallyOpen);
   const [detailsError, setDetailsError] = useState('');
   const [planDetails, setPlanDetails] = useState<TickTickPlanDetails | null>(null);
   const [progress, setProgress] = useState<OrchestrateProgress | null>(null);
@@ -22,6 +25,8 @@ export function useOrchestrate(onExpired: () => void, loginJobId?: string) {
     return () => { mounted.current = false; replanController.current?.abort(); };
   }, []);
 
+  useEffect(() => { jobId.current = loginJobId; }, [loginJobId]);
+
   useEffect(() => {
     if (!detailsOpen) return;
     setPlanDetails(null);
@@ -31,17 +36,17 @@ export function useOrchestrate(onExpired: () => void, loginJobId?: string) {
       onError: setDetailsError,
       onSettled: () => setDetailsLoading(false),
       onExpired,
-      includeLatestJob: new URLSearchParams(location.search).get('orche') === '1',
+      includeLatestJob: initiallyOpen || viewLatest,
       getJobId: () => jobId.current,
       onProgress: (next, readJobId) => {
         if (jobId.current !== readJobId) return;
         setProgress(next);
-        if (!loginJobId && (next?.state === 'success' || next?.state === 'failed' || next?.state === 'partial')) jobId.current = undefined;
+        if (!initiallyOpen && (next?.state === 'success' || next?.state === 'failed' || next?.state === 'partial')) jobId.current = undefined;
       },
     });
     detailsWatcher.current = watcher;
     return () => { watcher.dispose(); detailsWatcher.current = null; };
-  }, [detailsOpen, loginJobId, onExpired]);
+  }, [detailsOpen, initiallyOpen, loginJobId, onExpired, viewLatest]);
 
   async function triggerReplan() {
     if (replanController.current) return;

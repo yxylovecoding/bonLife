@@ -5,16 +5,13 @@ import { requestSession } from '../utils/authClient';
 import LifeOrcheDetails from './LifeOrcheDetails';
 import { useOrchestrate } from './useOrchestrate';
 
-function LoginRun({ jobId, onExpired }: { jobId: string; onExpired: () => void }) {
-  const details = useOrchestrate(onExpired, jobId);
-  return <LifeOrcheDetails {...details} />;
-}
-
 export default function LifeOrche({ owner, jobId, onExpired }: {
   owner: boolean; jobId?: string; onExpired: () => void;
 }) {
+  const orche = useOrchestrate(onExpired, { loginJobId: jobId, initiallyOpen: owner });
   const [loggingOut, setLoggingOut] = useState(false);
   const [error, setError] = useState('');
+  const active = orche.progress?.state === 'queued' || orche.progress?.state === 'running' || orche.progress?.state === 'retrying';
 
   async function logout() {
     setLoggingOut(true);
@@ -29,7 +26,13 @@ export default function LifeOrche({ owner, jobId, onExpired }: {
 
   return <main className="life-shell">
     <header className="life-header">
-      <h1><span className="life-brand-dot" />Orche</h1>
+      <div className="life-header-brand">
+        <h1><span className="life-brand-dot" />Orche</h1>
+        {owner && <div className="life-orche-actions">
+          <button type="button" disabled={orche.replanning || active} aria-controls="life-orche-details"
+            onClick={() => void orche.triggerReplan()}>{orche.replanning ? '提交中…' : 'Orche'}</button>
+        </div>}
+      </div>
       <div className="life-header-actions">
         <a className="life-hub-link" href={APP_LINKS.log.url}>BonLog</a>
         <InstallApp app="orche" />
@@ -37,7 +40,8 @@ export default function LifeOrche({ owner, jobId, onExpired }: {
       </div>
     </header>
     {error && <p className="life-error" role="alert">{error}</p>}
-    {owner && jobId ? <LoginRun key={jobId} jobId={jobId} onExpired={onExpired} />
-      : <p className="life-empty-state" role="status">{owner ? '重新登录以运行 Orche' : '当前账号无法运行 Orche'}</p>}
+    {orche.replanError && <p className="life-error" role="alert">{orche.replanError}</p>}
+    {owner ? <LifeOrcheDetails {...orche} />
+      : <p className="life-empty-state" role="status">当前账号无法运行 Orche</p>}
   </main>;
 }
