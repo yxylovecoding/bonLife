@@ -41,7 +41,7 @@ describe('boncal 晨间雨天关窗', () => {
     expect(m.weather).toHaveBeenCalledWith(city, day, day, 'Asia/Shanghai');
     expect(createTask).toHaveBeenCalledWith({ projectId: 'life', title: '关窗', startDate: `${day}T08:00:00+0800`, content: expect.stringContaining('08:00–09:00：雨量 1.2 毫米'),
       dueDate: `${day}T08:00:00+0800`, timeZone: 'Asia/Shanghai', isAllDay: false, priority: 5,
-      tags: ['活', '当天'], reminders: ['TRIGGER:PT0S'] });
+      tags: ['当天'], reminders: ['TRIGGER:PT0S'] });
     expect(m.store.has(key)).toBe(false);
     await o.deferState.mock.calls[0][0]();
     expect(await planRainReminder({ createTask } as unknown as TickTickApi, o)).toEqual({ reason: '当天已检查' });

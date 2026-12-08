@@ -4,7 +4,7 @@ import { isPendingTickTickTask as pending } from './_ticktickTaskState.js';
 import { calendarDateInTimeZone, routineOccurrenceKey, routineTaskDate, routineTaskPayload, type TickTickApi, type TickTickTask } from './_ticktickTrips.js';
 
 export const isChargingTask = (task: TickTickTask) => task.title.normalize('NFKC').trim() === '电动车充电';
-export const vehicleNewTags = (tags: string[] = []) => [...new Set([...tags.filter(tag => !['routine', 'bon-hidden'].includes(tag)), '当天', '活'])];
+export const vehicleNewTags = (tags: string[] = []) => [...new Set([...tags.filter(tag => !['routine', 'bon-hidden', '活'].includes(tag)), '当天'])];
 
 // Charging always lasts an hour. Pickup retains a valid task duration.
 export function vehicleTaskTimes(task: TickTickTask, kind: 'charging' | 'pickup') {

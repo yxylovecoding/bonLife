@@ -4,7 +4,7 @@ import { BEIJING, GUANGZHOU } from '../src/utils/internship';
 import { hairWashLocationDate } from './_hairWashLocation';
 import type { TickTickTask } from './_ticktickTrips';
 
-const task: TickTickTask = { id: 'prep', projectId: 'p', title: '下班准备游泳', tags: ['北京', '居', 'routine', 'hidden'],
+const task: TickTickTask = { id: 'prep', projectId: 'p', title: '下班准备游泳', tags: ['北京', 'routine', 'hidden'],
   startDate: '2026-11-10T21:00:00+0800', dueDate: '2026-11-11T21:15:00+0800', timeZone: 'Asia/Shanghai' };
 const schedule = { scheduledDate: '2026-11-12', repeatFlag: 'RRULE:FREQ=DAILY;INTERVAL=2' };
 const calendar = { tagMap: { '2026-11-11': 'school', '2026-11-12': 'school', '2026-11-13': 'school', '2026-11-14': 'school' },

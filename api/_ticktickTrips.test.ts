@@ -25,7 +25,7 @@ import {
 
 describe('TickTick 网络读取恢复', () => {
   it('通过正式标签目录端点读取父子标签', async () => {
-    const tags = [{ name: '地点' }, { name: '北京', parent: '地点' }];
+    const tags = [{ name: '日子' }, { name: '北京', parent: '日子' }];
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify(tags)));
     const api = new TickTickOpenApiClient('secret', 'https://ticktick.test', fetcher);
     await expect(api.listTags()).resolves.toEqual(tags);
@@ -460,8 +460,8 @@ describe('地点标签排期', () => {
   } };
 
   it.each([undefined, 'RRULE:FREQ=DAILY', 'RRULE:FREQ=WEEKLY'])(
-    '%s 以未来原日期为下界，同时满足城市与场景，今日适用也不跳过未来检查', async repeatFlag => {
-      const task = todo(['北京', '居'], {
+    '%s 以未来原日期为下界，今日适用也不跳过未来检查', async repeatFlag => {
+      const task = todo(['北京'], {
         repeatFlag, startDate: '2026-09-05T09:00:00+0800', dueDate: '2026-09-05T18:00:00+0800',
       });
       const api = apiWithTasks([task]);
@@ -472,13 +472,13 @@ describe('地点标签排期', () => {
       } };
       await expect(syncTickTickRoutines(options)).resolves.toMatchObject({ updatedRoutineTasks: 1 });
       expect(api.tasks.get(task.id)).toMatchObject({
-        repeatFlag, startDate: '2026-09-08T09:00:00+0800', dueDate: '2026-09-08T18:00:00+0800', tags: task.tags,
+        repeatFlag, startDate: '2026-09-06T09:00:00+0800', dueDate: '2026-09-06T18:00:00+0800', tags: task.tags,
       });
       await expect(syncTickTickRoutines(options)).resolves.toMatchObject({ updatedRoutineTasks: 0 });
     },
   );
 
-  it('仅城市任务也顺延，专项日期作为共同地点的下界，无后续匹配保留原日期', async () => {
+  it('仅城市任务也顺延，专项日期作为地点搜索的下界，无后续匹配保留原日期', async () => {
     const api = apiWithTasks([
       todo(['北京'], { id: 'city', dueDate: '2026-09-05T09:00:00+0800' }),
       todo(['北京', '居'], { id: 'fixed', dueDate: '2026-09-01T09:00:00+0800' }),
@@ -489,7 +489,7 @@ describe('地点标签排期', () => {
       cityMap: { '2026-09-04': BEIJING, '2026-09-05': GUANGZHOU, '2026-09-06': BEIJING, '2026-09-08': BEIJING },
     } });
     expect(api.tasks.get('city')?.dueDate).toBe('2026-09-06T09:00:00+0800');
-    expect(api.tasks.get('fixed')?.dueDate).toBe('2026-09-08T09:00:00+0800');
+    expect(api.tasks.get('fixed')?.dueDate).toBe('2026-09-05T09:00:00+0800');
     expect(api.tasks.get('later')?.dueDate).toBe('2026-09-20T09:00:00+0800');
     expect(api.updatePayloads.has('later')).toBe(false);
   });
@@ -1191,8 +1191,8 @@ describe('TickTick 出门模板子任务标签', () => {
   const setup = async (kind: string) => {
     const api = new FakeTickTickApi();
     addWishPreparationTemplate(api);
-    api.tasks.get('template-root')!.tags = ['不关我事', '玩'];
-    api.tasks.get('template-seven-months')!.tags = ['不关我事', 'routine', '旅', '不关我事说明'];
+    api.tasks.get('template-root')!.tags = ['不关我事', '玩', '活'];
+    api.tasks.get('template-seven-months')!.tags = ['不关我事', 'routine', '旅', '不关我事说明', '活'];
     api.tasks.get('template-visa')!.tags = ['　不关我事　', '证件'];
     api.tasks.get('template-photo')!.tags = ['不关我事'];
     const sourceTasks = structuredClone([...api.tasks.values()]);

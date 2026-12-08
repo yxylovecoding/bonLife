@@ -136,7 +136,7 @@ export async function syncMovingInstance(options: {
     return source && !movingTaskCompleted(task) && !task.repeatFlag
       && task.title === `${root.title} · ${container(movingTaskTitle(task.title))}${source.title.slice(container(source.title).length)}`
       && (task.content ?? '') === (source.content ?? '') && (task.desc ?? '') === (source.desc ?? '')
-      && same(tags(task.tags), tags(source.tags))
+      && (same(tags(task.tags), tags(source.tags)) || same(tags(task.tags), tags(source.tags).filter(tag => tag !== '活')))
       && same((task.items ?? []).map(item => item.title), (source.items ?? []).map(item => item.title))
       && (task.items ?? []).every(item => (item.status ?? 0) === 0 && !item.completedTime);
   };
@@ -196,7 +196,7 @@ export async function syncMovingInstance(options: {
       const result = await api.createTask({ ...payload, projectId: root.projectId,
         // New tasks receive their own list position from TickTick; a template's
         // ordering number belongs to a different sibling list.
-        tags: source.tags ?? [], priority: source.priority ?? 0,
+        tags: (source.tags ?? []).filter(tag => tag !== '活'), priority: source.priority ?? 0,
         timeZone: 'Asia/Shanghai', isAllDay: true,
         ...(date ? { startDate: `${date}T00:00:00+0800`, dueDate: `${date}T00:00:00+0800` } : {}) });
       if (!result?.id) throw new Error('搬家子任务创建后未返回 ID');

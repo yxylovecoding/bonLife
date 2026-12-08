@@ -20,7 +20,7 @@ const sync = (history: TickTickTask[] = [], excludedTaskIds = new Set<string>())
 });
 it('创建次日接车并重复运行不复制，Outlook 使用同一待办', async () => {
  expect(await sync()).toMatchObject({ created: 1 });
- expect(tasks[1]).toMatchObject({ title: '接电动车', startDate: '2026-11-03T07:20:00+0800', dueDate: '2026-11-03T07:40:00+0800', tags: ['当天', '活'] });
+ expect(tasks[1]).toMatchObject({ title: '接电动车', startDate: '2026-11-03T07:20:00+0800', dueDate: '2026-11-03T07:40:00+0800', tags: ['当天'] });
  expect(tasks[0].tags).toEqual(['当天']);
  expect(await sync()).toMatchObject({ created: 0, updated: 0 });
  expect(api.createTask).toHaveBeenCalledTimes(1);
@@ -114,7 +114,7 @@ it('自带当天标签的自动接车副本仍按同周期去重', async () => {
  tasks.push({ ...structuredClone(tasks[1]), id: 'copy', tags: ['当天', 'hidden'] });
  expect(await sync()).toMatchObject({ created: 0, deleted: 1 });
  expect(tasks.filter(task => task.title === '接电动车')).toHaveLength(1);
- expect(tasks[1].tags).toEqual(['当天', '活']);
+ expect(tasks[1].tags).toEqual(['当天']);
 });
 it('Outlook 阶段只读待办，不补标签或改动任务', async () => {
  await sync(); tasks.forEach(task => { task.tags = []; });
@@ -152,15 +152,15 @@ const restore = (history: TickTickTask[], calendarState: unknown) => restoreMiss
 });
 const chargingHistory = (): TickTickTask[] => [{ ...charge(), status: 2, completedTime: '2026-10-26T14:00:00Z',
  isAllDay: false, startDate: '2026-10-26T20:00:55+0800', dueDate: '2026-10-26T20:30:55+0800',
- repeatFlag: 'RRULE:FREQ=DAILY;INTERVAL=6', repeatFrom: '1', tags: ['北京', '居', 'routine'], reminders: ['TRIGGER:PT0S'], content: '(1h)' }];
+ repeatFlag: 'RRULE:FREQ=DAILY;INTERVAL=6', repeatFrom: '1', tags: ['北京', '居', 'routine', '活'], reminders: ['TRIGGER:PT0S'], content: '(1h)' }];
 const vehicleCalendar = () => resolveCalendarState({ config: { schoolCity: BEIJING, homeCity: GUANGZHOU } }, {
  tagMap: { '2026-11-02': 'home', '2027-02-12': 'school' },
 });
-it('缺充电待办时沿用最近实际完成的六天周期和地点，补一小时且自带当天活', async () => {
+it('缺充电待办时沿用最近实际完成的六天周期和地点，补一小时且自带当天', async () => {
  tasks = [];
  const restored = await restore(chargingHistory(), vehicleCalendar());
  expect(restored).toMatchObject({ title: '电动车充电', startDate: '2027-02-12T20:00:55+0800', dueDate: '2027-02-12T21:00:55+0800',
-   repeatFlag: 'RRULE:FREQ=DAILY;INTERVAL=6', repeatFrom: '1', tags: ['北京', '居', '当天', '活'], reminders: ['TRIGGER:PT0S'] });
+   repeatFlag: 'RRULE:FREQ=DAILY;INTERVAL=6', repeatFrom: '1', tags: ['北京', '居', '当天'], reminders: ['TRIGGER:PT0S'] });
  expect(await restore(chargingHistory(), vehicleCalendar())).toBeNull();
  expect(api.createTask).toHaveBeenCalledTimes(1);
 });

@@ -106,15 +106,16 @@ describe('洗衣周期和地点', () => {
 });
 
 describe('天气与日程选日', () => {
-  it.each([{ tags: ['北京'] }, { tags: ['居', '北京'] }])('天气和空档合适也必须符合城市地点规则：$tags', ({ tags }) => {
+  it.each([{ tags: ['北京'], sceneMatches: false }, { tags: ['居', '北京'], sceneMatches: true }])('天气和空档合适也必须符合任一日子标签：$tags', ({ tags, sceneMatches }) => {
     const current = task({ tags });
-    const calendarState = { locationTags: ['居', '北京', '广州'],
+    const calendarState = { locationTags: ['居', '寄', '北京', '广州'],
       tagMap: Object.fromEntries(dates.map(date => [date, 'school'])),
       cityMap: Object.fromEntries(dates.map(date => [date, date === '2026-10-12' ? BEIJING : GUANGZHOU])) };
-    expect(chooseLaundryDay(current, '2026-10-10', options({ calendarState }), () => forecast(sunny))).toBe('2026-10-12');
+    expect(chooseLaundryDay(current, '2026-10-10', options({ calendarState }), () => forecast(sunny)))
+      .toBe(sceneMatches ? '2026-10-10' : '2026-10-12');
     expect(chooseLaundryDay(current, '2026-10-10', options({ calendarState: {
       ...calendarState, cityMap: Object.fromEntries(dates.map(date => [date, GUANGZHOU])),
-    } }), () => forecast(sunny))).toBeNull();
+    } }), () => forecast(sunny))).toBe(sceneMatches ? '2026-10-10' : null);
   });
   it('待办标注15分钟时仍按50分钟避让后半段会议，恰好08:50开始则不冲突', () => {
     const current = task({ content: '(15m)' });
@@ -406,10 +407,10 @@ describe('出行前洗衣', () => {
     for (const day of travelDays) o.calendarState.tagMap[day] = 'travel';
     return { ...o, connectionId: 'connection', trips: buildTripSourcesFromSyncState(o.calendarState, {}) };
   };
-  it.each([{ tags: ['北京'] }, { tags: ['居', '北京'] }])('出行前固定日也须匹配城市，不匹配或未知则保留：$tags', async ({ tags }) => {
+  it.each([{ tags: ['北京'] }, { tags: ['寄', '北京'] }])('出行前固定日也须匹配城市，不匹配或未知则保留：$tags', async ({ tags }) => {
     for (const beforeCity of [GUANGZHOU, undefined]) {
       const original = task({ tags }), c = client(original);
-      const calendarState = { locationTags: ['居', '北京', '广州'],
+      const calendarState = { locationTags: ['居', '寄', '北京', '广州'],
         tagMap: Object.fromEntries(dates.map(date => [date, 'school'])),
         cityMap: { '2026-10-08': BEIJING, ...(beforeCity ? { '2026-10-09': beforeCity } : {}) } };
       const result = await syncLaundrySchedule(c.api, { ...tripOptions(['2026-10-10'], {

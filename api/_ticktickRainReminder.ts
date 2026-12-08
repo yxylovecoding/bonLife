@@ -7,7 +7,7 @@ import { calendarDateInTimeZone, type TickTickApi, type TickTickTask } from './_
 
 export const rainReminderKey = (connectionId: string) => `ticktick:rain-reminder:v1:${connectionId}`;
 export const isRainReminder = (task: TickTickTask) => task.title === '关窗'
-  && ['活', '当天'].every(tag => task.tags?.includes(tag)) && !task.repeatFlag;
+  && task.tags?.includes('当天') && !task.repeatFlag;
 export const isRainReminderOnDay = (task: TickTickTask, day: string) => isRainReminder(task)
   && [0, 2, -1].includes(task.status ?? 0)
   && calendarDateInTimeZone(task.startDate || task.dueDate, 'Asia/Shanghai') === day;
@@ -42,7 +42,7 @@ export async function planRainReminder(api: TickTickApi, options: {
     const hourly = await readHourlyRain(forecast.city, day);
     const content = rainReminderNotes({ ...forecast, day, checkedAt, hourly });
     await api.createTask({ projectId: options.projectId, title: '关窗', startDate: time, dueDate: time,
-      content, timeZone: 'Asia/Shanghai', isAllDay: false, priority: 5, tags: ['活', '当天'], reminders: ['TRIGGER:PT0S'] });
+      content, timeZone: 'Asia/Shanghai', isAllDay: false, priority: 5, tags: ['当天'], reminders: ['TRIGGER:PT0S'] });
   }
   finish(forecast.rainy);
   return { reason: forecast.rainy ? '有雨，已生成当天 08:00 关窗提醒' : '当天预报无雨，无需关窗提醒' };

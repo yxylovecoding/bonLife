@@ -250,18 +250,24 @@ export async function syncLaundrySchedule(api: TickTickApi, options: PlanOptions
   const saved = await kv.get<LaundryState>(LAUNDRY_STATE_KEY);
   const state: LaundryState = saved?.connectionId === options.connectionId ? saved : { connectionId: options.connectionId, anchors: {} };
   const forecasts = new Map<string, Promise<LaundryForecast>>();
+  const travelLocations = (options.calendarState as { bonCalLocations?: Record<string, { error?: string }> } | null)?.bonCalLocations;
   let updated = 0;
   for (const task of tasks) {
     const anchor = laundryAnchor(task, tasks, options.history, state, options.now, options.availability?.events);
     if (!anchor) { decisions.push({ id: task.id, reason: '周期或日期不可用，保留原排期' }); continue; }
     const travelOnly = taskSceneTags(task, options.calendarState).includes('旅');
+    // Travel-only laundry has its own placement rule in addition to general eligibility.
+    const travelTask = { ...task, tags: ['旅'] };
     let travelPlan: { date: string; reason: string } | { keep: string } | null = null;
     if (travelOnly && options.mode !== 'appointment') {
-      const sought = seekTaskLocationDate(task, options.calendarState, options.today);
+      const sought = seekTaskLocationDate(travelTask, options.calendarState, options.today);
       if ('blocked' in sought) travelPlan = { keep: '旅日地点未确认，保留原排期' };
       else if ('date' in sought) {
-        delete anchor.travelPark;
-        travelPlan = { date: sought.date, reason: '安排在旅日' };
+        if (travelLocations?.[sought.date]?.error) travelPlan = { keep: '旅日地点未确认，保留原排期' };
+        else {
+          delete anchor.travelPark;
+          travelPlan = { date: sought.date, reason: '安排在旅日' };
+        }
       } else {
         const parked = anchor.travelPark && anchor.travelPark > options.today ? anchor.travelPark : addYears(options.today, 1);
         anchor.travelPark = parked;
@@ -281,7 +287,7 @@ export async function syncLaundrySchedule(api: TickTickApi, options: PlanOptions
       && Date.parse(event.end) > Date.parse(event.start)
       && (!anchor.completion || Date.parse(event.start) > Date.parse(anchor.completion)));
     if ((!options.mode || options.mode === 'appointment') && day >= options.today && appointments.length === 1 && Date.parse(appointments[0].start) !== defaultStart
-      && (!travelOnly || taskLocationAllowed(task, options.calendarState, day))) {
+      && (!travelOnly || !travelLocations?.[day]?.error && taskLocationAllowed(travelTask, options.calendarState, day))) {
       managedTaskIds.add(task.id);
       // A same-day move is an explicit choice, even after the original slot has
       // passed or become busy. Do not let weather planning undo it indirectly.

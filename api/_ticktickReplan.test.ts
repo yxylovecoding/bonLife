@@ -76,7 +76,7 @@ describe('日历故障隔离与恢复', () => {
       startDate: rest, endDate: '2026-11-17', city: GUANGZHOU, schoolCity: BEIJING, rules: { ...DEFAULT_INTERNSHIP_RULES, salary: 100 } }] } });
     m.data.set('calendar-tags', { dayOverrides: { [next]: { attendance: sceneTag === '班' ? 'work' : 'rest' } } });
     config(['visibility-timed', 'always-today', 'visibility-location']);
-    m.tasks = [task('work', { title: '场景待办', tags: ['always-today', '当天', sceneTag, '广州', 'routine'], priority: 5,
+    m.tasks = [task('work', { title: '场景待办', tags: ['always-today', '当天', sceneTag, 'routine'], priority: 5,
       isAllDay: false, startDate: `${rest}T10:00:00+0800`, dueDate: `${rest}T10:00:00+0800`,
       reminders: ['TRIGGER:-PT0S'], repeatFlag: 'RRULE:FREQ=DAILY;INTERVAL=1' })];
     const original = structuredClone(m.tasks[0]);
@@ -448,7 +448,7 @@ describe('城市待办日期', () => {
     m.data.set('calendar-tags', { tagMap: { [day]: 'home', '2027-02-11': 'home', [arrival]: 'school', '2027-02-13': 'school' } });
   });
   it.each(['full', 'hourly'] as const)('%s 每轮读取地点目录，新增未知子标签不能当作普通任务排入今天', async scope => {
-    m.tagsRead.mockResolvedValue([{ name: '地点' }, { name: '未来住所', parent: '地点' }, { name: '寄', parent: '地点' }]);
+    m.tagsRead.mockResolvedValue([{ name: '日子' }, { name: '未来住所', parent: '日子' }, { name: '寄', parent: '日子' }]);
     m.tasks = [task('unknown', { tags: ['未来住所'] }), task('plain')];
     const result = await runRuleReplan({ scope });
     expect(m.tagsRead).toHaveBeenCalledOnce();
@@ -511,7 +511,7 @@ describe('城市待办日期', () => {
   it.each(['full', 'hourly', 'visibility', 'midnight'] as const)('%s 固定今日先满足地点，排到二月且重复同步不拉回', async mode => {
     if (mode === 'midnight') vi.setSystemTime(new Date(`${day}T00:01:00+08:00`));
     m.data.set('calendar-tags', { tagMap: { [day]: 'school', [arrival]: 'school' }, dayOverrides: { [day]: { city: GUANGZHOU } } });
-    const original = task('bedtime', { title: '下班洗洗睡觉!', priority: 5, tags: ['always-today', '北京', '居', 'routine', 'hidden'],
+    const original = task('bedtime', { title: '下班洗洗睡觉!', priority: 5, tags: ['always-today', '北京', 'routine', 'hidden'],
       startDate: `${day}T21:50:00+0800`, dueDate: `${day}T22:20:00+0800`, isAllDay: false,
       repeatFlag: 'RRULE:FREQ=DAILY', repeatFrom: '1', reminders: ['TRIGGER:PT0S'] });
     m.tasks = [structuredClone(original)];
@@ -536,10 +536,10 @@ describe('城市待办日期', () => {
     expect(m.write).not.toHaveBeenCalled();
   });
   it.each(['full', 'hourly'] as const)('%s 喷雾地点与错日共同满足，不锁住逾期日，重复运行不漂移', async scope => {
-    m.tasks = [task('fragrance', { title: '香香喷雾', tags: ['北京', '居', '寄', 'hidden'],
+    m.tasks = [task('fragrance', { title: '香香喷雾', tags: ['北京', 'hidden'],
       repeatFlag: 'RRULE:FREQ=WEEKLY', repeatFrom: '1', startDate: '2026-11-01T08:00:00+0800',
       dueDate: '2026-11-01T08:01:00+0800', isAllDay: false, reminders: ['TRIGGER:PT0S'] }),
-      task('mite', { title: '除螨喷雾', tags: ['北京', '居', 'hidden'], repeatFlag: 'RRULE:FREQ=WEEKLY' })];
+      task('mite', { title: '除螨喷雾', tags: ['北京', 'hidden'], repeatFlag: 'RRULE:FREQ=WEEKLY' })];
     m.history = [{ ...m.tasks[0], status: 2, completedTime: '2026-10-01T08:00:00+0800' },
       { ...m.tasks[1], status: 2, completedTime: '2026-10-02T08:00:00+0800' }];
     const result = await runRuleReplan({ scope });
@@ -547,7 +547,7 @@ describe('城市待办日期', () => {
     expect(m.tasks[0]).toMatchObject({ startDate: `${arrival}T08:00:00+0800`, dueDate: `${arrival}T08:01:00+0800`,
       repeatFlag: 'RRULE:FREQ=WEEKLY', repeatFrom: '1', reminders: ['TRIGGER:PT0S'] });
     expect(m.tasks[1].dueDate).toBe('2027-02-13T00:00:00+0800');
-    expect(m.tasks[0].tags).toEqual(['北京', '居', '寄', 'hidden']);
+    expect(m.tasks[0].tags).toEqual(['北京', 'hidden']);
     expect(m.write).toHaveBeenCalledTimes(2);
     await runRuleReplan({ scope }); expect(m.write).toHaveBeenCalledTimes(2);
   });
@@ -615,13 +615,13 @@ describe('城市待办日期', () => {
     await runRuleReplan({ scope });
     expect(m.write).toHaveBeenCalledOnce();
   });
-  it('城市和场景共同匹配，当前同属居也不能保留异地长周期的过期日', async () => {
+  it('城市或场景匹配一个即可，未匹配时继续查未来日期', async () => {
     m.data.set('calendar-tags', { tagMap: { [day]: 'school', [arrival]: 'school' }, dayOverrides: { [day]: { city: GUANGZHOU } } });
     m.tasks = [task('both', { tags: ['居', '北京', 'hidden'], repeatFlag: 'RRULE:FREQ=WEEKLY' }),
       task('no-match', { tags: ['寄', '北京', 'hidden'] }), task('either', { tags: ['广州', '北京', 'routine'] })];
     await runRuleReplan({ scope: 'full' });
-    expect(m.tasks[0].dueDate).toBe(`${arrival}T00:00:00+0800`);
-    expect(m.tasks[1].dueDate).toBe(`${day}T00:00:00+0800`);
+    expect(m.tasks[0].dueDate).toBe(`${day}T00:00:00+0800`);
+    expect(m.tasks[1].dueDate).toBe(`${arrival}T00:00:00+0800`);
     expect(m.tasks[2].dueDate).toBe(`${day}T00:00:00+0800`);
   });
   it('未来正确日期、已完成、当天放弃和未知重复规则保留，独立显隐不改日期', async () => {
@@ -783,7 +783,7 @@ describe('小时轮换保留原业务边界', () => {
     expect(m.write).toHaveBeenCalledTimes(writes);
   });
   it.each(['full', 'hourly'] as const)('%s 仅寄长周期逾期任务在寄场景仍排到今日', async scope => {
-    m.tagsRead.mockResolvedValue([{ name: '地点' }, { name: '寄', parent: '地点' }]);
+    m.tagsRead.mockResolvedValue([{ name: '日子' }, { name: '寄', parent: '日子' }]);
     m.data.set('calendar-tags', { tagMap: { [day]: 'home', '2026-11-04': 'home' } });
     m.tasks = [task('home-backlog', { tags: ['寄'], priority: 5, repeatFlag: 'RRULE:FREQ=WEEKLY', dueDate: '2026-11-02T00:00:00+0800' })];
     const result = await runRuleReplan({ scope });
@@ -793,7 +793,7 @@ describe('小时轮换保留原业务边界', () => {
   });
   it.each([{ tag: '居', directory: ['寄'] }, { tag: '寓', directory: ['居'] }])(
     '目录外 $tag 不被长周期场景保护抢占，仍可按预算延期', async ({ tag, directory }) => {
-      m.tagsRead.mockResolvedValue([{ name: '地点' }, ...directory.map(name => ({ name, parent: '地点' }))]);
+      m.tagsRead.mockResolvedValue([{ name: '日子' }, ...directory.map(name => ({ name, parent: '日子' }))]);
       m.tasks = [task('backlog', { tags: [tag], repeatFlag: 'RRULE:FREQ=WEEKLY', content: '(2h)', dueDate: '2026-11-02T00:00:00+0800' })];
       const result = await runRuleReplan({ scope: 'full' });
       expect(status(result, 'repeat-date').status).toBe('success');
@@ -978,7 +978,7 @@ describe('远端新增专项接入同一裁决', () => {
     const result=await runRuleReplan({scope:'full'});
     expect(status(result,'vehicle-pickup').status).toBe('success'); expect(status(result,'outlook-pickup').status).toBe('success');
     const pickup=m.tasks.find(task=>task.title==='接电动车')!;
-    expect(pickup).toMatchObject({startDate:'2026-11-04T07:20:00+0800',dueDate:'2026-11-04T07:40:00+0800',tags:['当天','活','hidden']});
+    expect(pickup).toMatchObject({startDate:'2026-11-04T07:20:00+0800',dueDate:'2026-11-04T07:40:00+0800',tags:['当天','hidden']});
     expect(m.tasks.find(task=>task.id==='charge')?.tags).toContain('当天');
     expect(m.tasks.find(task=>task.id==='charge')).toMatchObject({ isAllDay: false,
       startDate: '2026-11-03T20:00:00+0800', dueDate: '2026-11-03T21:00:00+0800' });
@@ -1131,7 +1131,7 @@ describe('雨天关窗独立于 Outlook 刷新', () => {
     expect(m.weather).toHaveBeenCalledWith(expect.objectContaining(GUANGZHOU), day, day, 'Asia/Shanghai');
     const reminder = m.tasks.find(t => t.title === '关窗')!;
     expect(reminder).toMatchObject({ startDate: `${day}T08:00:00+0800`, dueDate: `${day}T08:00:00+0800`,
-      priority: 5, tags: expect.arrayContaining(['活', '当天']), reminders: ['TRIGGER:PT0S'] });
+      priority: 5, tags: expect.arrayContaining(['当天']), reminders: ['TRIGGER:PT0S'] });
     expect(reminder.content).toContain('09:00–10:00：雨量 2 毫米，最大小时雨量 2 毫米');
     expect(reminder.content).toContain(`天气查询：${day} 07:01:00（北京时间）`);
     expect(m.get).toHaveBeenCalledWith('life', reminder.id);

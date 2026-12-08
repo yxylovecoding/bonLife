@@ -15,8 +15,8 @@ function fixture(completed: TickTickTask[] = [], abandoned: TickTickTask[] = [])
     listCompletedTasks: vi.fn(async () => completed), updateTask: vi.fn(), createTask: vi.fn(), deleteTask: vi.fn() };
 }
 describe('任务日期只读核对', () => {
-  it('固定今日目标同时核对城市和寄居旅，显示二月适用日期', async () => {
-    const located = { ...task, tags: ['always-today', '北京', '居'] };
+  it('固定今日目标按城市判断，显示二月适用日期', async () => {
+    const located = { ...task, tags: ['always-today', '北京'] };
     const api = fixture();
     api.filterTasks.mockImplementation(async (_ids, statuses) => statuses.includes(-1) ? [] : [located]);
     api.getTask.mockResolvedValue(located);

@@ -1244,11 +1244,14 @@ function followParentSchedule(payload: Record<string, unknown>, parent: TickTick
   };
 }
 
-function initialTaskTags(templateTask: TickTickTask, template: TickTickTemplate): string[] {
+function initialTaskTags(templateTask: TickTickTask, template: TickTickTemplate, includeLegacyActivityTag = false): string[] {
   const tags = templateTask.tags ?? [];
   // Wish preparation roots are also children of the original travel template.
   const isTemplateChild = templateTask.id !== template.rootTask.id || isSevenMonthPreparationTask(templateTask);
-  const cleanedTags = isTemplateChild ? tags.filter((tag) => tag.normalize('NFKC').trim() !== '不关我事') : tags;
+  const cleanedTags = tags.filter(tag => {
+    const name = tag.normalize('NFKC').trim();
+    return (includeLegacyActivityTag || name !== '活') && !(isTemplateChild && name === '不关我事');
+  });
   return [...new Set([...cleanedTags, '当天'])];
 }
 
@@ -1697,9 +1700,12 @@ export async function reconcileTickTickTrips(options: {
       const parentId = original.parentId ? instance.taskIdsByTemplateId[original.parentId] : undefined;
       const expected = baseTaskPayload(original, trip, template, parentId, initialChecklistItems(original, template, trip));
       const normalize = (value: unknown) => JSON.stringify(value ?? '');
+      const taskTags = normalize(task.tags ?? []);
+      const generatedTags = taskTags === normalize(initialTaskTags(original, template))
+        || taskTags === normalize(initialTaskTags(original, template, true));
       if ((task.status ?? 0) !== 0 || task.completedTime || task.title !== expected.title
         || normalize(task.content) !== normalize(expected.content) || normalize(task.desc) !== normalize(expected.desc)
-        || normalize(task.tags ?? []) !== normalize(initialTaskTags(original, template)) || (task.priority ?? 0) !== (expected.priority ?? 0)
+        || !generatedTags || (task.priority ?? 0) !== (expected.priority ?? 0)
         || normalize(task.parentId) !== normalize(expected.parentId) || normalize(task.repeatFlag) !== normalize(expected.repeatFlag)
         || normalize(task.reminders ?? []) !== normalize(expected.reminders ?? []) || task.repeatFrom
         || !sameDateSnapshot(dateSnapshot(task), instance.taskDateStates?.[taskId]?.lastSynced ?? dateSnapshot(expected))

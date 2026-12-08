@@ -18,7 +18,6 @@ export async function readLocationVisibility(today: string, calendarState?: unkn
     kv.hgetall('bonclothes:contexts:v1'), kv.hgetall('bonclothes:trip-plans:v1'),
   ]);
   const { config, calendar, tripSettings: trips } = source;
-  if (days[today]?.error) throw new Error('地点读取失败');
   const names = new Set<string>();
   const walk = (value: unknown) => {
     if (!value || typeof value !== 'object') return;
@@ -34,11 +33,11 @@ export async function readLocationVisibility(today: string, calendarState?: unkn
   locations.forEach(city => names.add(normalizedCityName(city.name)));
   // A multi-stop trip without an explicit per-day location cannot prove where
   // the user is today; it must not reveal todos for every stop at once.
-  const unknown = locations.length !== 1 || Boolean(days[today]?.unresolved?.length);
+  const unknown = locations.length !== 1 || Boolean(days[today]?.error || days[today]?.unresolved?.length);
   const state = (calendarState ?? calendar ?? {}) as { cityMap?: Record<string, unknown>; dayOverrides?: Record<string, unknown> };
   return { names: [...names], today: !unknown ? locations.map(c => normalizedCityName(c.name)) : [], unknown, date: today,
     calendarState: { ...state, cityMap: { ...state.cityMap, [today]: unknown ? null : locations[0] },
-      dayOverrides: { ...state.dayOverrides, [today]: {} } } };
+      dayOverrides: { ...state.dayOverrides, [today]: {} }, bonCalLocations: days } };
 }
 export function locationTaskHidden(task: TickTickTask, locations: LocationVisibility): boolean | null {
   if (locations.calendarState && locations.date && taskLocationUnavailable(task, locations.calendarState, locations.date)) return null;

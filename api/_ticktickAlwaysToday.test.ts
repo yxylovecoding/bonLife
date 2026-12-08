@@ -31,10 +31,10 @@ beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date(`${day}T00:00:0
 afterEach(() => vi.useRealTimers());
 
 describe('always-today 截止日期', () => {
-  it('北京居任务跨年排到二月，重复同步不拉回今天，到达后才恢复固定今日', async () => {
+  it('北京任务跨年排到二月，重复同步不拉回今天，到达后才恢复固定今日', async () => {
     const today = '2026-11-10', arrival = '2027-02-12';
     vi.setSystemTime(new Date(`${today}T10:00:00+08:00`));
-    const original = makeTask('bedtime', { title: '下班洗洗睡觉!', tags: ['hidden', 'always-today', '当天', 'routine', '居', '北京', '活'],
+    const original = makeTask('bedtime', { title: '下班洗洗睡觉!', tags: ['hidden', 'always-today', '当天', 'routine', '北京', '活'],
       startDate: `${today}T21:50:00+0800`, dueDate: `${today}T22:20:00+0800`, isAllDay: false,
       priority: 5, repeatFlag: 'RRULE:FREQ=DAILY', repeatFrom: '1', reminders: ['TRIGGER:PT0S'], content: '(30m)' });
     const f = fixture([original]);
@@ -47,7 +47,7 @@ describe('always-today 截止日期', () => {
     await syncTickTickAlwaysToday(f.api, { calendarState });
     expect(f.saved.get(original.id)).toEqual({ ...original, startDate: '2027-02-13T21:50:00+0800', dueDate: '2027-02-13T22:20:00+0800' });
   });
-  it('城市与寄居旅分别取并集、两类取交集，只有城市也必须检查', async () => {
+  it('日子子标签满足任一即可，只有城市也必须检查', async () => {
     const next = '2026-10-22';
     const tasks = [makeTask('city-only', { tags: ['always-today', '北京'] }),
       makeTask('either-city', { tags: ['always-today', '北京', '广州', '居', '寄'] }),
@@ -58,11 +58,11 @@ describe('always-today 截止日期', () => {
       cityMap: { [day]: GUANGZHOU, [next]: BEIJING }, locationCities: [{ ...BEIJING, name: '自定义城市' }] } });
     expect(routineTaskDate(f.saved.get('city-only')!)).toBe(next);
     expect(routineTaskDate(f.saved.get('either-city')!)).toBe(day);
-    expect(f.saved.get('wrong-scene')).toEqual(tasks[2]);
+    expect(routineTaskDate(f.saved.get('wrong-scene')!)).toBe(day);
     expect(f.saved.get('configured-city')).toEqual(tasks[3]);
   });
-  it('城市不明确或没有共同适用日时保留原日期', async () => {
-    const original = makeTask('unknown-city', { tags: ['always-today', '北京', '居'] });
+  it('城市不明确且其余标签无适用日期时保留原日期', async () => {
+    const original = makeTask('unknown-city', { tags: ['always-today', '北京', '寄'] });
     const f = fixture([original]);
     await syncTickTickAlwaysToday(f.api, { calendarState: { tagMap: { [day]: 'school' } } });
     expect(f.saved.get(original.id)).toEqual(original); expect(f.updateTask).not.toHaveBeenCalled();

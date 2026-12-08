@@ -83,7 +83,7 @@ it('下午补跑经过真实规划、提交及最终回读，只创建一次 08:
   });
   await runRainReminderReplay(JSON.stringify(input), report);
   expect(report.mock.calls.at(-1)![0]).toMatchObject({ phase: 'finished', rule: { status: 'success', updated: 1 }, checkedDay: date,
-    tasks: [{ id: 'created', startDate: `${date}T08:00:00+0800`, dueDate: `${date}T08:00:00+0800`, tags: ['活', '当天'], reminders: ['TRIGGER:PT0S'] }] });
+    tasks: [{ id: 'created', startDate: `${date}T08:00:00+0800`, dueDate: `${date}T08:00:00+0800`, tags: ['当天'], reminders: ['TRIGGER:PT0S'] }] });
   expect(m.get).toHaveBeenCalledTimes(2); expect(m.data.get(key)).toBe(date);
   expect(m.tasks).toEqual([expect.objectContaining({ title: '关窗', priority: 5 })]);
   expect(m.tasks[0].content).toContain(`天气查询：${date} 15:00:00（北京时间）`);

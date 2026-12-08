@@ -23,12 +23,15 @@ function setup(extra: TickTickTask[] = []) {
 
 it('补齐新增阶段、任意深度子任务与专属检查事项，使用事件前缀和阶段日期且不复制完成状态', async () => {
   const s = setup([make('deep', '嵌套包装', 'pack')]);
+  s.remote.get('pack')!.tags = ['活', '居'];
   const result = await syncMovingInstance(s.options);
   expect(result.created).toBe(3);
   const copied = [...s.remote.values()].filter(task => task.id.startsWith('new-'));
   expect(copied.map(task => task.title)).toEqual(['搬家-京广-11.5 · 出门前三天📦', '搬家-京广-11.5 · 📦新整理箱📌', '搬家-京广-11.5 · 嵌套包装']);
   expect(copied.every(task => task.dueDate?.startsWith('2026-11-02'))).toBe(true);
   expect(copied[1].items).toMatchObject([{ title: '气泡膜📌', status: 0 }]);
+  expect(copied[1].tags).toEqual(['居']);
+  expect(s.remote.get('pack')!.tags).toEqual(['活', '居']);
   expect(copied[2].parentId).toBe(copied[1].id);
   vi.mocked(s.api.createTask).mockClear(); vi.mocked(s.api.updateTask).mockClear();
   await syncMovingInstance(s.options);

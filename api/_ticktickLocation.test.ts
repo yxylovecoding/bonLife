@@ -49,13 +49,13 @@ describe('地点匹配与日期规则分离', () => {
     internshipPeriods: [{ id: 'work', profileId: 'p', profileName: '公司', revision: 1,
       startDate: '2026-11-13', endDate: '2026-11-18', city: GUANGZHOU, schoolCity: BEIJING,
       rules: { ...DEFAULT_INTERNSHIP_RULES, salary: 100 } }] } }, calendar), locationTags: ['广州', '北京', '寄', '居', '旅', '休', '班'] });
-  it('班对应工作日，城市与场景取交集，不继承父任务标签', () => {
+  it('班和城市任一适用即可，不继承父任务标签', () => {
     const state = workCalendar(), work = task('work', { tags: ['always-today', '班', '广州'] });
     expect(state.tagMap['2026-11-14']).toBe('intern');
     expect(state.workingMap['2026-11-14']).toBe(false);
-    expect(taskLocationAllowed(work, state, '2026-11-14')).toBe(false);
-    expect(nextTaskLocationDate(work, state, '2026-11-14')).toBe('2026-11-16');
-    expect(taskLocationAllowed({ ...work, tags: ['班', '北京'] }, state, '2026-11-16')).toBe(false);
+    expect(taskLocationAllowed(work, state, '2026-11-14')).toBe(true);
+    expect(nextTaskLocationDate(work, state, '2026-11-14')).toBe('2026-11-14');
+    expect(taskLocationAllowed({ ...work, tags: ['班', '北京'] }, state, '2026-11-16')).toBe(true);
     expect(taskLocationAllowed({ ...work, tags: ['班'] }, state, '2026-11-14')).toBe(false);
     expect(taskLocationAllowed({ ...work, tags: ['广州', '居'], parentId: 'work' }, state, '2026-11-14')).toBe(true);
   });
@@ -67,17 +67,17 @@ describe('地点匹配与日期规则分离', () => {
     expect(taskLocationAllowed(task('parent', { tags: ['日子'] }), state, today)).toBe(true);
     expect(taskLocationAllowed(task('outside', { tags: ['班'] }), { ...state, locationTags: [] }, today)).toBe(true);
   });
-  it('休仅对应 boncal 的休，休班及其他场景取并集后与城市取交集', () => {
+  it('休仅对应 boncal 的休，可和其他日子标签一起按任一匹配', () => {
     const state = workCalendar({ tagMap: { '2026-11-18': 'home', '2026-11-19': 'travel', '2026-11-20': 'school' } });
     const rest = task('rest', { tags: ['休', '广州'] });
     expect(state.livingKindMap['2026-11-14']).toBe('rest');
     expect(taskLocationAllowed(rest, state, '2026-11-14')).toBe(true);
-    expect(taskLocationAllowed(rest, state, '2026-11-16')).toBe(false);
+    expect(taskLocationAllowed(rest, state, '2026-11-16')).toBe(true);
     expect(['2026-11-18', '2026-11-19', '2026-11-20'].map(date =>
       taskLocationAllowed({ ...rest, tags: ['休'] }, state, date))).toEqual([false, false, false]);
     for (const tags of [['休', '班', '广州'], ['居', '班', '广州']]) {
       expect(['2026-11-14', '2026-11-16'].map(date => taskLocationAllowed({ ...rest, tags }, state, date))).toEqual([true, true]);
-      expect(taskLocationAllowed({ ...rest, tags: [...tags.filter(tag => tag !== '广州'), '北京'] }, state, '2026-11-14')).toBe(false);
+      expect(taskLocationAllowed({ ...rest, tags: [...tags.filter(tag => tag !== '广州'), '北京'] }, state, '2026-11-14')).toBe(true);
     }
     expect(taskLocationAllowed({ ...rest, tags: ['寄', '班'] }, state, '2026-11-18')).toBe(true);
   });
@@ -99,7 +99,7 @@ describe('地点匹配与日期规则分离', () => {
       today: restday, now: new Date(`${restday}T10:00:00+08:00`), calendarState: state,
       state: { connectionId: 'test', history: [], deadlines: {} }, budgetMinutes: 240 });
     expect(plan.dates.get('either')).toBe(restday);
-    const original = task('rest', { tags: ['休', '广州', 'always-today', 'routine'], isAllDay: false,
+    const original = task('rest', { tags: ['休', 'always-today', 'routine'], isAllDay: false,
       startDate: `${workday}T10:00:00+0800`, dueDate: `${workday}T10:30:00+0800`,
       priority: 3, reminders: ['TRIGGER:-PT0S'], repeatFlag: 'RRULE:FREQ=DAILY' });
     const f = fixture([original]);
@@ -125,7 +125,7 @@ describe('地点匹配与日期规则分离', () => {
   });
   it('普通轮换不会在休息日挑选班任务', () => {
     const rest = '2026-11-14', state = workCalendar();
-    const candidates = [task('work', { tags: ['班', '广州'], priority: 3, dueDate: `${rest}T00:00:00+0800` }),
+    const candidates = [task('work', { tags: ['班'], priority: 3, dueDate: `${rest}T00:00:00+0800` }),
       task('ordinary', { tags: [], priority: 1, dueDate: `${rest}T00:00:00+0800` })];
     const plan = planTickTickDay({ tasks: candidates, today: rest, now: new Date(`${rest}T10:00:00+08:00`), calendarState: state,
       state: { connectionId: 'test', history: [], deadlines: {} }, budgetMinutes: 240 });
@@ -134,7 +134,7 @@ describe('地点匹配与日期规则分离', () => {
   });
   it('固定今日的班任务移到下一工作日并隐藏，工作日到点恢复，保留其他字段', async () => {
     const state = workCalendar(), rest = '2026-11-14';
-    const original = task('work', { title: '考勤签到', tags: ['always-today', '当天', '班', '广州', 'routine'],
+    const original = task('work', { title: '考勤签到', tags: ['always-today', '当天', '班', 'routine'],
       isAllDay: false, startDate: `${rest}T10:00:00+0800`, dueDate: `${rest}T10:00:00+0800`,
       reminders: ['TRIGGER:-PT0S'], priority: 5, repeatFlag: 'RRULE:FREQ=DAILY;INTERVAL=1' });
     const f = fixture([original]);
@@ -148,26 +148,38 @@ describe('地点匹配与日期规则分离', () => {
     await syncTickTickLocationVisibility(f.api, { calendarState: state, now: new Date('2026-11-16T10:01:00+08:00') });
     expect(f.stored.get('work')).toEqual(expected);
   });
-  it('以地点目录为完整范围，新增未知子标签不误当无约束，父标签只分组', () => {
+  it('以日子目录为完整范围，新增未知子标签不误当无约束，父标签只分组', () => {
     const state = { ...calendarState, locationTags: ['寄', '居', '旅', '北京', '外地住所'] };
     expect(taskLocationAllowed(task('unknown', { tags: ['外地住所'] }), state, today)).toBe(false);
     expect(nextTaskLocationDate(task('unknown', { tags: ['外地住所'] }), state, today)).toBeNull();
-    expect(taskLocationAllowed(task('group', { tags: ['地点'] }), state, today)).toBe(true);
+    expect(taskLocationAllowed(task('group', { tags: ['日子'] }), state, today)).toBe(true);
     expect(taskLocationAllowed(task('outside', { tags: ['广州'] }), state, tomorrow)).toBe(true);
     expect(taskLocationAllowed(task('all', { tags: ['北京', '居'] }), state, tomorrow)).toBe(true);
-    expect(taskLocationAllowed(task('all', { tags: ['北京', '寄'] }), state, tomorrow)).toBe(false);
+    expect(taskLocationAllowed(task('all', { tags: ['北京', '寄'] }), state, tomorrow)).toBe(true);
     expect(taskLocationAllowed(task('empty', { tags: ['北京', '居'] }), { ...state, locationTags: [] }, today)).toBe(true);
     expect(taskLocationAllowed(task('outside-alias', { tags: ['北京市', '寓', '北京·办公室'] }), state, today)).toBe(true);
     expect(taskLocationAllowed(task('new-place', { tags: ['北京·办公室'] }),
       { ...state, locationTags: [...state.locationTags, '北京·办公室'] }, tomorrow)).toBe(false);
   });
-  it('北京只在北京日可做，居与城市取交集，多个城市和多个场景分别取并集', () => {
+  it('只有北京标签时限北京，多种标签满足其一即可', () => {
     expect(taskLocationAllowed(task('city'), calendarState, today)).toBe(false);
     expect(nextTaskLocationDate(task('city'), calendarState, today)).toBe(tomorrow);
-    expect(taskLocationAllowed(task('both', { tags: ['寄', '居', ' 北京市 '] }), calendarState, today)).toBe(false);
+    expect(taskLocationAllowed(task('both', { tags: ['寄', '居', ' 北京市 '] }), calendarState, today)).toBe(true);
     expect(taskLocationAllowed(task('both', { tags: ['寄', '居', '北京', '广州'] }), calendarState, today)).toBe(true);
-    expect(nextTaskLocationDate(task('conflict', { tags: ['寄', '北京'] }), calendarState, today)).toBeNull();
+    expect(nextTaskLocationDate(task('conflict', { tags: ['寄', '北京'] }), calendarState, today)).toBe(today);
     expect(taskLocationAllowed(task('plain', { tags: ['游', '北京烤鸭'], parentId: 'city' }), calendarState, today)).toBe(true);
+  });
+  it('常州、居、寄任一适用即可，三项都不符合时跳到下一适用日', () => {
+    const changzhou = { name: '常州', latitude: 31.8, longitude: 119.97 };
+    const state = {
+      locationTags: ['常州', '居', '寄'],
+      tagMap: { [today]: 'travel', [tomorrow]: 'travel', [later]: 'school', '2026-10-31': 'home' },
+      cityMap: { [today]: BEIJING, [tomorrow]: changzhou, [later]: GUANGZHOU, '2026-10-31': GUANGZHOU },
+    };
+    const drops = task('眼药水', { tags: ['常州', '居', '寄', '日子', '当天'] });
+    expect([today, tomorrow, later, '2026-10-31'].map(date => taskLocationAllowed(drops, state, date)))
+      .toEqual([false, true, true, true]);
+    expect(nextTaskLocationDate(drops, state, today)).toBe(tomorrow);
   });
   it('单日覆盖优先；城市不明的旅行日不能冒充北京', () => {
     const state = resolveCalendarState(config, { tagMap: { [today]: 'travel', [tomorrow]: 'travel', [later]: 'school' },
@@ -176,7 +188,7 @@ describe('地点匹配与日期规则分离', () => {
     expect(taskLocationAllowed(task('city'), state, tomorrow)).toBe(true);
     expect(taskLocationAllowed(task('city'), state, later)).toBe(false);
     expect(taskLocationAllowed(task('travel', { tags: ['旅', '北京'] }), state, tomorrow)).toBe(true);
-    expect(taskLocationAllowed(task('home', { tags: ['居', '北京'] }), state, tomorrow)).toBe(false);
+    expect(taskLocationAllowed(task('home', { tags: ['居', '北京'] }), state, tomorrow)).toBe(true);
   });
   it('实习城市和上学月份沿用日历解析，配置过的其他城市同样可限制任务', () => {
     const nanjing = { name: '南京', latitude: 32.06, longitude: 118.79 };
@@ -255,7 +267,8 @@ describe('地点匹配与日期规则分离', () => {
       workingMap: { ...state.workingMap, '2026-12-03': false }, cityMap: { '2026-11-30': GUANGZHOU, '2026-12-10': GUANGZHOU } };
     expect(nextTaskLocationDate(meeting, laterOnly, '2026-11-30', [4])).toBe('2026-12-10');
     const unconfirmed = { ...state, bonCalLocations: { '2026-12-03': { error: '地点读取失败' } } };
-    expect(nextTaskLocationDate(meeting, unconfirmed, '2026-11-30', [4])).toBeNull();
+    expect(nextTaskLocationDate(meeting, unconfirmed, '2026-11-30', [4])).toBe('2026-12-03');
+    expect(nextTaskLocationDate({ ...meeting, tags: ['广州'] }, unconfirmed, '2026-11-30', [4])).toBeNull();
     const f = fixture([meeting, { ...meeting, id: 'later', dueDate: '2026-12-10T16:00:00+0800', startDate: '2026-12-10T16:00:00+0800' }]);
     await syncTickTickRoutines({ api: f.api, calendarState: state, today: '2026-11-30' });
     expect(f.stored.get(meeting.id)).toMatchObject({ dueDate: '2026-12-03T16:00:00+0800', startDate: '2026-12-03T16:00:00+0800', repeatFlag });
