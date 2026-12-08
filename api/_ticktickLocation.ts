@@ -78,26 +78,28 @@ export function taskLocationAllowed(task: TickTickTask, state: unknown, date: st
 }
 
 function matchesScene(day: LocationDay | undefined, scenes: string[]): boolean | undefined {
-  const matches = scenes.map(tag => {
-    if (tag === '班') return day?.working;
-    // 休 is the actual boncal rest scene, not every non-working day.
-    if (tag === '休') return day?.livingKind === undefined ? undefined : day.livingKind === 'rest';
-    return tag === '寄' ? day?.scene === 'home' : tag === '旅' ? day?.scene === 'travel'
-      : day?.scene === 'school' || day?.scene === 'intern';
-  });
-  return matches.includes(true) ? true : matches.includes(undefined) ? undefined : false;
+  if (!scenes.length) return true;
+  if ((scenes.includes('寄') && day?.scene === 'home') || (scenes.includes('旅') && day?.scene === 'travel')) return true;
+
+  const residential = scenes.includes('居') || scenes.includes('寓');
+  if (residential && day?.scene !== 'school' && day?.scene !== 'intern') return false;
+
+  const work = scenes.includes('班'), rest = scenes.includes('休');
+  if (!work && !rest) return residential;
+  const matchesWork = work ? day?.working : false;
+  const matchesRest = rest ? day?.livingKind !== undefined && day.livingKind === 'rest' : false;
+  if (matchesWork === true || matchesRest) return true;
+  // Attendance narrows 居 only. 寄 and 旅 stay eligible without attendance data.
+  return matchesWork === undefined || (rest && day?.livingKind === undefined) ? undefined : false;
 }
 function matchLocation(index: LocationIndex, date: string, { scenes, cities }: ReturnType<typeof constraints>): boolean | undefined {
   if (!scenes.length && !cities.length) return true;
   if (!validDate(date)) return false;
   const day = index.days.get(date);
-  // A verified match is sufficient even when another alternative is unresolved.
+  if (cities.length && !day?.unavailable && (!day?.city || !cities.includes(day.city))) return false;
   const scene = matchesScene(day, scenes);
-  if (scene === true) return true;
-  const city = cities.length > 0
-    ? day?.unavailable ? undefined : Boolean(day?.city && cities.includes(day.city))
-    : false;
-  return city === true ? true : city === undefined || scene === undefined ? undefined : false;
+  if (cities.length && day?.unavailable && scene !== false) return undefined;
+  return scene;
 }
 
 const calendarWeekday = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay();
@@ -125,7 +127,7 @@ function findDate(task: TickTickTask, index: LocationIndex, from: string, weekda
     if (allowed && !allowed.has(calendarWeekday(date))) continue;
     const match = matchLocation(index, date, alternatives);
     if (match === true) return { date };
-    // An unresolved alternative could match this date. Preserve the pending date.
+    // This date could match once the missing data is confirmed. Keep the pending date.
     if (match === undefined) return { blocked: true };
   }
   return { none: true };

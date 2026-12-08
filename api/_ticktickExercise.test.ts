@@ -40,7 +40,7 @@ function fakeApi(...tasks: TickTickTask[]) {
 beforeEach(() => { data.clear(); training.mockReset(); });
 
 describe('与网页共用实际完成轮换', () => {
-  it.each([{ tags: ['北京'], date: '2026-10-06' }, { tags: ['居', '北京'], date: '2026-10-05' }])('训练满足任一日子标签：$tags', async ({ tags, date }) => {
+  it.each([{ tags: ['北京'] }, { tags: ['居', '北京'] }])('训练遵守指定城市：$tags', async ({ tags }) => {
     const task = workout({ id: 'cardio', title: '燃脂操-运动💪🏻是生活的第一个锚点🪝', tags,
       dueDate: '2026-10-05T01:00:00.000+0000', startDate: '2026-10-05T01:00:00.000+0000' });
     training.mockResolvedValue({ year: 2026, connected: true, syncedAt: null, tasks: [{ id: 'life:cardio', name: '燃脂操',
@@ -51,9 +51,9 @@ describe('与网页共用实际完成轮换', () => {
       cityMap: { '2026-10-05': GUANGZHOU, '2026-10-06': BEIJING } };
     const result = await syncExerciseSchedule(f.api, { rolling: true, connectionId: 'account',
       now: now('2026-10-05T10:00:00'), calendarState });
-    expect(result.fixedDates.get(task.id)).toBe(date);
+    expect(result.fixedDates.get(task.id)).toBe('2026-10-06');
     expect(f.stored.get(task.id)).toMatchObject({ tags, repeatFlag: task.repeatFlag, repeatFrom: task.repeatFrom,
-      priority: 5, dueDate: `${date}T01:00:00.000+0000` });
+      priority: 5, dueDate: '2026-10-06T01:00:00.000+0000' });
   });
   it('同名游泳各按自己的日期、时刻、周期和地点排期', async () => {
     const title = '游泳-运动💪🏻是生活的第一个锚点🪝';
@@ -74,11 +74,11 @@ describe('与网页共用实际完成轮换', () => {
           '2026-10-10': GUANGZHOU, '2026-10-11': GUANGZHOU },
         workingMap: { '2026-10-09': true, '2026-10-10': true, '2026-10-11': false },
         livingKindMap: { '2026-10-11': 'rest' } } });
-    expect([...result.fixedDates]).toEqual([['city-a', '2026-10-08'], ['city-b', '2026-10-09'], ['city-c', '2026-10-10']]);
-    expect(f.update.mock.calls.map(([id]) => id)).toEqual(['city-a', 'city-b']);
+    expect([...result.fixedDates]).toEqual([['city-a', '2026-10-08'], ['city-b', '2026-10-09'], ['city-c', '2026-10-11']]);
+    expect(f.update.mock.calls.map(([id]) => id)).toEqual(['city-a', 'city-b', 'city-c']);
     expect(f.stored.get('city-a')).toEqual({ ...beijing, startDate: '2026-10-08T21:30:00+0800', dueDate: '2026-10-08T22:00:00+0800' });
     expect(f.stored.get('city-b')).toEqual({ ...guangzhou, startDate: '2026-10-09T10:00:00+0800', dueDate: '2026-10-09T10:45:00+0800' });
-    expect(f.stored.get('city-c')).toEqual(rest);
+    expect(f.stored.get('city-c')).toEqual({ ...rest, startDate: '2026-10-11T17:00:00+0800', dueDate: '2026-10-11T17:45:00+0800' });
   });
 
   it('只有城市标签且轮换窗口内无适用地点时，不能回退到独立重复排程', async () => {

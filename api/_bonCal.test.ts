@@ -91,8 +91,9 @@ it('未来目的地读取失败不阻断今天的地点显隐，也不能跳过�
   expect(taskLocationAllowed(task, state, '2026-11-13')).toBe(true);
   expect(taskLocationAllowed(task, state, '2026-12-01')).toBe(false);
   expect(nextTaskLocationDate(task, state, '2026-12-01')).toBeNull();
-  expect(nextTaskLocationDate({ ...task, tags: ['广州', '居'] }, state, '2026-12-01')).toBeNull();
-  expect(nextTaskLocationDate({ ...task, tags: ['广州', '旅'] }, state, '2026-12-01')).toBe('2026-12-01');
+  expect(nextTaskLocationDate({ ...task, tags: ['广州', '居'] }, state, '2026-12-01')).toBe('2026-12-02');
+  expect(nextTaskLocationDate({ ...task, tags: ['广州', '旅'] }, state, '2026-12-01')).toBeNull();
+  expect(nextTaskLocationDate({ ...task, tags: ['旅'] }, state, '2026-12-01')).toBe('2026-12-01');
   await expect(readLocationVisibility('2026-12-01', state)).resolves.toMatchObject({ today: [], unknown: true });
 });
 it('历史快照的明确生日证据能修复缺少标题的日期，保留同日回家候选', async () => {

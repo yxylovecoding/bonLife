@@ -255,9 +255,13 @@ export async function syncLaundrySchedule(api: TickTickApi, options: PlanOptions
   for (const task of tasks) {
     const anchor = laundryAnchor(task, tasks, options.history, state, options.now, options.availability?.events);
     if (!anchor) { decisions.push({ id: task.id, reason: '周期或日期不可用，保留原排期' }); continue; }
-    const travelOnly = taskSceneTags(task, options.calendarState).includes('旅');
-    // Travel-only laundry has its own placement rule in addition to general eligibility.
-    const travelTask = { ...task, tags: ['旅'] };
+    const scenes = taskSceneTags(task, options.calendarState);
+    const travelOnly = scenes.includes('旅');
+    // Travel-only laundry narrows the scene while still respecting explicit city tags.
+    const travelTask = { ...task, tags: (task.tags ?? []).filter(tag => {
+      const name = tag.normalize('NFKC').trim();
+      return name === '旅' || !scenes.includes(name);
+    }) };
     let travelPlan: { date: string; reason: string } | { keep: string } | null = null;
     if (travelOnly && options.mode !== 'appointment') {
       const sought = seekTaskLocationDate(travelTask, options.calendarState, options.today);

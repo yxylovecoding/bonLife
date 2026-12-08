@@ -79,6 +79,31 @@ describe('日历故障隔离与恢复', () => {
     await runRuleReplan({ scope: 'hourly' });
     expect(m.tasks).toEqual(originals); expect(m.write).not.toHaveBeenCalled();
   });
+  it.each(['休', '班'] as const)('居和%s只在相应居日显示，寄日独立适用', async attendance => {
+    const work = '2026-11-13', rest = '2026-11-14', home = '2026-11-15';
+    const hiddenDay = attendance === '休' ? work : rest;
+    const visibleDays = attendance === '休' ? [rest, home] : [home, '2026-11-16'];
+    vi.setSystemTime(new Date(`${hiddenDay}T18:00:00+08:00`)); m.realLocations = true;
+    m.tagsRead.mockResolvedValue([{ name: '日子' }, ...['居', '寄', '休', '班', '广州']
+      .map(name => ({ name, parent: '日子' }))]);
+    m.data.set('app-config', { config: { schoolCity: BEIJING, homeCity: BEIJING, internshipPeriods: [
+      { id: 'work', profileId: 'p', profileName: '公司', revision: 1, startDate: work, endDate: '2026-11-17',
+        city: GUANGZHOU, schoolCity: BEIJING, rules: { ...DEFAULT_INTERNSHIP_RULES, salary: 100 } },
+    ] } });
+    m.data.set('calendar-tags', { tagMap: { [home]: 'home' } });
+    const original = task('reliability', { title: '看个可靠性论文', priority: 3,
+      tags: ['always-today', 'at-least', '当天', '居', '寄', attendance],
+      dueDate: `${hiddenDay}T00:00:00+0800`, repeatFlag: 'RRULE:FREQ=WEEKLY;INTERVAL=2' });
+    m.tasks = [structuredClone(original)];
+    await runRuleReplan({ scope: 'hourly' });
+    const next = attendance === '休' ? rest : home;
+    expect(m.tasks[0]).toMatchObject({ dueDate: `${next}T00:00:00+0800`, tags: [...original.tags!, 'hidden'] });
+    for (const date of visibleDays) {
+      vi.setSystemTime(new Date(`${date}T18:00:00+08:00`));
+      await runRuleReplan({ scope: 'visibility' });
+      expect(m.tasks[0].tags).toEqual(original.tags);
+    }
+  });
   it.each((['full', 'hourly', 'visibility'] as const).flatMap(scope => ['班', '休'].map(sceneTag => ({ scope, sceneTag }))))(
     '$scope 沿用日子目录和 boncal $sceneTag 场景，固定今日不能覆盖工休', async ({ scope, sceneTag }) => {
     const rest = sceneTag === '班' ? '2026-11-14' : '2026-11-13', next = sceneTag === '班' ? '2026-11-16' : '2026-11-14';
@@ -628,13 +653,13 @@ describe('城市待办日期', () => {
     await runRuleReplan({ scope });
     expect(m.write).toHaveBeenCalledOnce();
   });
-  it('城市或场景匹配一个即可，未匹配时继续查未来日期', async () => {
+  it('城市与场景同时匹配，未匹配时继续查未来日期', async () => {
     m.data.set('calendar-tags', { tagMap: { [day]: 'school', [arrival]: 'school' }, dayOverrides: { [day]: { city: GUANGZHOU } } });
     m.tasks = [task('both', { tags: ['居', '北京', 'hidden'], repeatFlag: 'RRULE:FREQ=WEEKLY' }),
       task('no-match', { tags: ['寄', '北京', 'hidden'] }), task('either', { tags: ['广州', '北京', 'routine'] })];
     await runRuleReplan({ scope: 'full' });
-    expect(m.tasks[0].dueDate).toBe(`${day}T00:00:00+0800`);
-    expect(m.tasks[1].dueDate).toBe(`${arrival}T00:00:00+0800`);
+    expect(m.tasks[0].dueDate).toBe(`${arrival}T00:00:00+0800`);
+    expect(m.tasks[1].dueDate).toBe(`${day}T00:00:00+0800`);
     expect(m.tasks[2].dueDate).toBe(`${day}T00:00:00+0800`);
   });
   it('未来正确日期、已完成、当天放弃和未知重复规则保留，独立显隐不改日期', async () => {

@@ -106,16 +106,16 @@ describe('洗衣周期和地点', () => {
 });
 
 describe('天气与日程选日', () => {
-  it.each([{ tags: ['北京'], sceneMatches: false }, { tags: ['居', '北京'], sceneMatches: true }])('天气和空档合适也必须符合任一日子标签：$tags', ({ tags, sceneMatches }) => {
+  it.each([{ tags: ['北京'] }, { tags: ['居', '北京'] }])('天气和空档合适也必须符合指定城市：$tags', ({ tags }) => {
     const current = task({ tags });
     const calendarState = { locationTags: ['居', '寄', '北京', '广州'],
       tagMap: Object.fromEntries(dates.map(date => [date, 'school'])),
       cityMap: Object.fromEntries(dates.map(date => [date, date === '2026-10-12' ? BEIJING : GUANGZHOU])) };
     expect(chooseLaundryDay(current, '2026-10-10', options({ calendarState }), () => forecast(sunny)))
-      .toBe(sceneMatches ? '2026-10-10' : '2026-10-12');
+      .toBe('2026-10-12');
     expect(chooseLaundryDay(current, '2026-10-10', options({ calendarState: {
       ...calendarState, cityMap: Object.fromEntries(dates.map(date => [date, GUANGZHOU])),
-    } }), () => forecast(sunny))).toBe(sceneMatches ? '2026-10-10' : null);
+    } }), () => forecast(sunny))).toBeNull();
   });
   it('待办标注15分钟时仍按50分钟避让后半段会议，恰好08:50开始则不冲突', () => {
     const current = task({ content: '(15m)' });
@@ -502,6 +502,14 @@ describe('旅日洗衣', () => {
     expect(result.decisions[0]).toMatchObject({ date: '2026-10-10', reason: '安排在旅日' });
     expect(c.current().dueDate).toBe('2026-10-10T00:00:00Z');
     expect(upstream).not.toHaveBeenCalled();
+  });
+  it('同时带居和具体城市时，旅日洗衣只排在指定城市的旅日', async () => {
+    const original = task({ tags: ['旅', '居', '广州市'] }), c = client(original);
+    const plan = withTravel(['2026-10-10', '2026-10-11'], { tasks: [original], availability: undefined });
+    plan.calendarState.locationTags.push('广州市');
+    plan.calendarState.dayOverrides = { '2026-10-10': { city: BEIJING }, '2026-10-11': { city: GUANGZHOU } };
+    const result = await syncLaundrySchedule(c.api, { ...plan, connectionId: 'connection' });
+    expect(result.decisions[0].date).toBe('2026-10-11');
   });
   it('没有后续旅日时安排到一年后，次日同步不往后推', async () => {
     const c = client(travelTask());

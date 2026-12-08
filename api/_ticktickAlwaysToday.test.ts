@@ -82,7 +82,7 @@ describe('always-today 截止日期', () => {
     await syncTickTickAlwaysToday(f.api, { calendarState });
     expect(f.saved.get(original.id)).toEqual({ ...original, startDate: '2027-02-13T21:50:00+0800', dueDate: '2027-02-13T22:20:00+0800' });
   });
-  it('日子子标签满足任一即可，只有城市也必须检查', async () => {
+  it('指定城市时固定今日同时匹配城市和场景', async () => {
     const next = '2026-10-22';
     const tasks = [makeTask('city-only', { tags: ['always-today', '北京'] }),
       makeTask('either-city', { tags: ['always-today', '北京', '广州', '居', '寄'] }),
@@ -93,7 +93,7 @@ describe('always-today 截止日期', () => {
       cityMap: { [day]: GUANGZHOU, [next]: BEIJING }, locationCities: [{ ...BEIJING, name: '自定义城市' }] } });
     expect(routineTaskDate(f.saved.get('city-only')!)).toBe(next);
     expect(routineTaskDate(f.saved.get('either-city')!)).toBe(day);
-    expect(routineTaskDate(f.saved.get('wrong-scene')!)).toBe(day);
+    expect(f.saved.get('wrong-scene')).toEqual(tasks[2]);
     expect(f.saved.get('configured-city')).toEqual(tasks[3]);
   });
   it('城市不明确且其余标签无适用日期时保留原日期', async () => {

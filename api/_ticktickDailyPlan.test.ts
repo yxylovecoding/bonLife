@@ -16,7 +16,7 @@ const apply = (tasks: TickTickTask[], dates: Map<string, string>) => tasks.map((
   ? { ...t, startDate: `${dates.get(t.id)}T00:00:00+0800`, dueDate: `${dates.get(t.id)}T00:00:00+0800` } : t);
 
 describe('每日待办动态安排', () => {
-  it.each([{ tags: ['北京'], matches: false }, { tags: ['居', '北京'], matches: true }])('今日事满足任一日子标签：$tags', ({ tags, matches }) => {
+  it.each([{ tags: ['北京'] }, { tags: ['居', '北京'] }])('今日事遵守指定城市：$tags', ({ tags }) => {
     const otherCity = task('beijing', { tags, content: '(15m)' });
     const local = task('guangzhou', { tags: ['广州'], content: '(15m)' });
     const saved = state([done(otherCity, '2026-09-01'), done(local, '2026-09-20')]);
@@ -25,9 +25,9 @@ describe('每日待办动态安排', () => {
       tagMap: { [today]: 'school', '2026-10-05': 'school' },
       cityMap: { [today]: GUANGZHOU, '2026-10-05': BEIJING },
     } });
-    expect(saved.briefing!.selected.map(item => item.id)).toEqual(matches ? [otherCity.id, local.id] : [local.id]);
+    expect(saved.briefing!.selected.map(item => item.id)).toEqual([local.id]);
     expect(saved.briefing!.selected[0].reasons).toContain('今天符合任务的地点规则');
-    expect(p.dates.get(otherCity.id)).toBe(matches ? today : '2026-10-05');
+    expect(p.dates.get(otherCity.id)).toBe('2026-10-05');
     expect(p.dates.get(local.id)).toBe(today);
   });
   it('删除完成时间优先规则后，普通轮换不再隐式按该规则排序', () => {

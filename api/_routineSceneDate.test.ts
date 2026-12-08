@@ -29,14 +29,14 @@ describe('候选日场景资格', () => {
     expect(withRulePolicy(config, check)).toBe(true);
     expect(withRulePolicy(defaultRuleConfig(), check)).toBe(false);
   });
-  it('日子的场景或城市匹配一个即可', () => {
+  it('指定城市时同时匹配城市和场景', () => {
     const state = { tagMap: { [date]: 'intern' }, cityMap: { [date]: GUANGZHOU } };
-    expect(routineSceneMatchesDate(task(['居', '北京']), state, date)).toBe(true);
+    expect(routineSceneMatchesDate(task(['居', '北京']), state, date)).toBe(false);
     expect(routineSceneMatchesDate(task(['寄', '居', '广州', '北京']), state, date)).toBe(true);
     expect(routineSceneMatchesDate(task(['北京']), state, date)).toBe(false);
     expect(routineSceneMatchesDate(task(['广州']), state, date)).toBe(true);
     expect(routineSceneMatchesDate(task(['北京']), { cityMap: { [date]: BEIJING } }, date)).toBe(true);
-    expect(routineSceneMatchesDate(task(['居', '北京']), { cityMap: { [date]: BEIJING } }, date)).toBe(true);
+    expect(routineSceneMatchesDate(task(['居', '北京']), { cityMap: { [date]: BEIJING } }, date)).toBe(false);
     expect(routineSceneMatchesDate(task(['北京']), { tagMap: { [date]: 'school' } }, date)).toBe(false);
   });
   it('城市与场景使用同一前序开关，不出现只有城市提前生效', () => {

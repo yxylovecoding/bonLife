@@ -489,7 +489,7 @@ describe('地点标签排期', () => {
       cityMap: { '2026-09-04': BEIJING, '2026-09-05': GUANGZHOU, '2026-09-06': BEIJING, '2026-09-08': BEIJING },
     } });
     expect(api.tasks.get('city')?.dueDate).toBe('2026-09-06T09:00:00+0800');
-    expect(api.tasks.get('fixed')?.dueDate).toBe('2026-09-05T09:00:00+0800');
+    expect(api.tasks.get('fixed')?.dueDate).toBe('2026-09-08T09:00:00+0800');
     expect(api.tasks.get('later')?.dueDate).toBe('2026-09-20T09:00:00+0800');
     expect(api.updatePayloads.has('later')).toBe(false);
   });
