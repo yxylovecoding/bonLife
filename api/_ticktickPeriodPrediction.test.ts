@@ -63,11 +63,41 @@ describe('syncPeriodPredictionTask', () => {
     expect(api.createTask).toHaveBeenCalledWith(expect.objectContaining({ startDate: '2026-11-24T00:00:00+0800' }));
   });
 
-  it('其他清单同名记录不阻止本清单提醒', async () => {
+  it('其他清单已完成同周期提醒时不再补建', async () => {
     await predict();
     await syncPeriodPredictionTask(api as any, { connection, tasks: [],
       completedTasks: [completed({ projectId: 'other' })], today: '2026-10-27' });
-    expect(api.createTask).toHaveBeenCalledTimes(1);
+    expect(api.createTask).not.toHaveBeenCalled();
+  });
+
+  it('跨清单的同日自动副本只保留连接清单中的一条', async () => {
+    await predict();
+    const connected = reminder({ id: 'connected', tags: ['当天'] });
+    const inbox = [reminder({ id: 'inbox-a', projectId: 'inbox', tags: ['当天'] }),
+      reminder({ id: 'inbox-b', projectId: 'inbox', tags: ['当天'] })];
+    api.getTask.mockImplementation(async (_projectId, id) => inbox.find(task => task.id === id));
+    expect(await syncPeriodPredictionTask(api as any, { connection, tasks: [...inbox, connected],
+      completedTasks: [], today: '2026-10-08' })).toMatchObject({ created: 0, updated: 0, deleted: 2 });
+    expect(api.deleteTask.mock.calls).toEqual([['inbox', 'inbox-a'], ['inbox', 'inbox-b']]);
+    expect(api.updateTask).not.toHaveBeenCalled();
+  });
+
+  it('连接清单没有提醒时复用其他清单的单条自动副本', async () => {
+    await predict();
+    const inbox = reminder({ id: 'inbox', projectId: 'inbox', tags: ['当天'] });
+    expect(await syncPeriodPredictionTask(api as any, { connection, tasks: [inbox],
+      completedTasks: [], today: '2026-10-08' })).toEqual({ created: 0, updated: 0 });
+    expect(api.createTask).not.toHaveBeenCalled();
+  });
+
+  it('跨清单清理保留带额外标签和提醒的待办', async () => {
+    await predict();
+    const connected = reminder({ id: 'connected', tags: ['当天'] });
+    const custom = reminder({ id: 'custom', projectId: 'inbox', tags: ['当天', '个人标签'] });
+    const alerted = reminder({ id: 'alerted', projectId: 'inbox', tags: ['当天'], reminders: ['TRIGGER:PT0S'] });
+    expect(await syncPeriodPredictionTask(api as any, { connection, tasks: [connected, custom, alerted],
+      completedTasks: [], today: '2026-10-08' })).toEqual({ created: 0, updated: 0 });
+    expect(api.deleteTask).not.toHaveBeenCalled();
   });
 
   it('UTC 日期按北京时间识别所属周期，历史无日期时使用完成日期', async () => {
