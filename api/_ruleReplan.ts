@@ -431,7 +431,15 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
           for (const taskId of getTickTickRoutineExcludedTaskIds(template, localState)) excluded.add(taskId);
           draft.saveAfterCommit(id, () => kv.set('ticktick:trip-sync:v1', draft.resolveIds(tripSync, true)));
         }, { history: true, calendar: id === 'trips' });
-        plan('period-reminder', async branch => { if (periodError) throw new Error('经期来源暂不可用'); await syncPeriodPredictionTask(branch.api, { connection, tasks: draft.values(), completedTasks: state.history, today }); }, { history: true });
+        plan('period-reminder', async branch => {
+          if (periodError) throw new Error('经期来源暂不可用');
+          const inbox = await api.getProjectData('inbox');
+          const inboxIds = [...new Set(inbox.tasks.map(task => task.projectId))];
+          const inboxProjectId = inboxIds.length === 1 ? inboxIds[0] : inboxIds.length === 0 && inbox.project?.id !== 'inbox' ? inbox.project?.id : undefined;
+          if (!inboxProjectId) throw new Error('收集箱身份未确认，保留月经提醒');
+          await syncPeriodPredictionTask(branch.api, { connection: { ...connection, inboxProjectId },
+            tasks: draft.values(), completedTasks: state.history, today });
+        }, { history: true });
         plan('vehicle-pickup', async () => {}, { history: true,
           location: [...tasks, ...state.history].some(t => (isElectricVehiclePickup(t) || t.title === '电动车充电') && needsLocation(t)) });
       }

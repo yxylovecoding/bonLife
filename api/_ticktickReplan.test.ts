@@ -44,6 +44,8 @@ vi.mock('./_ticktickTrips.js', async original => ({ ...await original<typeof imp
   readConnectedTickTickTemplate: async () => ({ rootTask: { id: 'template' }, tasks: [] }),
   reconcileTickTickTrips: m.trip, reconcileTickTickWishPreparations: m.wish,
   TickTickOpenApiClient: class { getTask = m.get; updateTask = m.write; createTask = m.create; listCompletedTasks = m.historyRead; filterTasks = m.abandonedRead;
+    getProjectData = async (projectId: string) => ({ tasks: projectId === 'inbox'
+      ? [{ id: 'inbox-sample', projectId: 'inbox-real' }] : m.tasks.filter(task => task.projectId === projectId) });
     listTags = m.tagsRead.getMockImplementation() ? m.tagsRead : undefined; },
 }));
 const day = '2026-11-03';

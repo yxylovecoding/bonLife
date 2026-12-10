@@ -8,7 +8,7 @@ const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:
 export const PERIOD_PREDICTION_TITLE = '月经提醒';
 
 export async function syncPeriodPredictionTask(api: TickTickApi, options: {
-  connection: TickTickConnection,
+  connection: TickTickConnection & { inboxProjectId: string },
   tasks: TickTickTask[],
   completedTasks: TickTickTask[],
   today: string,
@@ -59,7 +59,7 @@ export async function syncPeriodPredictionTask(api: TickTickApi, options: {
     const deleted = await removeCopies(duplicateDates);
     return { updated: 0, created: 0, deleted };
   }
-  const existing = tasks.find(task => isReminder(task) && pending(task) && task.projectId === connection.projectId)
+  const existing = tasks.find(task => isReminder(task) && pending(task) && task.projectId === connection.inboxProjectId)
     ?? tasks.find(managedCopy);
 
   const priority = 5;
@@ -69,6 +69,13 @@ export async function syncPeriodPredictionTask(api: TickTickApi, options: {
   const isAllDay = true;
 
   if (existing) {
+    if (existing.projectId !== connection.inboxProjectId) {
+      if (prediction.nextPeriodStart <= today) return { updated: 0, created: 0 };
+      await api.createTask({ projectId: connection.inboxProjectId, title: PERIOD_PREDICTION_TITLE,
+        startDate, dueDate, isAllDay, priority, tags: ['当天'] });
+      const deleted = await removeCopies(new Set([targetDate, reminderDate(existing) ?? '']));
+      return { updated: 0, created: 1, deleted };
+    }
     const currentStartDate = calendarDateInTimeZone(existing.startDate);
     const currentDueDate = calendarDateInTimeZone(existing.dueDate);
 
@@ -99,7 +106,7 @@ export async function syncPeriodPredictionTask(api: TickTickApi, options: {
     // If overdue (nextPeriodStart <= today), we don't create a new reminder.
     if (prediction.nextPeriodStart > today) {
        await api.createTask({
-         projectId: connection.projectId,
+         projectId: connection.inboxProjectId,
          title: PERIOD_PREDICTION_TITLE,
          startDate,
          dueDate,

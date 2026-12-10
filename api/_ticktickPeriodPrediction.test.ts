@@ -14,7 +14,7 @@ describe('syncPeriodPredictionTask', () => {
     getTask: vi.fn(),
     deleteTask: vi.fn(),
   };
-  const connection = { projectId: 'p1' } as any;
+  const connection = { projectId: 'p1', inboxProjectId: 'p1' } as any;
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -82,12 +82,21 @@ describe('syncPeriodPredictionTask', () => {
     expect(api.updateTask).not.toHaveBeenCalled();
   });
 
-  it('连接清单没有提醒时复用其他清单的单条自动副本', async () => {
+  it('模板在玩清单时，提醒只建在收集箱', async () => {
     await predict();
-    const inbox = reminder({ id: 'inbox', projectId: 'inbox', tags: ['当天'] });
-    expect(await syncPeriodPredictionTask(api as any, { connection, tasks: [inbox],
-      completedTasks: [], today: '2026-10-08' })).toEqual({ created: 0, updated: 0 });
-    expect(api.createTask).not.toHaveBeenCalled();
+    await syncPeriodPredictionTask(api as any, { connection: { projectId: 'play', inboxProjectId: 'inbox' } as any,
+      tasks: [], completedTasks: [], today: '2026-10-08' });
+    expect(api.createTask).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'inbox' }));
+  });
+
+  it('仅有玩清单中的自动提醒时，补建收集箱并清理旧副本', async () => {
+    await predict();
+    const play = reminder({ id: 'play-reminder', projectId: 'play', tags: ['当天'] });
+    api.getTask.mockResolvedValueOnce(play);
+    expect(await syncPeriodPredictionTask(api as any, { connection: { projectId: 'play', inboxProjectId: 'inbox' } as any,
+      tasks: [play], completedTasks: [], today: '2026-10-08' })).toEqual({ updated: 0, created: 1, deleted: 1 });
+    expect(api.createTask).toHaveBeenCalledWith(expect.objectContaining({ projectId: 'inbox', tags: ['当天'] }));
+    expect(api.deleteTask).toHaveBeenCalledWith('play', play.id);
   });
 
   it('跨清单清理保留带额外标签和提醒的待办', async () => {
