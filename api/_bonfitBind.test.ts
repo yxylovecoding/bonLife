@@ -90,6 +90,8 @@ beforeEach(async () => {
   vi.stubEnv('VERCEL', '1');
   vi.stubEnv('SYNC_SECRET', '');
   vi.stubEnv('BONFIT_AGENT_IDENTITY_SECRET', '');
+  vi.stubEnv('BONFIT_READONLY_SECRET', '');
+  vi.stubEnv('BONFIT_READONLY_WX_UIN', '');
   vi.stubEnv('RENDER', '');
 });
 
@@ -287,6 +289,49 @@ describe('BonFit 运动记录', () => {
     }
     return { readEntry, entriesKey, mirror: LIFE_TRAINING_ENTRIES_KEY, runAccountRequest, authorizeAccountScope, kv };
   }
+
+  it('独立只读密钥限指定微信，不能建游客、绑定、预览或读取备注', async () => {
+    const api = await load();
+    const { signBonfitIdentity } = await import('./_bonfitAgentAuth.js');
+    const reader = 'bfro1_' + randomBytes(32).toString('hex');
+    vi.stubEnv('BONFIT_READONLY_SECRET', reader);
+    vi.stubEnv('BONFIT_AGENT_IDENTITY_SECRET', randomBytes(32).toString('hex'));
+    const send = (action: string, more = {}, uin = uinA) => {
+      const body = { action, ...more };
+      const token = signBonfitIdentity(reader, uin, body, Math.floor(Date.now() / 1000))!;
+      return call(api.agent, request('POST', body, { 'x-bonfit-identity': token }));
+    };
+    expect((await send('connection-status')).status).toBe(401);
+    vi.stubEnv('BONFIT_READONLY_WX_UIN', uinA);
+    expect((await send('connection-status', {}, uinB)).status).toBe(401);
+    expect((await send('connection-status')).body).toEqual({ connected: false });
+    const dates = { start_date: '2026-12-01', end_date: '2026-12-31' };
+    expect((await send('query-bonfit', dates)).status).toBe(403);
+    expect((await send('list-bonfit-library')).status).toBe(403);
+    expect(await api.kv.get(api.wxBindKey(uinA))).toBeNull();
+    const { user } = await seed(api.kv);
+    const { code } = await api.issueBindCode(user.accountId);
+    expect((await send('consume-bind', { code })).status).toBe(403);
+    expect(await api.consumeBindCode(uinA, code)).toBe('bound');
+    await writeTraining(user.accountId);
+    expect((await send('connection-status')).body).toEqual({ connected: true });
+    const query = await send('query-bonfit', dates);
+    expect(query.status).toBe(200);
+    expect(query.body).toMatchObject({ count: 1, days: [{ projects: [{ name: '游泳' }] }] });
+    expect(JSON.stringify(query.body)).not.toMatch(/note|revision|已有备注|leak-marker/);
+    const library = await send('list-bonfit-library');
+    expect(library.status).toBe(200);
+    expect(JSON.stringify(library.body)).not.toMatch(/gender|notes/);
+    for (const action of ['connect-hosted', 'connect-login', 'revoke-self', 'preview-bonfit-day', 'commit-bonfit-day', 'cancel-bonfit-preview', 'other']) {
+      expect((await send(action)).status).toBe(403);
+    }
+    expect((await send('query-bonfit', { ...dates, wx_uin: uinB })).status).toBe(403);
+    await api.revokeSelfBinding(uinA);
+    expect((await send('query-bonfit', dates)).status).toBe(403);
+    expect(await api.kv.get(api.wxBindKey(uinA))).toMatchObject({ status: 'revoked' });
+    vi.stubEnv('BONFIT_AGENT_IDENTITY_SECRET', reader);
+    expect((await send('connection-status')).status).toBe(401);
+  });
 
   it('第一次查询开通游客，错误范围和伪造身份不会成功', async () => {
     const api = await load();

@@ -142,6 +142,32 @@ function validChanges(value: unknown): value is BonfitProjectChange[] {
   });
 }
 
+// 独立只读签名只能访问既有绑定。任何新增的 PA 动作都不会自动获得授权。
+async function handleReadOnly(req: VercelRequest, res: VercelResponse, uin: string) {
+  const body = jsonBody(req);
+  if (!body) return res.status(400).json({ error: '请求格式无效' });
+  const fields = Object.keys(body).sort().join(',');
+  try {
+    if (fields === 'action' && body.action === 'connection-status') {
+      const { connected } = await connectionStatus(uin);
+      return res.status(200).json({ connected });
+    }
+    if (fields === 'action' && body.action === 'list-bonfit-library') {
+      const result = await listBonfitLibrary(uin, true);
+      return res.status(result.status).json(result.body);
+    }
+    if (fields === 'action,end_date,start_date' && body.action === 'query-bonfit'
+        && typeof body.start_date === 'string' && typeof body.end_date === 'string'
+        && body.start_date.slice(0, 7) === body.end_date.slice(0, 7)) {
+      const result = await queryBonfit(uin, { startDate: body.start_date, endDate: body.end_date }, true);
+      return res.status(result.status).json(result.body);
+    }
+    return res.status(403).json({ error: '该服务仅允许查询' });
+  } catch {
+    return res.status(503).json({ error: '查询服务暂不可用' });
+  }
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Cache-Control', 'private, no-store');
   if (req.method !== 'POST') {
@@ -151,5 +177,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const caller = await authenticateBonfitAgent(req);
   if (caller.status === 'unconfigured') return res.status(401).json({ error: '服务身份未配置' });
   if (caller.status !== 'ok') return res.status(401).json({ error: '服务身份无效' });
+  if (caller.readOnly) return handleReadOnly(req, res, caller.wxUin);
   return handleBonfitAgent(req, res, caller.wxUin);
 }

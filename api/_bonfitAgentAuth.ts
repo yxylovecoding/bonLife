@@ -7,7 +7,7 @@ export interface BonfitAgentCaller {
 }
 
 export type BonfitAgentAuth =
-  | { status: 'ok'; wxUin: string }
+  | { status: 'ok'; wxUin: string; readOnly?: true }
   | { status: 'unconfigured' }
   | { status: 'rejected' };
 
@@ -110,10 +110,18 @@ function verifyToken(secret: string, token: string, body: Buffer, nowSeconds: nu
 // wx_uin 只来自验票后签下的服务身份。请求体、查询参数和 Cookie 不参与。
 export async function authenticateBonfitAgent(req: VercelRequest, nowSeconds = Math.floor(Date.now() / 1000)): Promise<BonfitAgentAuth> {
   const secret = identitySecret();
-  if (!secret) return { status: 'unconfigured' };
+  const reader = process.env.BONFIT_READONLY_SECRET?.trim() ?? '';
+  const readerUin = canonicalWxUin(process.env.BONFIT_READONLY_WX_UIN?.trim() ?? '');
+  const scoped = readerUin && /^bfro1_[a-f0-9]{64}$/.test(reader);
+  if (secret && (secret === reader || secret.startsWith('bfro1_'))) return { status: 'unconfigured' };
+  if (!secret && !scoped) return { status: 'unconfigured' };
   const bytes = bodyBytes(req.body);
   const token = headerValue(req.headers[HEADER]);
   if (!bytes || !token) return { status: 'rejected' };
-  const wxUin = verifyToken(secret, token, bytes, nowSeconds);
-  return wxUin ? { status: 'ok', wxUin } : { status: 'rejected' };
+  const wxUin = secret && verifyToken(secret, token, bytes, nowSeconds);
+  if (wxUin) return { status: 'ok', wxUin };
+  if (scoped && readerUin && verifyToken(reader, token, bytes, nowSeconds) === readerUin) {
+    return { status: 'ok', wxUin: readerUin, readOnly: true };
+  }
+  return { status: 'rejected' };
 }

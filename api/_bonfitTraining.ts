@@ -79,12 +79,12 @@ function previewKey(id: string) {
   return `bonfit:preview:v1:${id}`;
 }
 
-async function withBinding<T>(wxUin: string, work: (uin: string) => Promise<T>): Promise<T | BonfitResult> {
+async function withBinding<T>(wxUin: string, work: (uin: string) => Promise<T>, existingOnly = false): Promise<T | BonfitResult> {
   const uin = canonicalWxUin(wxUin);
   if (!uin) return invalid('微信身份无效');
   let binding = await rawKv.get<WxBinding>(wxBindKey(uin));
   if (!binding || binding.status !== 'active' || !isBonAccountId(binding.bonAccountId)) {
-    if ((await ensureGuestAccount(uin)) !== 'ready') return unbound();
+    if (existingOnly || (await ensureGuestAccount(uin)) !== 'ready') return unbound();
     binding = await rawKv.get<WxBinding>(wxBindKey(uin));
   }
   if (!binding || binding.status !== 'active' || !isBonAccountId(binding.bonAccountId)) return unbound();
@@ -206,7 +206,7 @@ function includeSyncedCompletions(date: string, saved: BonfitDayView | null, syn
   };
 }
 
-export async function queryBonfit(wxUin: string, input: { startDate: string; endDate: string; project?: string }): Promise<BonfitResult> {
+export async function queryBonfit(wxUin: string, input: { startDate: string; endDate: string; project?: string }, existingOnly = false): Promise<BonfitResult> {
   const dates = datesInRange(input.startDate, input.endDate);
   if (!dates) return invalid('日期范围无效');
   if (input.project !== undefined && !projectName(input.project)) return invalid('项目名称无效');
@@ -235,8 +235,14 @@ export async function queryBonfit(wxUin: string, input: { startDate: string; end
       if (wanted && !view.projects.some(item => item.key === wanted || trainingProjectKey(item.name) === wanted)) continue;
       days.push(view);
     }
+    if (existingOnly) {
+      const safe = days.map(({ date, completed, effort, projects }) => ({
+        date, completed, effort, projects: projects.map(({ name }) => ({ name })),
+      }));
+      return { status: 200, body: { bound: true, days: safe, count: safe.length } };
+    }
     return { status: 200, body: { bound: true, days, count: days.length } };
-  });
+  }, existingOnly);
   return result;
 }
 
@@ -311,7 +317,12 @@ function namedRules(rules: TrainingPlanRule[], projects: TrainingProject[]) {
   return rules.map(rule => ({ project: projects.find(item => item.key === rule.key)?.name ?? trainingDisplayName(rule.key), weekdays: rule.weekdays }));
 }
 
-export async function listBonfitLibrary(wxUin: string): Promise<BonfitResult> {
+export async function listBonfitLibrary(wxUin: string, existingOnly = false): Promise<BonfitResult> {
+  if (existingOnly) {
+    return withBinding(wxUin, async () => ({
+      status: 200, body: { projects: (await visibleLibrary()).map(({ name }) => ({ name })) },
+    }), true);
+  }
   return withBinding(wxUin, async () => {
     const [projects, cycle] = await Promise.all([visibleLibrary(), readCycle()]);
     return { status: 200, body: { projects: publicProjects(projects), gender: cycle.gender ?? 'none' } };
