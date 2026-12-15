@@ -2,7 +2,13 @@ import type { MonthlyRecord } from '../models/types';
 import { summarizeInvestPositionItems } from './investPositionItems';
 import { roundToSitePrecision } from './numberInput';
 
-export const LONG_BOND_REPAY_THRESHOLD = 10000;
+const DEFAULT_LONG_BOND_REPAY_THRESHOLD = 10000;
+
+export function resolveLongBondRepayThreshold(value?: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? roundToSitePrecision(value)
+    : DEFAULT_LONG_BOND_REPAY_THRESHOLD;
+}
 
 export interface CreditRepaymentPlan {
   longBondTotalForRepay: number;
@@ -43,12 +49,14 @@ export function calculateCreditRepaymentPlan(options: {
   creditTotal?: number;
   savingsCard?: number;
   longBond?: number;
+  longBondRepayThreshold?: number;
 }): CreditRepaymentPlan {
   const creditMonthly = normalizedAmount(options.creditMonthly);
   const creditTotal = normalizedAmount(options.creditTotal);
   const savingsCard = normalizedAmount(options.savingsCard);
   const longBondTotalForRepay = normalizedAmount(options.longBond);
-  const longBondExcess = roundToSitePrecision(Math.max(longBondTotalForRepay - LONG_BOND_REPAY_THRESHOLD, 0));
+  const threshold = resolveLongBondRepayThreshold(options.longBondRepayThreshold);
+  const longBondExcess = roundToSitePrecision(Math.max(longBondTotalForRepay - threshold, 0));
   const creditMonthlyAfterSavings = roundToSitePrecision(Math.max(creditMonthly - savingsCard, 0));
   const longBondRepay = roundToSitePrecision(Math.min(longBondExcess, creditMonthlyAfterSavings));
   const creditNextAfterSavings = roundToSitePrecision(Math.max(creditTotal - Math.max(savingsCard, creditMonthly), 0));

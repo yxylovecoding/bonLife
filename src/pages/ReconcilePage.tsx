@@ -34,7 +34,7 @@ import {
   migrateLegacyInvestPositionItems,
   summarizeInvestPositionItems,
 } from '../utils/investPositionItems';
-import { calculateCreditRepaymentPlan, LONG_BOND_REPAY_THRESHOLD } from '../utils/creditRepayment';
+import { calculateCreditRepaymentPlan, resolveLongBondRepayThreshold } from '../utils/creditRepayment';
 import {
   FINANCE_SCREENSHOT_IMPORT_EVENT,
   type FinanceScreenshotImportEventDetail,
@@ -243,6 +243,9 @@ function RebalanceSettingsModal({
   const [cityDraft, setCityDraft] = useState(cities);
   const [internshipDraft, setInternshipDraft] = useState<Partial<import('../models/types').AppConfig>>({});
   const [editingSchoolPeriod, setEditingSchoolPeriod] = useState(false);
+  const [thresholdDraft, setThresholdDraft] = useState(() => String(resolveLongBondRepayThreshold(internshipConfig.longBondRepayThreshold)));
+  const thresholdValue = thresholdDraft.trim() ? Number(tryEvalFormula(thresholdDraft) ?? thresholdDraft) : NaN;
+  const thresholdValid = Number.isFinite(thresholdValue) && thresholdValue >= 0;
   const [baselineDraft, setBaselineDraft] = useState(String(resolveRecurringIncomeBaseline(recurringIncomeBaseline)));
   const baselineValue = baselineDraft.trim() ? Number(tryEvalFormula(baselineDraft) ?? baselineDraft) : NaN;
   const baselineValid = Number.isFinite(baselineValue) && baselineValue >= 0;
@@ -251,6 +254,7 @@ function RebalanceSettingsModal({
   const manualRaiseValue = manualRaiseDraft.trim() ? Number(tryEvalFormula(manualRaiseDraft) ?? manualRaiseDraft) : NaN;
   const manualRaiseValid = Number.isFinite(manualRaiseValue) && manualRaiseValue >= 0;
   const savingsSettingsValid = !raiseSettingsDraft.enabled || (raiseSettingsDraft.mode === 'manual' ? manualRaiseValid : baselineValid);
+  const canSave = thresholdValid && savingsSettingsValid && !editingSchoolPeriod;
   const initialSettings = useRef({ cities, allocation: JSON.stringify(groupedTargetInputs) });
   const total = INVEST_GROUPS.reduce((sum, group) => sum + (parseFloat(groupedTargetInputs.groups[group.key]) || 0), 0);
   const totalOk = Math.abs(total - 100) < 0.01;
@@ -375,15 +379,20 @@ function RebalanceSettingsModal({
             </div>
           </div>
           <div style={{ border: '1px solid #f1f3f4', borderRadius: 10, padding: '9px 10px', backgroundColor: '#fafafa', marginBottom: 12 }}>
-            <div className="reconcile-settings-row" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-              <div>
-                <div style={{ fontSize: 13, fontWeight: 700, color: '#202124' }}>长债自动还债线</div>
-                <div style={{ fontSize: 11, color: C.sub, marginTop: 2 }}>超过此金额的部分用于偿还本期待还</div>
-              </div>
-              <div style={{ flexShrink: 0, color: C.green, fontSize: 14, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
-                ¥{fmtInt(LONG_BOND_REPAY_THRESHOLD)}
-              </div>
-            </div>
+            <label className="reconcile-settings-row" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+              <span style={{ flexBasis: 104, fontSize: 13, fontWeight: 700, color: '#202124' }}>长债自动还债线</span>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 4, color: C.green, fontSize: 14, fontWeight: 700 }}>
+                ¥
+                <AmountInput
+                  aria-label="长债自动还债线"
+                  value={thresholdDraft}
+                  onChange={setThresholdDraft}
+                  aria-invalid={!thresholdValid}
+                  style={{ width: 110, border: `1px solid ${thresholdValid ? '#dadce0' : C.red}`, borderRadius: 8, padding: '6px 8px', fontSize: 14, color: C.green, fontWeight: 700, textAlign: 'right' }}
+                />
+              </span>
+            </label>
+            {!thresholdValid && <div role="alert" style={{ fontSize: 11, color: C.red, marginTop: 4 }}>请输入不小于 0 的金额</div>}
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
             <div style={{ fontSize: 13, fontWeight: 700, color: '#202124' }}>大类目标比例</div>
@@ -467,18 +476,18 @@ function RebalanceSettingsModal({
             取消
           </button>
           <button onClick={() => {
-            if (!savingsSettingsValid || editingSchoolPeriod) return;
+            if (!canSave) return;
             const cityChanges: SceneCitySettings = {};
             for (const key of ['homeCity', 'schoolCity'] as const) {
               if (JSON.stringify(cityDraft[key]) !== JSON.stringify(initialSettings.current.cities[key])) cityChanges[key] = cityDraft[key];
             }
-            onSave({ ...cityChanges, ...internshipDraft, raiseSavings: { ...raiseSettingsDraft,
+            onSave({ ...cityChanges, ...internshipDraft, longBondRepayThreshold: roundMoney(thresholdValue), raiseSavings: { ...raiseSettingsDraft,
               manualRaiseAmount: manualRaiseValid ? roundMoney(manualRaiseValue) : resolveRaiseSavingsSettings(internshipConfig.raiseSavings).manualRaiseAmount,
             } }, JSON.stringify(groupedTargetInputs) !== initialSettings.current.allocation,
               baselineValid ? roundMoney(baselineValue) : resolveRecurringIncomeBaseline(recurringIncomeBaseline));
           }}
-            disabled={!savingsSettingsValid || editingSchoolPeriod}
-            style={{ padding: '8px 16px', borderRadius: 8, border: 'none', backgroundColor: savingsSettingsValid && !editingSchoolPeriod ? C.blue : '#dadce0', color: '#fff', fontSize: 13, fontWeight: 600, cursor: savingsSettingsValid && !editingSchoolPeriod ? 'pointer' : 'default' }}>
+            disabled={!canSave}
+            style={{ padding: '8px 16px', borderRadius: 8, border: 'none', backgroundColor: canSave ? C.blue : '#dadce0', color: '#fff', fontSize: 13, fontWeight: 600, cursor: canSave ? 'pointer' : 'default' }}>
             保存
           </button>
         </div>
@@ -503,7 +512,7 @@ type ReconcileMode = 'monthStart' | 'monthMiddle';
 
 type ReconcileUndoState = {
   current: AccountSnapshot;
-  config: Pick<AppConfig, 'investAllocTargets' | 'dramDecision' | 'recurringIncomeBaseline' | 'raiseSavings' | 'budgetSwings'>;
+  config: Pick<AppConfig, 'investAllocTargets' | 'dramDecision' | 'longBondRepayThreshold' | 'recurringIncomeBaseline' | 'raiseSavings' | 'budgetSwings'>;
   revealConsumptionWishUsd: boolean;
   localAccounts: Record<keyof AccountSnapshot['accounts'], string>;
   revealedUsdAccounts: UsdVirtualAccountKey[];
@@ -541,6 +550,7 @@ const cloneReconcileUndoState = (state: ReconcileUndoState): ReconcileUndoState 
   ...state,
   current: cloneAccountSnapshot(state.current),
   config: {
+    longBondRepayThreshold: state.config.longBondRepayThreshold,
     recurringIncomeBaseline: state.config.recurringIncomeBaseline,
     raiseSavings: state.config.raiseSavings ? { ...state.config.raiseSavings } : undefined,
     investAllocTargets: { ...state.config.investAllocTargets },
@@ -766,7 +776,7 @@ export default function ReconcilePage() {
   });
 
   // 信用卡实际待还（储蓄卡先抵本期，溢出抵下期）
-  // 长债超过固定阈值的部分可赎回用于偿还信用卡本期待还（储蓄卡抵扣后仍欠的部分）
+  const longBondRepayThreshold = resolveLongBondRepayThreshold(config.longBondRepayThreshold);
   const {
     longBondTotalForRepay,
     longBondExcess,
@@ -779,6 +789,7 @@ export default function ReconcilePage() {
     creditTotal: current.accounts.credit,
     savingsCard: current.accounts.savingsCard,
     longBond: reconcileTotalHoldings.longBond,
+    longBondRepayThreshold,
   });
 
   // 已转金额（用户直接编辑）— 每次进入页面默认为 0
@@ -1191,10 +1202,10 @@ export default function ReconcilePage() {
   const recurringInvestments = calcRemainingRecurringInvestments(today, holidayDataByYear);
   const grossRebalanceSuggested = useMemo(() => {
     if (!allowRebalanceSell && rebalanceNewFunds > 0) {
-      return calcTopUpRebalance(effectiveInvestHoldings, investAllocTargets, rebalanceNewFunds, LONG_BOND_REPAY_THRESHOLD);
+      return calcTopUpRebalance(effectiveInvestHoldings, investAllocTargets, rebalanceNewFunds, longBondRepayThreshold);
     }
     return calcRebalance(effectiveInvestHoldings, investAllocTargets, rebalanceNewFunds, allowRebalanceSell);
-  }, [effectiveInvestHoldings, investAllocTargets, rebalanceNewFunds, allowRebalanceSell]);
+  }, [effectiveInvestHoldings, investAllocTargets, rebalanceNewFunds, allowRebalanceSell, longBondRepayThreshold]);
   const appliedRecurringInvestments = useMemo(
     () => actualRecurringInvestments(grossRebalanceSuggested, recurringInvestments),
     [grossRebalanceSuggested, recurringInvestments.us, recurringInvestments.asia],
@@ -1253,7 +1264,7 @@ export default function ReconcilePage() {
   }, [allowRebalanceSell, investKeys, rawRebalanceSuggested, rebalanceNewFunds, rebalanceSuggested]);
 
   const totalInvest = investKeys.reduce((s, k) => s + effectiveInvestHoldings[k], 0);
-  const allocationRatios = calcAllocationRatios(effectiveInvestHoldings, investAllocTargets, LONG_BOND_REPAY_THRESHOLD);
+  const allocationRatios = calcAllocationRatios(effectiveInvestHoldings, investAllocTargets, longBondRepayThreshold);
   const rebalanceFunding = useMemo(() => {
     const isUsdKey = (k: InvestKey) => USD_INVEST_KEYS.includes(k);
     const usdBuyCny = investKeys.reduce((s, k) => s + (isUsdKey(k) ? Math.max(rebalanceSuggested[k], 0) : 0), 0);
@@ -1702,6 +1713,7 @@ export default function ReconcilePage() {
   const latestUndoState = useMemo<ReconcileUndoState>(() => ({
     current: cloneAccountSnapshot(current),
     config: {
+      longBondRepayThreshold,
       recurringIncomeBaseline: config.recurringIncomeBaseline,
       raiseSavings: config.raiseSavings ? { ...config.raiseSavings } : undefined,
       investAllocTargets: { ...config.investAllocTargets },
@@ -1727,7 +1739,7 @@ export default function ReconcilePage() {
     dramConfigInputs: { ...dramConfigInputs },
     localFundingLeg: { ...localFundingLeg },
   }), [
-    allowRebalanceSell, config.budgetSwings, config.dramDecision, config.investAllocTargets, config.recurringIncomeBaseline, config.raiseSavings, confirmed, consumptionWishOpen,
+    allowRebalanceSell, config.budgetSwings, config.dramDecision, config.investAllocTargets, longBondRepayThreshold, config.recurringIncomeBaseline, config.raiseSavings, confirmed, consumptionWishOpen,
     current, dramConfigInputs, groupedTargetInputs, investUsdCnyInput, investUsdInputMode,
     localAccounts, localFundingLeg, localHoldings, localTransferred, localUsStockItems,
     reconcileMode, revealConsumptionWishUsd, revealedUsdAccounts,
@@ -1783,6 +1795,7 @@ export default function ReconcilePage() {
     }
     restoreCurrent(cloneAccountSnapshot(previous.state.current));
     setConfig({
+      longBondRepayThreshold: previous.state.config.longBondRepayThreshold,
       recurringIncomeBaseline: previous.state.config.recurringIncomeBaseline,
       raiseSavings: previous.state.config.raiseSavings ? { ...previous.state.config.raiseSavings } : undefined,
       investAllocTargets: { ...previous.state.config.investAllocTargets },
@@ -2684,7 +2697,7 @@ export default function ReconcilePage() {
             ...(creditInThisMonth ? [{
               key: 'repayment' as TransferKey,
               rec: repaymentShortfallForTransfer,
-              calc: `本期待还¥${fmtInt(repaymentNeedForTransfer)} − 储蓄卡¥${fmtInt(current.accounts.savingsCard ?? 0)}${longBondRepay > 0 ? ` − 长债¥${fmtInt(longBondRepay)}（超¥${fmtInt(LONG_BOND_REPAY_THRESHOLD)}部分赎回）` : ''}`,
+              calc: `本期待还¥${fmtInt(repaymentNeedForTransfer)} − 储蓄卡¥${fmtInt(current.accounts.savingsCard ?? 0)}${longBondRepay > 0 ? ` − 长债¥${fmtInt(longBondRepay)}（超¥${longBondRepayThreshold.toLocaleString('zh-CN')}部分赎回）` : ''}`,
             }] : []),
             {
               key: 'living',
@@ -2769,7 +2782,7 @@ export default function ReconcilePage() {
                   <div className="reconcile-wrap-row" style={{ marginTop: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, backgroundColor: '#e6f4ea', border: '1px solid #81c995', borderRadius: 8, padding: '8px 10px' }}>
                     <span style={{ fontSize: 12, color: '#188038', lineHeight: 1.4 }}>
                       🟢 赎回长债 <b style={{ fontVariantNumeric: 'tabular-nums' }}>¥{fmtInt(longBondRepay)}</b> → 储蓄卡<br />
-                      <span style={{ fontSize: 11, color: C.sub }}>长债¥{fmtInt(longBondTotalForRepay)}超过¥{fmtInt(LONG_BOND_REPAY_THRESHOLD)}的部分</span>
+                      <span style={{ fontSize: 11, color: C.sub }}>长债¥{fmtInt(longBondTotalForRepay)}超过¥{longBondRepayThreshold.toLocaleString('zh-CN')}的部分</span>
                     </span>
                     <button
                       onClick={handleRedeemLongBond}

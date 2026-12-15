@@ -94,6 +94,26 @@ describe('心愿规划的长债还款', () => {
     });
   });
 
+  it('按自定义还债线先抵本期，再抵下期，保留到分', () => {
+    expect(calculateCreditRepaymentPlan({
+      creditMonthly: 3000, creditTotal: 7000, savingsCard: 500,
+      longBond: 12000, longBondRepayThreshold: 8000.25,
+    })).toMatchObject({
+      longBondExcess: 3999.75, longBondRepay: 2500, longBondRepayNext: 1499.75,
+      effectiveCreditMonthly: 0, effectiveCreditNext: 2500.25,
+    });
+  });
+
+  it('支持零元还债线，调高至持仓以上时不赎回', () => {
+    const amounts = { creditMonthly: 4000, creditTotal: 4000, longBond: 3000 };
+    expect(calculateCreditRepaymentPlan({ ...amounts, longBondRepayThreshold: 0 }).longBondRepay).toBe(3000);
+    expect(calculateCreditRepaymentPlan({ ...amounts, longBondRepayThreshold: 5000 }).longBondRepay).toBe(0);
+  });
+
+  it.each([-1, NaN, Infinity])('异常还债线 %s 沿用默认值', longBondRepayThreshold => {
+    expect(calculateCreditRepaymentPlan({ creditMonthly: 5000, longBond: 11000, longBondRepayThreshold }).longBondRepay).toBe(1000);
+  });
+
   it('长债保留一万元，赎回金额不超过待还金额', () => {
     expect(calculateCreditRepaymentPlan({ creditTotal: 12000, longBond: 10000 }))
       .toMatchObject({ longBondRepayTotal: 0, effectiveCreditNext: 12000 });

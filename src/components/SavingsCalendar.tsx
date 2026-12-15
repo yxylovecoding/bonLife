@@ -127,6 +127,7 @@ export default function SavingsCalendar({ onBack }: { onBack: () => void }) {
     creditMonthly: current.accounts.creditMonthly,
     creditTotal: current.accounts.credit,
     savingsCard: current.accounts.savingsCard,
+    longBondRepayThreshold: config.longBondRepayThreshold,
     longBond: getPlanningLongBondTotal(records, currentYearMonth, current.investHoldings.longBond),
   });
   const configuredBillDay = Math.min(Math.max(Math.round(config.creditBillDate || config.creditPayDate || 1), 1), 31);

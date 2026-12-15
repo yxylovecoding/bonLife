@@ -437,6 +437,7 @@ export interface AppConfig {
   incomeItems: IncomeItem[];
   budgetSwings?: BudgetSwing[];
   raiseSavings?: RaiseSavingsSettings;
+  longBondRepayThreshold?: number; // 长债自动还债线，默认 10000 元
   recurringIncomeBaseline?: number; // 涨薪优先储蓄的周期收入基本线，默认 4060 元/月
   futureFireExpenses: FutureFireExpense[];
   majorFireWishes?: MajorFireWish[];
