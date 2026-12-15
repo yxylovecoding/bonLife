@@ -21,25 +21,19 @@ export function calcAllocationRatios(
   return ratios;
 }
 
-export function calcTopUpRebalance(
+export function calcAdditionalRebalance(
   holdings: InvestHoldings,
   targets: InvestAllocTargets,
   newFunds: number,
-  longBondFloor: number,
 ): RebalanceResult {
-  const funds = Math.max(newFunds, 0);
-  const topUp = Math.min(funds, Math.max(longBondFloor - holdings.longBond, 0));
   const keys = Object.keys(holdings) as InvestKey[];
   const remainingWeight = keys.reduce((sum, key) => sum + (key === 'longBond' ? 0 : targets[key]), 0);
-  // 长债视为达标：剔除实际持仓和目标权重，其他品类按原相对权重计算欠配。
+  // 长债在「补充必要」单独补足：剔除实际持仓和目标权重，其他品类按原相对权重计算欠配。
   const allocationTargets = { ...targets };
   for (const key of keys) {
     allocationTargets[key] = key !== 'longBond' && remainingWeight > 0 ? targets[key] / remainingWeight : 0;
   }
-  const result = calcRebalance(
-    { ...holdings, longBond: 0 }, allocationTargets, funds - topUp, false,
-  );
-  return { ...result, longBond: topUp };
+  return calcRebalance({ ...holdings, longBond: 0 }, allocationTargets, Math.max(newFunds, 0), false);
 }
 
 export function calcRebalance(

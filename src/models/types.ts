@@ -499,6 +499,7 @@ export interface AccountSnapshot {
     campusCard: number;
     repayment: number;
     living: number;
+    longBondTopUp?: number;
     consumption: number;
     wishJar: number;
     invest: number;

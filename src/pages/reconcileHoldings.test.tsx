@@ -36,6 +36,8 @@ describe('resolveReconcileTotalHoldings', () => {
 describe('对账持仓表', () => {
   it('只显示可手填的总金额和获取持仓', () => {
     const html = renderToStaticMarkup(<ReconcilePage />);
+    const transferRows = html.slice(html.indexOf('补充必要'), html.indexOf('可分配</span>'));
+    expect(transferRows).toContain('长债补足已转');
     const holdings = html.slice(html.indexOf('class="reconcile-holdings"'));
 
     expect(holdings).toContain('>总金额<');
