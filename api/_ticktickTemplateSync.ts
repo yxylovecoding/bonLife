@@ -4,27 +4,50 @@ import { movingInstanceRoots, movingTaskTitle, movingTaskClosed, syncMovingInsta
 import { readAllTickTickTasks, canonicalStageTitle, relativeStageDate, updateRoutineTaskDate, calendarDateInTimeZone, type TickTickTask, type TickTickApi } from './_ticktickTrips.js';
 
 type Shared = { title: string; content: string; desc: string; kind: string; items: string[] };
-type Pair = { ids: [string, string]; baseline?: Shared };
+type Pair = { ids: [string, string]; baseline?: Shared; itemLinks?: [string, string][] };
 type State = { movingTrees?: Record<string, MovingTreeState>; departureDates?: Record<string, { suffix: string; date: string }>; pairs: Record<string, Pair>; movingInstances?: Record<string, Record<string, string>> };
 const keys = ['🪥漱', '🧴护', '💄妆', '🛀浴', '📷相机', '🧥', '随身背包', '⚪小袋子', '⚫小袋子', '白色行李袋'];
 const normalize = (s: string) => s.normalize('NFKC').replace(/[\uFE0E\uFE0F\s]/g, '');
 const pinned = (title: string) => /📌[\uFE0E\uFE0F]?\s*$/u.test(title);
 const unpin = (title: string) => title.replace(/📌[\uFE0E\uFE0F]?\s*$/u, '').trimEnd();
 const prefix = (s: string) => s.match(/^[🎒🧳📦]+/u)?.[0] ?? '';
-const packingSuffix = (title: string) => title.match(/\s*(?:（(?:正装|小样)）|\((?:正装|小样)\))\s*$/u)?.[0] ?? '';
+const packingTask = (title: string) => /^[📦🧳]/u.test(title);
+const annotations = /[ \t]*(?:【[^】]*】|「[^」]*」)/gu;
+const plain = (title: string) => title.replace(annotations, '');
+
+// Keep each local note beside its unchanged neighbour when the shared text is renamed.
+function withLocalNotes(local: string, next: string) {
+  const before = plain(local);
+  if (before === next) return local;
+  let result = '', cursor = 0, removed = 0;
+  for (const match of local.matchAll(annotations)) {
+    const offset = match.index! - removed;
+    const left = before.slice(0, offset), right = before.slice(offset);
+    const pos = next.endsWith(right) ? next.length - right.length : next.startsWith(left) ? offset : next.length;
+    const at = Math.max(cursor, pos);
+    result += next.slice(cursor, at) + match[0];
+    cursor = at;
+    removed += match[0].length;
+  }
+  return result + next.slice(cursor);
+}
+// A local annotation can also follow the size label. Keep that whole tail verbatim.
+const packingSuffix = (title: string) => title.match(/\s*(?:（(?:正装|小样)）|\((?:正装|小样)\))(?:\s*(?:【[^】]*】|「[^」]*」))*\s*$/u)?.[0] ?? '';
 const withoutPackingSuffix = (title: string) => title.slice(0, title.length - packingSuffix(title).length);
+const titleBody = (title: string) => withoutPackingSuffix(title).slice(prefix(title).length);
 const packingSpec = (title: string) => packingSuffix(unpin(title)).match(/正装|小样/u)?.[0];
 const inferredPackingSpec = (title: string) => packingSpec(title)
   ?? (prefix(title) === '🧳' ? '小样' : prefix(title) === '📦' ? '正装' : undefined);
 const specialContainerKey = (key: string) => key === '白色行李袋' || key.startsWith('白色行李袋:');
-const shared = (t: TickTickTask, special: boolean, includePinned = false): Shared => ({
-  title: special ? '' : withoutPackingSuffix(t.title).slice(prefix(t.title).length), content: t.content ?? '', desc: t.desc ?? '',
-  kind: t.kind ?? 'TEXT', items: (t.items ?? []).filter(i => includePinned || !pinned(i.title)).map(i => i.title),
-});
 const stageKey = (key: string) => key.startsWith('stage:');
-const sharedFor = (task: TickTickTask, key: string, includePinned = false): Shared => {
-  const value = shared(task, specialContainerKey(key), includePinned);
-  return stageKey(key) ? { ...value, title: '', content: '', desc: '', kind: 'CHECKLIST' } : value;
+const privateItem = (title: string, packing: boolean) => pinned(title) || (packing && !plain(title).trim());
+const sharedItems = (task: TickTickTask, packing: boolean) => (task.items ?? []).filter(i => !privateItem(i.title, packing));
+const sharedFor = (task: TickTickTask, key: string, packing: boolean): Shared => {
+  const items = sharedItems(task, packing).map(i => packing ? plain(i.title) : i.title);
+  if (stageKey(key)) return { title: '', content: '', desc: '', kind: 'CHECKLIST', items };
+  const body = titleBody(task.title);
+  return { title: specialContainerKey(key) ? '' : packing ? plain(body) : body,
+    content: task.content ?? '', desc: task.desc ?? '', kind: task.kind ?? 'TEXT', items };
 };
 
 export function stageChecklistPairs(tasks: TickTickTask[], rootId: string, saved: State): Record<string, Pair> {
@@ -67,10 +90,10 @@ export function templatePairs(tasks: TickTickTask[], rootId: string, saved: Stat
     const previous = Object.entries(saved.pairs).filter(([name]) => name === key || name.startsWith(`${key}:`));
     const matchesCategory = (task: TickTickTask, side: number) => {
       if (previous.some(([, pair]) => pair.ids[side] === task.id)) return true;
-      const title = normalize(withoutPackingSuffix(unpin(task.title)));
-      return key === '白色行李袋'
-        ? side === 0 ? /^🧳【[⚪🤍]】$/.test(title) : /^(?:📦|🧳)$/.test(title)
-        : title.includes(key);
+      const raw = withoutPackingSuffix(unpin(task.title));
+      const title = normalize(packingTask(raw) ? plain(raw) : raw);
+      if (key !== '白色行李袋') return title.includes(key);
+      return side === 0 ? title === '🧳' && /【[⚪🤍]】/u.test(normalize(raw)) : /^(?:📦|🧳)$/u.test(title);
     };
     const candidates = children.map((list, side) => list.filter(task => matchesCategory(task, side)));
     // A labelled category opts into independent full-size/sample pairs. Never
@@ -84,10 +107,7 @@ export function templatePairs(tasks: TickTickTask[], rootId: string, saved: Stat
         if (matches.some(list => list.length === 0)) return [];
         const name = `${key}:${spec}`, ids: [string, string] = [matches[0][0].id, matches[1][0].id];
         const prior = saved.pairs[name] ?? old;
-        const baseline = prior && equal(prior.ids, ids) && prior.baseline
-          ? { ...prior.baseline, title: withoutPackingSuffix(prior.baseline.title), items: prior.baseline.items.filter(title => !pinned(title)) }
-          : undefined;
-        return [[name, { ids, ...(baseline ? { baseline } : {}) }]];
+        return [[name, paired(ids, prior, matches[1][0])]];
       });
     }
     if (candidates.some(list => list.some(task => pinned(task.title)))) {
@@ -100,39 +120,52 @@ export function templatePairs(tasks: TickTickTask[], rootId: string, saved: Stat
       if (matches.length !== 1) throw new Error(`模板同步：${key} 缺失或有多个匹配`);
       return matches[0].id;
     }) as [string, string];
-    return [[key, { ids, ...(old && equal(old.ids, ids) ? { baseline: old.baseline ? { ...old.baseline, items: old.baseline.items.filter(title => !pinned(title)) } : undefined } : {}) }]];
+    return [[key, paired(ids, old, byId.get(ids[1])!)]];
   }));
 }
 
-async function writeShared(api: TickTickApi, task: TickTickTask, value: Shared, key: string, includePinned = false) {
+function paired(ids: Pair['ids'], prior: Pair | undefined, moving: TickTickTask): Pair {
+  if (!prior?.baseline || !equal(prior.ids, ids)) return { ids };
+  // Normalize pre-existing baselines too, so local-only edits cannot win a conflict.
+  const packing = packingTask(moving.title);
+  const title = withoutPackingSuffix(prior.baseline.title);
+  const items = prior.baseline.items.filter(item => !privateItem(item, packing));
+  return { ...prior, baseline: { ...prior.baseline, title: packing ? plain(title) : title, items: packing ? items.map(plain) : items } };
+}
+
+async function writeShared(api: TickTickApi, task: TickTickTask, value: Shared, key: string,
+  packing = false, linkedIds: (string | undefined)[] = []) {
   const current = await api.getTask(task.projectId, task.id);
   if (!current || version(current) !== version(task)) throw new Error('待办在同步期间发生修改，请重试');
-  const remaining = [...(task.items ?? [])];
+  const remaining = sharedItems(task, packing);
+  const reserved = new Set(linkedIds.filter(Boolean));
   const items = value.items.map((title, index) => {
-    const found = remaining.findIndex(i => i.title === title);
+    let found = linkedIds[index] ? remaining.findIndex(i => i.id === linkedIds[index]) : -1;
+    if (found < 0) found = remaining.findIndex(i => !reserved.has(i.id) && (packing ? plain(i.title) : i.title) === title);
     const item = found >= 0 ? remaining.splice(found, 1)[0] : { id: randomBytes(12).toString('hex'), status: 0 };
-    return { ...item, title, sortOrder: index };
+    return { ...item, title: packing && 'title' in item ? withLocalNotes(item.title, title) : title, sortOrder: index };
   });
-  if (!includePinned) {
-    (task.items ?? []).forEach((item, index) => {
-      if (pinned(item.title)) items.splice(Math.min(index, items.length), 0, { ...item, sortOrder: index });
-    });
-    items.forEach((item, index) => { item.sortOrder = index; });
-  }
+  (task.items ?? []).forEach((item, index) => {
+    if (privateItem(item.title, packing)) items.splice(Math.min(index, items.length), 0, { ...item, sortOrder: index });
+  });
+  items.forEach((item, index) => { item.sortOrder = index; });
   const payload: Record<string, unknown> = { id: task.id, projectId: task.projectId };
   for (const field of ['title', 'content', 'desc', 'kind', 'items', 'parentId', 'isAllDay', 'startDate', 'dueDate', 'timeZone', 'reminders', 'tags', 'repeatFlag', 'repeatFrom', 'priority', 'sortOrder'] as const)
     if (task[field] !== undefined) payload[field] = task[field];
   if (stageKey(key)) Object.assign(payload, { items, ...(items.length ? { kind: 'CHECKLIST' } : {}) });
-  else Object.assign(payload, { content: value.content, desc: value.desc, kind: value.kind, items,
-    title: specialContainerKey(key) ? task.title : prefix(task.title) + value.title + packingSuffix(task.title) });
+  else {
+    const title = packing ? withLocalNotes(titleBody(task.title), value.title) : value.title;
+    Object.assign(payload, { content: value.content, desc: value.desc, kind: value.kind, items,
+      title: specialContainerKey(key) ? task.title : prefix(task.title) + title + packingSuffix(task.title) });
+  }
   await api.updateTask(task.id, payload);
   const verified = await api.getTask(task.projectId, task.id);
-  if (!verified || !equal(sharedFor(verified, key, includePinned), value) || prefix(verified.title) !== prefix(task.title)
-    || packingSuffix(verified.title) !== packingSuffix(task.title)
+  if (!verified || !equal(sharedFor(verified, key, packing), value) || verified.title !== payload.title
+    || !equal((verified.items ?? []).map(item => item.title), items.map(item => item.title))
     || verified.parentId !== task.parentId
     || stageKey(key) && ['title', 'content', 'desc'].some(field => verified[field as keyof TickTickTask] !== task[field as keyof TickTickTask]))
     throw new Error('模板同步回读校验失败');
-
+  return verified;
 }
 
 // Caller holds the shared TickTick write lock. Only template text is shared;
@@ -171,7 +204,8 @@ export async function syncTickTickTemplates(api: TickTickApi, rootId: string, co
     const pairTasks = await Promise.all(pair.ids.map(id => api.getTask(byId.get(id)!.projectId, id)));
     if (pairTasks.some(t => !t)) throw new Error('模板任务已变化，请重试');
     if (pairTasks.some(task => pinned(task.title))) throw new Error('模板专属标记在同步期间发生变化，请重试');
-    const values = pairTasks.map(t => sharedFor(t, key));
+    const packing = !stageKey(key) && packingTask(pairTasks[1].title);
+    const values = pairTasks.map(t => sharedFor(t, key, packing));
     let source = 0;
     if (stageKey(key) && !pair.baseline) {
       // Newly covered stages bootstrap by combining existing ordinary entries;
@@ -204,8 +238,17 @@ export async function syncTickTickTemplates(api: TickTickApi, rootId: string, co
       const fresh = await api.getTask(task.projectId, task.id);
       const sourceFresh = await api.getTask(pairTasks[source].projectId, pairTasks[source].id);
       if (version(fresh) !== version(task) || version(sourceFresh) !== version(pairTasks[source])) throw new Error('模板在同步期间发生修改，请重试');
-      await writeShared(api, task, value, key);
+      const links = new Map(pair.itemLinks?.map(ids => [ids[source], ids[target]]));
+      const linkedIds = packing ? sharedItems(pairTasks[source], true).map(item => item.id && links.get(item.id)) : [];
+      pairTasks[target] = await writeShared(api, task, value, key, packing, linkedIds);
       updated++;
+    }
+    if (packing) {
+      const [travel, moving] = pairTasks.map(t => sharedItems(t, true));
+      pair.itemLinks = travel.flatMap((item, index) => {
+        const other = moving[index]?.id;
+        return item.id && other ? [[item.id, other] as [string, string]] : [];
+      });
     }
     pair.baseline = values[source];
     saved.pairs[key] = pair;
