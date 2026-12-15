@@ -40,6 +40,27 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe('经期游泳顺延', () => {
+  it('游泳标签精确匹配，准备项按自身星期顺延，不自动跟随洗头', async () => {
+    const prep = task({ title: '下班！我是条鱼儿', tags: ['游泳', 'hidden', '当天'], priority: 5,
+      startDate: '2026-10-09T20:40:00+0800', dueDate: '2026-10-09T20:40:00+0800',
+      repeatFlag: 'RRULE:FREQ=WEEKLY;WKST=MO;INTERVAL=1;BYDAY=MO,FR', reminders: ['TRIGGER:PT0S'] });
+    const { api, state } = apiFor([prep]);
+    expect(await postponeSwimmingTasks(api, [prep], today, { ...cycle, periodLength: 7 }, [])).toBe(1);
+    expect(state.get(prep.id)).toEqual({ ...prep, startDate: '2026-10-16T20:40:00+0800', dueDate: '2026-10-16T20:40:00+0800' });
+    for (const other of [{ tags: ['游泳课'] }, { tags: [], content: '游泳' }, { status: -1 }, { status: 2 }]) {
+      expect(swimmingTarget({ ...prep, ...other }, today, cycle, [])).toBeNull();
+    }
+    const removed = apiFor([{ ...prep, tags: ['hidden', '当天'] }]);
+    expect(await postponeSwimmingTasks(removed.api, [prep], today, cycle, [])).toBe(0);
+    expect(removed.write).not.toHaveBeenCalled();
+  });
+  it('只带游泳标签的准备项避开跨日冲突，另带洗头才跟随洗头日', () => {
+    const prep = task({ title: '备好泳镜', tags: ['游泳', 'routine'], startDate: '2026-10-06', dueDate: '2026-10-07' });
+    const wash = { scheduledDate: '2026-10-13', repeatFlag: 'FREQ=DAILY;INTERVAL=2' };
+    expect(swimmingTarget(prep, today, cycle, [], wash)).toBe('2026-10-12');
+    expect(swimmingTarget({ ...prep, tags: ['游泳', '洗头'] }, today, cycle, [], wash)).toBe('2026-10-13');
+    expect(swimmingTarget({ ...prep, tags: ['游泳', 'always-today'] }, today, cycle, [])).toBe('2026-10-12');
+  });
   it('游泳及洗头标签准备项只排非经期洗头日，不移到经期结束的非洗头日', async () => {
     const wash = task({ id: 'wash', title: ' 洗头 ', startDate: '2026-10-05T14:10:00.000+0000', dueDate: '2026-10-05T14:10:00.000+0000',
       repeatFlag: 'FREQ=DAILY;INTERVAL=2', repeatFrom: '1' });
@@ -136,14 +157,14 @@ describe('经期游泳顺延', () => {
   it('后台扫描收集箱与全部清单，只写实际冲突项，出错释放同一把同步锁', async () => {
     const year = new Date().getFullYear();
     const date = `${year}-12-28`;
-    const original = task({ startDate: date, dueDate: date });
+    const original = task({ title: '下班！我是条鱼儿', tags: ['游泳'], startDate: date, dueDate: date });
     let saved = original;
-    data.set(TICKTICK_CONNECTION_KEY, { encryptedToken: encryptTickTickToken('private-token', 'secret') });
+    data.set(TICKTICK_CONNECTION_KEY, { projectId: 'inbox-real', encryptedToken: encryptTickTickToken('private-token', 'secret') });
     data.set(LIFE_SETTINGS_KEY, { cycle: { ...cycle, lastPeriodStart: date } });
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url.endsWith('/project')) return new Response('[]');
       if (url.endsWith('/tag')) return new Response('[]');
-      if (url.endsWith('/filter')) return new Response('[]');
+      if (url.endsWith('/filter') || url.endsWith('/task/completed')) return new Response('[]');
       if (url.endsWith('/inbox/data')) return new Response(JSON.stringify({ tasks: [saved] }));
       if (url.endsWith('/project/inbox-real/task/swim')) return new Response(JSON.stringify(saved));
       if (url.endsWith('/task/swim') && init?.method === 'POST') { saved = { ...saved, ...JSON.parse(String(init.body)) }; return new Response(JSON.stringify(saved)); }
@@ -168,7 +189,7 @@ describe('经期游泳顺延', () => {
   it('断开连接或其他同步持锁时不写任务，不释放别人的锁', async () => {
     vi.stubGlobal('fetch', vi.fn());
     expect(await syncSwimmingSchedule()).toEqual({ updated: 0 });
-    data.set(TICKTICK_CONNECTION_KEY, { encryptedToken: encryptTickTickToken('private-token', 'secret') });
+    data.set(TICKTICK_CONNECTION_KEY, { projectId: 'inbox-real', encryptedToken: encryptTickTickToken('private-token', 'secret') });
     data.set('ticktick:trip-sync:lock', 'other-sync');
     await expect(syncSwimmingSchedule()).rejects.toThrow('正在同步');
     expect(fetch).not.toHaveBeenCalled();

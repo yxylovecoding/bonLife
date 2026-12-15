@@ -507,6 +507,43 @@ describe('城市待办日期', () => {
     repeatFlag: 'RRULE:FREQ=DAILY;INTERVAL=2', repeatFrom: '0', reminders: ['TRIGGER:PT0S'] });
   const washing = () => task('wash', { title: '洗头', priority: 5, tags: ['hidden'],
     dueDate: '2026-11-04T22:00:00+0800', repeatFlag: 'RRULE:FREQ=DAILY;INTERVAL=2' });
+  it.each(['hourly', 'full'] as const)('%s 游泳标签约束最终地点提案，跳过经期周五和异地周一，反复执行不拉回', async scope => {
+    m.data.set('calendar-tags', { tagMap: { [day]: 'home', '2026-11-06': 'school', '2026-11-09': 'home', '2026-11-13': 'school' } });
+    m.data.set('bonlife:settings:v1', { cycle: { lastPeriodStart: '2026-11-06', cycleLength: 28, periodLength: 2, automatic: false } });
+    const prep = { ...swimmingPrep(), title: '下班！我是条鱼儿', tags: ['游泳', '北京', '居', '当天', 'hidden'],
+      repeatFlag: 'RRULE:FREQ=WEEKLY;WKST=MO;INTERVAL=1;BYDAY=MO,FR' };
+    m.tasks = [structuredClone(prep)];
+    const run = await runRuleReplan({ scope });
+    expect(status(run, 'swimming')).toMatchObject({ status: 'success', matched: 1 });
+    expect(m.tasks[0]).toEqual({ ...prep, startDate: '2026-11-13T21:00:00+0800', dueDate: '2026-11-13T21:15:00+0800' });
+    await runRuleReplan({ scope });
+    expect(m.write).toHaveBeenCalledOnce();
+  });
+  it.each(['hourly', 'full'] as const)('%s 没有游泳字样的双标签准备项同时满足洗头日与经期限制', async scope => {
+    m.data.set('calendar-tags', { tagMap: { [day]: 'home', '2026-11-06': 'school', '2026-11-08': 'school' } });
+    m.data.set('bonlife:settings:v1', { cycle: { lastPeriodStart: '2026-11-06', cycleLength: 28, periodLength: 2, automatic: false } });
+    m.tasks = [{ ...swimmingPrep(), title: '带上泳镜', tags: [...swimmingPrep().tags!, '游泳'] }, washing()];
+    await runRuleReplan({ scope });
+    expect(m.tasks[0].startDate).toBe('2026-11-08T21:00:00+0800');
+  });
+  it('经期缓存失效时即使固定今日先执行也保留游泳准备原日期，不影响其他待办', async () => {
+    m.data.set('bonlife:outlook-connection:v1', { id: 'new' });
+    const dueDate = '2026-11-15T00:00:00+0800';
+    m.tasks = [task('装备', { tags: ['always-today', '游泳'], dueDate }), task('其他', { tags: ['always-today'], dueDate })];
+    const result = await runRuleReplan({ scope: 'hourly' });
+    expect(status(result, 'swimming').status).toBe('failed');
+    expect(m.tasks.map(t => t.dueDate)).toEqual([dueDate, `${day}T00:00:00+0800`]);
+  });
+  it.each(['full', 'hourly', 'visibility'] as const)('%s 游泳标签独立保护当天完成和放弃的系列', async scope => {
+    m.data.set('bonlife:settings:v1', { cycle: { lastPeriodStart: day, cycleLength: 28, periodLength: 2, automatic: false } });
+    const prep = (id: string) => task(id, { priority: 5, tags: ['游泳'], repeatFlag: 'RRULE:FREQ=DAILY' });
+    m.tasks = [prep('完成'), prep('放弃'), prep('待办')];
+    const completedTime = `${day}T09:00:00+0800`;
+    m.history = [{ ...m.tasks[0], status: 2, completedTime }];
+    m.abandoned = [{ ...m.tasks[1], status: -1, completedTime }];
+    await runRuleReplan({ scope, ...(scope === 'visibility' ? { specialty: 'swimming' as const } : {}) });
+    expect(m.tasks.map(t => t.dueDate?.slice(0, 10))).toEqual([day, day, '2026-11-05']);
+  });
   it.each(['full', 'hourly'] as const)('%s 游泳准备同时符合北京、居、洗头周期，跨年且重复运行不拉回', async scope => {
     const original = swimmingPrep(); m.tasks = [structuredClone(original), washing()];
     const result = await runRuleReplan({ scope });

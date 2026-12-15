@@ -2,12 +2,11 @@ import { kv } from './_accountKv.js';
 import { DEFAULT_CYCLE, type CycleSettings } from '../src/utils/bonLife.js';
 import { afterMenstrualPeriod, cycleDay } from '../src/utils/lifeCycle.js';
 import { isCalendarDate } from '../src/utils/outlookCalendar.js';
-import { isHairWashTitle, swimmingHairWashDates, type HairWashSchedule } from '../src/utils/lifeSwimming.js';
+import { hairWashDates, isHairWashTitle, type HairWashSchedule } from '../src/utils/lifeSwimming.js';
 import { isTrainingTitle } from '../src/utils/lifeTraining.js';
 import { LIFE_CONNECTION_KEY, LIFE_SETTINGS_KEY, readPeriodDays, syncLifePeriods, type LifeConnection } from './_bonLife.js';
-import { acquireTickTickLock, releaseTickTickLock } from './_ticktickLock.js';
-import { decryptTickTickToken, isAlwaysTodayTask, readAllTickTickTasks, routineRecurrence, shiftTickTickDate, TICKTICK_CONNECTION_KEY,
-  TickTickOpenApiClient, type TickTickApi, type TickTickConnection, type TickTickTask } from './_ticktickTrips.js';
+import { fixedRepeatWeekdays, isAlwaysTodayTask, routineRecurrence, shiftTickTickDate, type TickTickApi, type TickTickTask } from './_ticktickTrips.js';
+import { taskLocationAllowed, taskLocationUnavailable } from './_ticktickLocation.js';
 
 const DAY = 86_400_000;
 const shanghaiToday = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
@@ -29,8 +28,12 @@ export async function readSwimmingCycle(years: number[]) {
   return { cycle: settings?.cycle ?? DEFAULT_CYCLE, periods: [...new Set(periods.flat())].sort() };
 }
 
+export const hasSwimmingTag = (task: TickTickTask) => task.tags?.some(tag => tag.normalize('NFKC').trim() === '游泳') ?? false;
+export const avoidsSwimmingPeriod = (task: TickTickTask) => hasSwimmingTag(task) || task.title.includes('游泳');
+
 function pendingSwim(task: TickTickTask) {
-  return task.title.includes('游泳') && !isAlwaysTodayTask(task) && (task.status ?? 0) === 0 && !task.completedTime;
+  return (hasSwimmingTag(task) || (task.title.includes('游泳') && !isAlwaysTodayTask(task)))
+    && (task.status ?? 0) === 0 && !task.completedTime;
 }
 
 export function readHairWashSchedule(tasks: TickTickTask[]): HairWashSchedule | null {
@@ -44,11 +47,18 @@ export function readHairWashSchedule(tasks: TickTickTask[]): HairWashSchedule | 
 }
 
 export function followsSwimmingHairWash(task: TickTickTask) {
-  return task.title.includes('游泳') && (isTrainingTitle(task.title) || /^游泳(?:\s*[-—–:：]|\s*$)/.test(task.title.trim())
-    || (task.tags ?? []).some(tag => isHairWashTitle(tag)));
+  return (task.title.includes('游泳') && (isTrainingTitle(task.title) || /^游泳(?:\s*[-—–:：]|\s*$)/.test(task.title.trim())))
+    || (avoidsSwimmingPeriod(task) && task.tags?.some(isHairWashTitle) === true);
 }
 
-export function swimmingTarget(task: TickTickTask, today: string, cycle: CycleSettings, periods: string[], hairWash?: HairWashSchedule | null) {
+interface SwimmingOptions {
+  calendarState?: unknown;
+  periodOnly?: boolean;
+  deferred?: Set<string>;
+}
+
+export function swimmingTarget(task: TickTickTask, today: string, cycle: CycleSettings, periods: string[], hairWash?: HairWashSchedule | null,
+  options: SwimmingOptions = {}) {
   if (!pendingSwim(task)) return null;
   const start = swimmingTaskDate(task.startDate || task.dueDate, task.timeZone);
   if (!start) return null;
@@ -57,36 +67,55 @@ export function swimmingTarget(task: TickTickTask, today: string, cycle: CycleSe
   // Overdue tasks are still pending today; never move an old task to another past date.
   let target = start < today ? today : start;
   if (duration > 90) throw new Error('游泳待办跨度过长，请检查日期');
-  if (followsSwimmingHairWash(task)) {
-    const next = swimmingHairWashDates(hairWash, target, addDays(target, 730), cycle, periods, duration)[0];
-    return next && next !== start ? next : null;
-  }
-  for (let attempt = 0; attempt < 90; attempt++) {
-    let conflict: string | null = null;
+  const conflict = (day: string) => {
     for (let offset = 0; offset <= duration; offset++) {
-      const date = addDays(target, offset);
-      if (cycleDay(date, cycle, periods)?.phase === 'menstrual') { conflict = date; break; }
+      const date = addDays(day, offset);
+      if (cycleDay(date, cycle, periods)?.phase === 'menstrual') return date;
     }
-    if (!conflict) return target === start || (start < today && target === today) ? null : target;
-    target = afterMenstrualPeriod(conflict, cycle, periods);
+    return null;
+  };
+  const wash = followsSwimmingHairWash(task);
+  const firstConflict = conflict(target);
+  if (!firstConflict && (!wash || options.periodOnly)) return null;
+  const through = addDays(target, 730);
+  if (firstConflict) target = afterMenstrualPeriod(firstConflict, cycle, periods);
+  const weekdays = hasSwimmingTag(task) ? fixedRepeatWeekdays(task.repeatFlag) : null;
+  const washDays = wash ? new Set(hairWashDates(hairWash, target, through)) : null;
+  const defer = () => { options.deferred?.add(task.id); return null; };
+  for (; target <= through; target = addDays(target, 1)) {
+    if (washDays && !washDays.has(target)) continue;
+    if (weekdays && !weekdays.includes(new Date(target).getUTCDay())) continue;
+    if (options.calendarState) {
+      let allowed = true;
+      for (let offset = 0; offset <= duration; offset++) {
+        const day = addDays(target, offset);
+        if (taskLocationUnavailable(task, options.calendarState, day)) return defer();
+        if (!taskLocationAllowed(task, options.calendarState, day)) { allowed = false; break; }
+      }
+      if (!allowed) continue;
+    }
+    if (conflict(target)) continue;
+    return target === start ? null : target;
   }
-  throw new Error('游泳待办无法避开经期，请检查日期');
+  return defer();
 }
 
-export async function postponeSwimmingTasks(api: TickTickApi, tasks: TickTickTask[], today: string, cycle: CycleSettings, periods: string[]) {
+export async function postponeSwimmingTasks(api: TickTickApi, tasks: TickTickTask[], today: string, cycle: CycleSettings, periods: string[],
+  options: SwimmingOptions & { include?: (task: TickTickTask) => boolean } = {}) {
   let updated = 0;
-  const hairWash = readHairWashSchedule(tasks);
-  for (const candidate of tasks.filter(pendingSwim)) {
-    if (!swimmingTarget(candidate, today, cycle, periods, hairWash)) continue;
+  const candidates = tasks.filter(task => pendingSwim(task) && (!options.include || options.include(task)));
+  const hairWash = candidates.some(followsSwimmingHairWash) ? readHairWashSchedule(tasks) : null;
+  for (const candidate of candidates) {
+    if (!swimmingTarget(candidate, today, cycle, periods, hairWash, options)) continue;
     // Re-read immediately before writing so a just-completed or edited task is respected.
     const task = await api.getTask(candidate.projectId, candidate.id);
     if (!task || task.id !== candidate.id || task.projectId !== candidate.projectId) throw new Error('游泳待办读取失败');
     // Confirm the anchor again before writing: washing dates can move when the
     // completion-based recurring task is completed on another device.
-    const anchorTask = tasks.find(task => isHairWashTitle(task.title) && (task.status ?? 0) === 0 && !task.completedTime);
+    const anchorTask = followsSwimmingHairWash(task) && tasks.find(task => isHairWashTitle(task.title) && (task.status ?? 0) === 0 && !task.completedTime);
     const latestWash = anchorTask ? await api.getTask(anchorTask.projectId, anchorTask.id) : null;
     if (anchorTask && (!latestWash || latestWash.id !== anchorTask.id || latestWash.projectId !== anchorTask.projectId)) throw new Error('洗头待办读取失败');
-    const target = swimmingTarget(task, today, cycle, periods, latestWash ? readHairWashSchedule([latestWash]) : hairWash);
+    const target = swimmingTarget(task, today, cycle, periods, latestWash ? readHairWashSchedule([latestWash]) : hairWash, options);
     if (!target) continue;
     const anchor = swimmingTaskDate(task.startDate || task.dueDate, task.timeZone)!;
     const shift = (date: string | undefined) => shiftTickTickDate(date, anchor, target);
@@ -125,7 +154,7 @@ export async function syncSwimmingSchedule(options: { lockHeld?: boolean; refres
     .catch(error => { throw new Error('TickTick 游泳待办顺延失败，请重新同步', { cause: error }); });
   if (result.busy) throw new Error('TickTick 正在同步，游泳待办稍后重试');
   const rule = result.rules?.results.find(item => item.id === 'swimming');
-  if (rule && rule.status !== 'success') throw new Error('TickTick 游泳待办顺延失败，请查看规则前序与执行状态');
+  if (rule && (rule.status !== 'success' || rule.deferred)) throw new Error('TickTick 游泳待办顺延失败，请查看规则前序与执行状态');
   return { updated: result.updated ?? 0 };
 }
 

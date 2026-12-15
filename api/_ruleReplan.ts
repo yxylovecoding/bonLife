@@ -25,7 +25,7 @@ import { availabilityProfile } from './_dailyAvailability.js';
 import { DAILY_PLAN_KEY, DAILY_PLAN_SETTINGS_KEY, dailyBudget, refreshDailyHistory, planTickTickDay, type DailyPlanState } from './_ticktickDailyPlan.js';
 import { syncExerciseSchedule, isExerciseTask } from './_ticktickExercise.js';
 import { syncLaundrySchedule, isLaundryTask } from './_ticktickLaundry.js';
-import { postponeSwimmingTasks, readHairWashSchedule, readSwimmingCycle } from './_lifeSwimming.js';
+import { avoidsSwimmingPeriod, hasSwimmingTag, postponeSwimmingTasks, readHairWashSchedule, readSwimmingCycle } from './_lifeSwimming.js';
 import { syncPeriodPredictionTask } from './_ticktickPeriodPrediction.js';
 import { isRainReminder, isRainReminderOnDay, planRainReminder } from './_ticktickRainReminder.js';
 import { syncLaundryOutlook } from './_outlookLaundry.js';
@@ -135,7 +135,8 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
       // Only a failure to resolve that grid invalidates location evidence.
       try { calendarState = await readBonCalSchedulingState(calendarState, configState, today, bonCalInput); } catch { locationError = true; }
       if (locationTags !== undefined) calendarState = { ...calendarState, locationTags };
-      const maintainsDates = options.scope !== 'visibility' || ['daily', 'all', 'night'].includes(options.visibilityKind ?? '');
+      const maintainsDates = options.scope !== 'visibility' || ['daily', 'all', 'night'].includes(options.visibilityKind ?? '')
+        || (options.specialty === 'swimming' && tasks.some(task => pending(task) && hasSwimmingTag(task)));
       const runsRainReminder = options.scope !== 'visibility' && !options.specialty && !config.removed?.includes('rain-reminder');
       const abandonment = maintainsDates ? await schedulingStage('completion-history', true, async () => {
         // The rain target may have no open tasks after its last reminder was
@@ -401,7 +402,7 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
           const anchors = values.filter(t => pending(t) && t.title.normalize('NFKC').trim() === '洗头');
           if (followers.length && anchors.length > 1) throw new Error('存在多个洗头来源');
           const held = new Set(followers.filter(task => locationUnavailable() && (needsLocation(task) || anchors.some(needsLocation))
-            || periodError && task.title.includes('游泳')).map(t => t.id));
+            || periodError && avoidsSwimmingPeriod(task)).map(t => t.id));
           draft.protect('hair-follow', held);
           const sourceRule = anchors[0] && draft.dateOwner(anchors[0].id);
           if (sourceRule) draft.requireRule(sourceRule, followers.map(t => t.id));
@@ -443,7 +444,13 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
         plan('vehicle-pickup', async () => {}, { history: true,
           location: [...tasks, ...state.history].some(t => (isElectricVehiclePickup(t) || t.title === '电动车充电') && needsLocation(t)) });
       }
-      if (!sleeping && (options.scope === 'full' || options.specialty === 'swimming' || ['night', 'all'].includes(options.visibilityKind ?? ''))) {
+      const fullSwimming = !sleeping && (options.scope === 'full' || options.specialty === 'swimming' || ['night', 'all'].includes(options.visibilityKind ?? ''));
+      const taggedSwimming = (task: TickTickTask) => pending(task) && hasSwimmingTag(task) && !excluded.has(task.id)
+        && !abandonedToday.has(task.id) && (fullSwimming || (options.scope === 'hourly' && !sleeping) || isAlwaysTodayTask(task));
+      const year = Number(today.slice(0, 4));
+      let swimmingCycle: ReturnType<typeof readSwimmingCycle> | undefined;
+      const getSwimmingCycle = () => swimmingCycle ??= readSwimmingCycle([year, year + 1, year + 2]);
+      if (fullSwimming) {
         if (!options.specialty) for (const id of (options.scope === 'full' ? ['exercise', 'exercise-rollover'] : ['exercise-rollover']) as SchedulingRuleId[]) plan(id, async branch => {
           if (periodError) throw new Error('经期来源暂不可用');
           const result = await syncExerciseSchedule(branch.api, { connectionId, tasks: draft.values(), calendarState,
@@ -453,11 +460,15 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
           branch.claimDates(result.managedTaskIds);
           if (id === 'exercise') trainingDates = result.fixedDates;
         }, { history: true, location: tasks.some(t => isExerciseTask(t) && needsLocation(t)) });
+      }
+      if (fullSwimming || (maintainsDates && tasks.some(taggedSwimming))) {
         plan('swimming', async branch => {
           if (periodError) throw new Error('经期来源暂不可用');
-          const { cycle, periods } = await readSwimmingCycle([Number(today.slice(0, 4)), Number(today.slice(0, 4)) + 1]);
-          await postponeSwimmingTasks(branch.api, draft.values(), today, cycle, periods);
-        }, { history: true, location: tasks.some(t => t.title.includes('游泳') && needsLocation(t)) });
+          const { cycle, periods } = await getSwimmingCycle();
+          // Tagged tasks must also check the final proposals from other rules.
+          if (fullSwimming) await postponeSwimmingTasks(branch.api, draft.values(), today, cycle, periods,
+            { include: task => !hasSwimmingTag(task) });
+        }, { history: true, location: tasks.some(t => pending(t) && avoidsSwimmingPeriod(t) && needsLocation(t)) });
       }
       // Outlook writers consume final, confirmed task dates. They are deferred
       // effects of their rule nodes, never interleaved with date proposals.
@@ -482,7 +493,8 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
         // A failed higher rule still owns its applicable field. Lower proposals
         // cannot silently stand in for an unavailable result.
         const candidates = draft.values().filter(pending);
-        const applies = (task: TickTickTask) => id === 'exercise' || id === 'exercise-rollover' || id === 'swimming' ? isExerciseTask(task)
+        const applies = (task: TickTickTask) => id === 'exercise' || id === 'exercise-rollover' ? isExerciseTask(task)
+          : id === 'swimming' ? taggedSwimming(task) || (fullSwimming && avoidsSwimmingPeriod(task))
           : id === 'eye-drops' ? isEyeDrops(task)
           : id === 'vehicle-pickup' ? isElectricVehiclePickup(task) || task.title === '电动车充电'
           : id === 'moving-date' || id === 'template-content' ? Boolean(task.parentId) || task.title.includes('搬家-')
@@ -556,11 +568,11 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
             if (!visibility.locations) throw new RuleDeferredError('boncal 地点未确认，保留原安排');
             const schedule = readHairWashSchedule(draft.values());
             const swimEnabled = !config.removed?.includes('swimming');
-            const needsSwimming = swimEnabled && followers.some(t => t.title.includes('游泳'));
+            const needsSwimming = swimEnabled && followers.some(avoidsSwimmingPeriod);
             if (needsSwimming && periodError) throw new Error('经期来源暂不可用');
-            const swimming = needsSwimming ? await readSwimmingCycle([Number(today.slice(0, 4)), Number(today.slice(0, 4)) + 1, Number(today.slice(0, 4)) + 2]) : undefined;
+            const swimming = needsSwimming ? await getSwimmingCycle() : undefined;
             for (const task of followers) {
-              for (const id of ['hair-follow', ...(task.title.includes('游泳') && swimEnabled ? ['swimming'] : [])] as SchedulingRuleId[]) {
+              for (const id of ['hair-follow', ...(avoidsSwimmingPeriod(task) && swimEnabled ? ['swimming'] : [])] as SchedulingRuleId[]) {
                 const result = run.results.find(r => r.id === id);
                 if (handlers[id] && result?.status !== 'success') throw new Error('洗头或游泳日期来源未确认');
               }
@@ -569,7 +581,7 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
               if (routineRecurrence(task.repeatFlag) === 'unknown') continue;
               const original = tasks.find(t => t.id === task.id);
               const from = [today, routineTaskDate(task), original && routineTaskDate(original)].filter((d): d is string => Boolean(d)).sort().at(-1)!;
-              const date = hairWashLocationDate(task, schedule, from, calendarState, task.title.includes('游泳') ? swimming : undefined);
+              const date = hairWashLocationDate(task, schedule, from, calendarState, avoidsSwimmingPeriod(task) ? swimming : undefined);
               if (!date) throw new Error('洗头与地点没有可确认的共同日期');
               await branch.api.updateTask(task.id, routineTaskPayload(task, date));
             }
@@ -627,6 +639,40 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
           Object.assign(vehicleResult, branch.accept());
         } catch (error) {
           branch.reject(); vehicleResult.status = 'failed'; vehicleResult.reason = schedulingRuleFailureReason(error); propagate();
+        }
+      }
+      // A location, recurrence or always-today proposal can land inside a
+      // period even if the saved date was safe. Resolve before visibility and Outlook.
+      const swimResult = run.results.find(r => r.id === 'swimming');
+      if (swimResult && handlers.swimming) {
+        const values = draft.values();
+        const completedToday = matchCompletedOccurrences(tasks, state.history.filter(record =>
+          calendarDateInTimeZone(record.completedTime, 'Asia/Shanghai') === today));
+        const tagged = values.filter(taggedSwimming);
+        const protectedIds = new Set(tagged.filter(completedToday).map(t => t.id));
+        draft.preserveFields(protectedIds, 'date');
+        const ids = new Set(tagged.filter(t => !protectedIds.has(t.id)).map(t => t.id));
+        draft.requireRule('swimming', ids);
+        if (ids.size && allowed('swimming')) {
+          const branch = draft.branch('swimming', new Set(config.order.filter(allowed)));
+          try {
+            const { cycle, periods } = await getSwimmingCycle();
+            const deferred = new Set<string>();
+            await postponeSwimmingTasks(branch.api, values, today, cycle, periods, {
+              calendarState, periodOnly: !fullSwimming, deferred, include: task => ids.has(task.id),
+            });
+            const changes = branch.accept();
+            swimResult.matched += ids.size;
+            swimResult.conflicts = [...swimResult.conflicts ?? [], ...changes.conflicts];
+            if (deferred.size) {
+              draft.preserveFields(deferred, 'date');
+              swimResult.deferred = deferred.size;
+              swimResult.reason = '游泳可用日期未确认，保留原安排';
+              propagate();
+            }
+          } catch (error) {
+            branch.reject(); swimResult.status = 'failed'; swimResult.reason = schedulingRuleFailureReason(error); propagate();
+          }
         }
       }
       const refreshedVisibility = new Set(visibilityRules.filter(id => run.results.find(r => r.id === id)?.status === 'success'));
