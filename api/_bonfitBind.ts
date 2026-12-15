@@ -81,7 +81,12 @@ export function canonicalWxUin(value: string): string | null {
   return uin.toString();
 }
 
-export function bindCodeKey(code: string) {
+// 小工具码与小助理码分开存放，目标微信由服务端确定，不能通过表单传入。
+export function bindCodeKey(code: string, miniToolUin?: string) {
+  if (miniToolUin !== undefined) {
+    if (!canonicalWxUin(miniToolUin)) throw new Error('目标微信无效');
+    return 'auth:mt-bind-code:v1:' + createHash('sha256').update(miniToolUin + ':' + code).digest('hex');
+  }
   return `auth:bind-code:v1:${createHash('sha256').update(code).digest('hex')}`;
 }
 
@@ -99,23 +104,23 @@ function resultCode(value: unknown): number {
   return code;
 }
 
-export async function issueBindCode(bonAccountId: string, now = Date.now()) {
+export async function issueBindCode(bonAccountId: string, now = Date.now(), miniToolUin?: string) {
   if (!isBonAccountId(bonAccountId)) throw new Error('绑定账号无效');
   const expiresAt = now + BIND_CODE_TTL_SECONDS * 1000;
   for (let attempt = 0; attempt < 2; attempt++) {
     const code = randomBytes(16).toString('hex');
-    const saved = await kv.set(bindCodeKey(code), { bonAccountId, expiresAt } satisfies BindCodeRecord, { nx: true, ex: BIND_CODE_TTL_SECONDS });
+    const saved = await kv.set(bindCodeKey(code, miniToolUin), { bonAccountId, expiresAt } satisfies BindCodeRecord, { nx: true, ex: BIND_CODE_TTL_SECONDS });
     if (saved) return { code, expiresAt: new Date(expiresAt).toISOString() };
   }
   throw new Error('绑定码冲突');
 }
 
-async function readCode(code: string, now: number): Promise<BindCodeRecord | null> {
+async function readCode(code: string, now: number, miniToolUin?: string): Promise<BindCodeRecord | null> {
   if (!/^[a-f0-9]{32}$/.test(code)) return null;
-  const record = await kv.get<BindCodeRecord>(bindCodeKey(code));
+  const record = await kv.get<BindCodeRecord>(bindCodeKey(code, miniToolUin));
   if (!record || !isBonAccountId(record.bonAccountId) || !Number.isFinite(record.expiresAt)) return null;
   if (record.expiresAt <= now) {
-    await kv.del(bindCodeKey(code));
+    await kv.del(bindCodeKey(code, miniToolUin));
     return null;
   }
   return record;
@@ -125,11 +130,12 @@ export async function bindCodeAccount(code: string, now = Date.now()): Promise<s
   return (await readCode(code, now))?.bonAccountId ?? null;
 }
 
-export async function consumeBindCode(wxUin: string, code: string, now = Date.now()): Promise<'bound' | 'invalid' | 'conflict'> {
+export async function consumeBindCode(wxUin: string, code: string, now = Date.now(), scope: 'agent' | 'minitool' = 'agent'): Promise<'bound' | 'invalid' | 'conflict'> {
   const uin = canonicalWxUin(wxUin);
   if (!uin) return 'invalid';
+  const miniToolUin = scope === 'minitool' ? uin : undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
-    const record = await readCode(code, now);
+    const record = await readCode(code, now, miniToolUin);
     if (!record) return 'invalid';
     const current = await kv.get<WxBinding>(wxBindKey(uin));
     const previous = current && isBonAccountId(current.bonAccountId) ? current.bonAccountId : '';
@@ -138,7 +144,7 @@ export async function consumeBindCode(wxUin: string, code: string, now = Date.no
       boundAt: new Date(now).toISOString(), revokedAt: null,
     };
     const outcome = resultCode(await kv.eval(CONSUME_BONFIT_BIND, [
-      bindCodeKey(code), wxBindKey(uin), accountBindKey(record.bonAccountId),
+      bindCodeKey(code, miniToolUin), wxBindKey(uin), accountBindKey(record.bonAccountId),
       accountBindKey(previous || record.bonAccountId),
     ], [String(now), record.bonAccountId, JSON.stringify(binding), uin, binding.bindingId, previous]));
     if (outcome === 3) continue;

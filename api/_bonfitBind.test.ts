@@ -290,7 +290,44 @@ describe('BonFit 运动记录', () => {
     return { readEntry, entriesKey, mirror: LIFE_TRAINING_ENTRIES_KEY, runAccountRequest, authorizeAccountScope, kv };
   }
 
-  it('独立只读密钥限指定微信，不能建游客、绑定、预览或读取备注', async () => {
+  it('小工具码限指定微信、用途和有效期，只绑定一次且不允许覆盖', async () => {
+    const api = await load();
+    const { signBonfitIdentity } = await import('./_bonfitAgentAuth.js');
+    const reader = 'bfro1_' + randomBytes(32).toString('hex');
+    vi.stubEnv('BONFIT_READONLY_SECRET', reader);
+    vi.stubEnv('BONFIT_READONLY_WX_UIN', uinA);
+    const { user, cookie } = await seed(api.kv);
+    const issue = (extra = {}, session = cookie) => call(api.bind, request('POST', { action: 'issue-minitool', ...extra }, { cookie: session }));
+    const send = (code: string, extra = {}, uin = uinA) => {
+      const body = { action: 'bind-minitool', code, ...extra };
+      const token = signBonfitIdentity(reader, uin, body, Math.floor(Date.now() / 1000))!;
+      return call(api.agent, request('POST', body, { 'x-bonfit-identity': token }));
+    };
+    expect((await issue({}, '')).status).toBe(401);
+    expect((await issue({ wx_uin: uinB })).status).toBe(400);
+    const issued = await issue();
+    expect(issued.status).toBe(200);
+    const { code } = issued.body as { code: string };
+    expect(code).toMatch(/^[a-f0-9]{32}$/);
+    expect(await api.consumeBindCode(uinA, code)).toBe('invalid');
+    expect((await send((await api.issueBindCode(user.accountId)).code)).status).toBe(400);
+    expect((await send(code, {}, uinB)).status).toBe(401);
+    expect((await send(code, { wx_uin: uinB })).status).toBe(403);
+    vi.stubEnv('BONFIT_READONLY_WX_UIN', uinB);
+    expect((await send(code, {}, uinB)).status).toBe(400);
+    vi.stubEnv('BONFIT_READONLY_WX_UIN', uinA);
+    const expired = await api.issueBindCode(user.accountId, Date.now() - 610000, uinA);
+    expect((await send(expired.code)).status).toBe(400);
+    expect(await api.kv.get(api.wxBindKey(uinA))).toBeNull();
+    expect((await send(code)).body).toEqual({ bound: true });
+    expect((await send(code)).status).toBe(400);
+    const other = await api.issueBindCode(account('other').accountId, Date.now(), uinA);
+    expect((await send(other.code)).status).toBe(409);
+    expect(await api.kv.get(api.wxBindKey(uinA))).toMatchObject({ status: 'active', bonAccountId: user.accountId });
+    expect(await api.kv.get(api.wxBindKey(uinB))).toBeNull();
+  });
+
+  it('独立只读密钥限指定微信，不能建游客、消费通用码、预览或读取备注', async () => {
     const api = await load();
     const { signBonfitIdentity } = await import('./_bonfitAgentAuth.js');
     const reader = 'bfro1_' + randomBytes(32).toString('hex');
@@ -304,7 +341,7 @@ describe('BonFit 运动记录', () => {
     expect((await send('connection-status')).status).toBe(401);
     vi.stubEnv('BONFIT_READONLY_WX_UIN', uinA);
     expect((await send('connection-status', {}, uinB)).status).toBe(401);
-    expect((await send('connection-status')).body).toEqual({ connected: false });
+    expect((await send('connection-status')).body).toEqual({ connected: false, canBind: true });
     const dates = { start_date: '2026-12-01', end_date: '2026-12-31' };
     expect((await send('query-bonfit', dates)).status).toBe(403);
     expect((await send('list-bonfit-library')).status).toBe(403);
@@ -314,7 +351,7 @@ describe('BonFit 运动记录', () => {
     expect((await send('consume-bind', { code })).status).toBe(403);
     expect(await api.consumeBindCode(uinA, code)).toBe('bound');
     await writeTraining(user.accountId);
-    expect((await send('connection-status')).body).toEqual({ connected: true });
+    expect((await send('connection-status')).body).toEqual({ connected: true, canBind: false });
     const query = await send('query-bonfit', dates);
     expect(query.status).toBe(200);
     expect(query.body).toMatchObject({ count: 1, days: [{ projects: [{ name: '游泳' }] }] });

@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authenticateBonfitAgent } from './_bonfitAgentAuth.js';
-import { canonicalWxUin, revokeSelfBinding } from './_bonfitBind.js';
+import { canonicalWxUin, consumeBindCode, revokeSelfBinding } from './_bonfitBind.js';
 import { adoptBindCode, connectHosted, connectLogin, connectionStatus } from './_bonfitConnect.js';
 import { cancelBonfitPreview, commitBonfitDay, listBonfitLibrary, previewBonfitDay, previewBonfitGender, previewBonfitPlan, previewBonfitProject, previewBonfitRecord, queryBonfit, type BonfitProjectChange, type BonfitResult } from './_bonfitTraining.js';
 
@@ -142,15 +142,21 @@ function validChanges(value: unknown): value is BonfitProjectChange[] {
   });
 }
 
-// 独立只读签名只能访问既有绑定。任何新增的 PA 动作都不会自动获得授权。
-async function handleReadOnly(req: VercelRequest, res: VercelResponse, uin: string) {
+// 仅允许使用网页专用码首次绑定，不能替换现有绑定、创建游客或写运动记录。
+async function handleMiniTool(req: VercelRequest, res: VercelResponse, uin: string) {
   const body = jsonBody(req);
   if (!body) return res.status(400).json({ error: '请求格式无效' });
   const fields = Object.keys(body).sort().join(',');
   try {
     if (fields === 'action' && body.action === 'connection-status') {
       const { connected } = await connectionStatus(uin);
-      return res.status(200).json({ connected });
+      return res.status(200).json({ connected, canBind: !connected });
+    }
+    if (fields === 'action,code' && body.action === 'bind-minitool' && typeof body.code === 'string') {
+      const result = await consumeBindCode(uin, body.code, Date.now(), 'minitool');
+      if (result === 'conflict') return res.status(409).json({ error: '当前微信已绑定，请刷新' });
+      if (result !== 'bound') return res.status(400).json({ error: '请重新生成小工具绑定码' });
+      return res.status(200).json({ bound: true });
     }
     if (fields === 'action' && body.action === 'list-bonfit-library') {
       const result = await listBonfitLibrary(uin, true);
@@ -177,6 +183,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const caller = await authenticateBonfitAgent(req);
   if (caller.status === 'unconfigured') return res.status(401).json({ error: '服务身份未配置' });
   if (caller.status !== 'ok') return res.status(401).json({ error: '服务身份无效' });
-  if (caller.readOnly) return handleReadOnly(req, res, caller.wxUin);
+  if (caller.readOnly) return handleMiniTool(req, res, caller.wxUin);
   return handleBonfitAgent(req, res, caller.wxUin);
 }

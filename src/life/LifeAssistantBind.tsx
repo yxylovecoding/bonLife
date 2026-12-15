@@ -13,14 +13,14 @@ export function bindCodeMinutes(expiresAt: string, now = Date.now()): number {
 export function bindCodeStatus(code: string, expiresAt: string, now = Date.now()): string {
   const minutes = bindCodeMinutes(expiresAt, now);
   const timing = minutes > 0 ? `${minutes} 分钟内有效，只能使用一次` : '绑定码已过期，请重新生成';
-  return `${timing}。对小助理说：绑定 BonFit，后面跟上绑定码 ${code}。绑定后使用正式账号的数据，游客记录不会自动带过去。`;
+  return `${timing}。打开微信里的 BonFit 小工具，点「连接账号」，粘贴 ${code} 后确认绑定。请勿把码发到聊天里。`;
 }
 
 export async function requestBindCode(fetchImpl: typeof accountFetch = accountFetch): Promise<{ code: string; expiresAt: string }> {
   const response = await fetchImpl('/api/bonfit-bind', {
     method: 'POST', cache: 'no-store',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'issue' }),
+    body: JSON.stringify({ action: 'issue-minitool' }),
   });
   const body = await response.json().catch((error: unknown) => {
     if (error instanceof SyntaxError) return null;
@@ -39,9 +39,18 @@ export default function LifeAssistantBind() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [issued, setIssued] = useState<{ code: string; expiresAt: string } | null>(null);
+  const [copyLabel, setCopyLabel] = useState('复制绑定码');
+  async function copyCode() {
+    if (!issued || !bindCodeMinutes(issued.expiresAt)) { setCopyLabel('请重新生成绑定码'); return; }
+    try {
+      await navigator.clipboard.writeText(issued.code);
+      setCopyLabel('已复制');
+    } catch { setCopyLabel('请长按或选中绑定码复制'); }
+  }
   async function issue() {
     if (busy) return;
-    setBusy(true); setError('');
+    setBusy(true);
+    setCopyLabel('复制绑定码'); setError('');
     try { setIssued(await requestBindCode()); }
     catch (cause) {
       setIssued(null);
@@ -50,11 +59,12 @@ export default function LifeAssistantBind() {
   }
   const status = issued ? bindCodeStatus(issued.code, issued.expiresAt) : '';
   const codeAt = issued ? status.indexOf(issued.code) : -1;
-  return <section className="life-assistant-bind" aria-label="连接小助理">
+  return <section className="life-assistant-bind" aria-label="连接微信 BonFit 小工具">
     <button type="button" disabled={busy} onClick={() => void issue()}>{busy ? '生成中…' : issued ? '重新生成绑定码' : '生成绑定码'}</button>
     {issued && codeAt >= 0
       ? <p role="status">{status.slice(0, codeAt)}<code>{issued.code}</code>{status.slice(codeAt + issued.code.length)}</p>
-      : <p>登录后可生成一个 10 分钟、一次性的绑定码，发给小助理完成绑定。密码只留在这个网页。</p>}
+      : <p>生成 10 分钟内有效的一次性绑定码，在微信 BonFit 小工具里使用。运动记录仅供查看。</p>}
+    {issued && <button type="button" disabled={busy} onClick={() => void copyCode()}>{copyLabel}</button>}
     {error && <p role="alert" className="life-error">{error}</p>}
   </section>;
 }
