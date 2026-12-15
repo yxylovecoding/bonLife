@@ -86,6 +86,23 @@ it.each(['missing', 'read-failed'])('已关联项缺失或读取失败时不据�
   expect(s.api.createTask).not.toHaveBeenCalled(); expect(s.state.taskIds.stage).toBe('old-stage');
 });
 
+it('移除规格后按容器认领旧标题，缺少的箱子不挪用行李箱，同名已完成项不补建', async () => {
+  const s = setup([
+    make('case-stage', '出门前一天🧳', 'template'), make('case', '🧳爱好', 'case-stage'),
+    make('box', '📦爱好', 'stage'), make('case2', '🧳衣物', 'case-stage'), make('box2', '📦衣物', 'stage'),
+    make('old-stage', '出门前三天📦', 'copy'), make('old-case-stage', '出门前一天🧳', 'copy'),
+    make('old-case', '🧳爱好（小样）', 'old-case-stage'), make('old-case2', '🧳衣物', 'old-case-stage'),
+    { ...make('old-box', '📦爱好(正装)', 'old-stage'), status: 2 },
+  ]);
+  const result = await syncMovingInstance(s.options);
+  expect(result.completed).toBe(1);
+  expect(s.state.taskIds).toMatchObject({ box: 'old-box', case: 'old-case', case2: 'old-case2' });
+  expect(s.remote.get('old-box')!.title).toBe('📦爱好(正装)');
+  expect(s.remote.get('old-case')!.title).toBe('搬家-京广-11.5 · 🧳爱好');
+  expect(s.remote.get(s.state.taskIds.box2)!.title).toBe('搬家-京广-11.5 · 📦衣物');
+  expect((await syncMovingInstance(s.options)).created).toBe(0);
+});
+
 it('根任务已完成后不补建、不更新完成内容', async () => {
   const s = setup(); Object.assign(s.remote.get('copy')!, { status: 2, completedTime: '2026-11-04T05:00:00Z' });
   await syncMovingInstance(s.options);

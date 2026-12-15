@@ -12,22 +12,42 @@ const pinned = (title: string) => /📌[\uFE0E\uFE0F]?\s*$/u.test(title);
 const unpin = (title: string) => title.replace(/📌[\uFE0E\uFE0F]?\s*$/u, '').trimEnd();
 const prefix = (s: string) => s.match(/^[🎒🧳📦]+/u)?.[0] ?? '';
 const packingTask = (title: string) => /^[📦🧳]/u.test(title);
-const annotations = /[ \t]*(?:【[^】]*】|「[^」]*」)/gu;
-const plain = (title: string) => title.replace(annotations, '');
+const closing = new Map([['【', '】'], ['「', '」'], ['（', '）'], ['(', ')']]);
+
+// Record the outermost balanced ranges, including any space before a note.
+// Unfinished text stays visible as ordinary text.
+function splitAnnotations(title: string) {
+  const notes: { offset: number; text: string }[] = [], stack: string[] = [];
+  let body = '', start = 0, cursor = 0;
+  for (let i = 0; i < title.length; i++) {
+    const end = closing.get(title[i]);
+    if (end) {
+      if (!stack.length) start = i;
+      stack.push(end);
+    } else if (stack.length && title[i] === stack.at(-1)) {
+      stack.pop();
+      if (stack.length) continue;
+      while (start > cursor && /[ \t]/.test(title[start - 1])) start--;
+      body += title.slice(cursor, start);
+      notes.push({ offset: body.length, text: title.slice(start, i + 1) });
+      cursor = i + 1;
+    }
+  }
+  return { body: body + title.slice(cursor), notes };
+}
+const plain = (title: string) => splitAnnotations(title).body;
 
 // Keep each local note beside its unchanged neighbour when the shared text is renamed.
 function withLocalNotes(local: string, next: string) {
-  const before = plain(local);
+  const { body: before, notes } = splitAnnotations(local);
   if (before === next) return local;
-  let result = '', cursor = 0, removed = 0;
-  for (const match of local.matchAll(annotations)) {
-    const offset = match.index! - removed;
+  let result = '', cursor = 0;
+  for (const { offset, text } of notes) {
     const left = before.slice(0, offset), right = before.slice(offset);
     const pos = next.endsWith(right) ? next.length - right.length : next.startsWith(left) ? offset : next.length;
     const at = Math.max(cursor, pos);
-    result += next.slice(cursor, at) + match[0];
+    result += next.slice(cursor, at) + text;
     cursor = at;
-    removed += match[0].length;
   }
   return result + next.slice(cursor);
 }
@@ -96,10 +116,11 @@ export function templatePairs(tasks: TickTickTask[], rootId: string, saved: Stat
       return side === 0 ? title === '🧳' && /【[⚪🤍]】/u.test(normalize(raw)) : /^(?:📦|🧳)$/u.test(title);
     };
     const candidates = children.map((list, side) => list.filter(task => matchesCategory(task, side)));
-    // A labelled category opts into independent full-size/sample pairs. Never
-    // reuse the legacy cross-container association while the second side is
-    // still being populated, or a later sync could overwrite the wrong kit.
-    if (candidates.some(list => list.some(task => packingSpec(task.title)))) {
+    // Keep the split even when both labels are gone or one kit is temporarily absent.
+    const split = previous.some(([name]) => name !== key) || candidates.some(list =>
+      list.some(task => packingSpec(task.title)) ||
+      new Set(list.filter(task => packingTask(task.title)).map(task => prefix(task.title))).size > 1);
+    if (split) {
       return ['正装', '小样'].flatMap(spec => {
         const matches = candidates.map(list => list.filter(task => inferredPackingSpec(task.title) === spec));
         if (matches.some(list => list.some(task => pinned(task.title)))) return [];

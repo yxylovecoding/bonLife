@@ -64,6 +64,10 @@ export async function syncMovingInstance(options: {
   if (!currentRoot || currentRoot.title !== root.title || currentRoot.projectId !== root.projectId) throw new Error('搬家实例标题或清单已变化');
   if (movingTaskCompleted(currentRoot)) return { title: root.title, matched: 0, created: 0, updated: 0, completed: 1, removed: 0, retainedDuplicates: [] as string[] };
   const sourceTasks = descendants(tasks, templateRoot), targets = descendants(tasks, root);
+  // Once both kits exist the same item can have identical text in both stages.
+  // Match old labelled copies by their container, including completed copies.
+  const separateKits = sourceTasks.some(task => task.title.startsWith('📦'))
+    && sourceTasks.some(task => task.title.startsWith('🧳'));
   const byId = new Map(targets.map(task => [task.id, task]));
   const matches = new Map<string, TickTickTask>(), used = new Set<string>();
   const stageById = new Map<string, TickTickTask>();
@@ -86,7 +90,12 @@ export async function syncMovingInstance(options: {
     const known = knownId ? byId.get(knownId) ?? await readLinked(api, root.projectId, knownId) : undefined;
     const key = (task: TickTickTask) => {
       const title = movingTaskTitle(task.title);
-      return isStage ? canonicalStageTitle(title) : normalized(title.slice(container(title).length) || title);
+      if (isStage) return canonicalStageTitle(title);
+      if (/^[📦🧳]/u.test(source.title) && /^[📦🧳]/u.test(title)) {
+        const bare = normalized(title).replace(/\((?:正装|小样)\)$/u, '');
+        return separateKits ? bare : bare.slice(container(title).length) || bare;
+      }
+      return normalized(title.slice(container(title).length) || title);
     };
     const parentId = source.parentId === templateRoot.id ? root.id : matches.get(source.parentId!)?.id;
     // History retains the original completion even if an older synchronizer has
