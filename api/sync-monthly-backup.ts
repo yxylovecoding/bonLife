@@ -1,6 +1,7 @@
 import { withAccountScope } from './_accountRoute.js';
 import { authorizeAccountScope } from './_accountScope.js';
 import { authOk } from './_auth.js';
+import { renderJob } from './_renderJob.js';
 import { kv } from './_accountKv.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import {
@@ -56,6 +57,10 @@ async function saveBackup(
 
 async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Cache-Control', 'private, no-store');
+  if (process.env.VERCEL === '1') {
+    if (req.method === 'POST') return renderJob(req, res, 'sync-monthly-backup');
+    return res.status(403).json({ error: '禁止执行定时任务' });
+  }
   if (req.method === 'POST') {
     if (!await authOk(req)) return res.status(401).json({ error: 'unauthorized' });
     const data = parseSyncPayload(req);

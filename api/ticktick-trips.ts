@@ -1,6 +1,7 @@
 import { OUTLOOK_WRITE_KEY } from './_outlookWrite.js';
 import { automaticRestWindow } from '../src/utils/schedulerTime.js';
 import { cloudSchedulerAuthOk } from './_cloudSchedulerAuth.js';
+import { renderJob } from './_renderJob.js';
 import { schedulerResponse } from './_schedulerResponse.js';
 import { privateCache, privateJson } from './_privateCache.js';
 import { withAccountScope } from './_accountRoute.js';
@@ -146,7 +147,14 @@ async function status() {
 
 async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Cache-Control', 'private, no-store');
-  const isCron = (req.method === 'GET' && cronAuthOk(req)) || cloudSchedulerAuthOk(req);
+  const web = process.env.VERCEL === '1';
+  if (web && req.query.scheduler !== undefined) return res.status(403).json({ error: '禁止执行定时任务' });
+  if (Array.isArray(req.query.action)) return res.status(400).json({ error: '请求参数无效' });
+  if (web && (req.method === 'PUT' || req.method === 'POST'
+    && !['trigger-replan', 'orche-notifications', 'daily-email'].includes(req.query.action ?? ''))) {
+    return renderJob(req, res, 'ticktick-trips');
+  }
+  const isCron = !web && ((req.method === 'GET' && cronAuthOk(req)) || cloudSchedulerAuthOk(req));
   if (isCron) authorizeAccountScope('legacy');
   if (isCron && req.query?.scheduler === '1') {
     const json = res.json.bind(res);

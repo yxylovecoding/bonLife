@@ -19,6 +19,36 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.restoreAllMocks(); client.close(); });
 
+it('updates large snapshots in place across UTF-8 boundaries and preserves SET and expiry semantics', async () => {
+  const chunk = '日历📆'.repeat(9000);
+  const first = { data: chunk + '🌞' + chunk };
+  await kv.set('snapshot', first, { ex: 10 });
+  const open = client.transaction.bind(client);
+  const bytes: number[] = [];
+  vi.spyOn(client, 'transaction').mockImplementation(async mode => {
+    const tx = await open(mode);
+    const execute = tx.execute.bind(tx);
+    vi.spyOn(tx, 'execute').mockImplementation(async statement => {
+      if (typeof statement !== 'string' && Array.isArray(statement.args) && statement.args[1] instanceof Uint8Array)
+        bytes.push(statement.args[1].length);
+      return execute(statement);
+    });
+    return tx;
+  });
+  for (const data of [chunk + '🌜' + chunk, chunk + chunk, '新' + chunk + chunk, chunk + chunk + '尾']) {
+    expect(await kv.set('snapshot', { data }, { xx: true, keepTtl: true })).toBe('OK');
+    expect(await kv.get('snapshot')).toEqual({ data });
+  }
+  expect(bytes.length).toBeGreaterThanOrEqual(3);
+  expect(bytes.every(n => n < 100)).toBe(true);
+  now += 10_000;
+  expect(await kv.get('snapshot')).toBeNull();
+  await kv.set('snapshot', first, { ex: 10 });
+  await kv.set('snapshot', first);
+  now += 10_000;
+  expect(await kv.get('snapshot')).toEqual(first);
+});
+
 describe('Turso network recovery', () => {
   it('rolls back a partial increment before retrying and keeps queued writes serialized', async () => {
     await kv.set('counter', 0);

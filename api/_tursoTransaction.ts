@@ -2,6 +2,23 @@ import type { Transaction, InValue } from '@libsql/client';
 
 export type StoredKey = { key: string; kind: 'string' | 'hash' | 'zset'; value: string | null; expiresAt: number | null };
 
+// Reuse unchanged bytes inside the same write transaction. The stored value
+// remains plain text, including when the common bytes split a UTF-8 character.
+function snapshotDelta(before: string, after: string) {
+  const threshold = 16_384;
+  if (before.length < threshold || after.length < threshold) return;
+  const a = Buffer.from(before), b = Buffer.from(after);
+  const limit = Math.min(a.length, b.length);
+  let left = 0, right = 0;
+  while (left < limit && a[left] === b[left]) left++;
+  while (left + right < limit && a[a.length - right - 1] === b[b.length - right - 1]) right++;
+  // Binary parameters are base64 encoded over HTTP. Only send a delta when
+  // the saved portion outweighs that overhead by a meaningful margin.
+  const changed = b.length - left - right;
+  if (changed * 4 / 3 + threshold > b.length) return;
+  return { left, tailStart: a.length - right + 1, middle: new Uint8Array(b.subarray(left, b.length - right)) };
+}
+
 // All mutating methods run inside a primary write transaction. Expired keys
 // behave as absent; replacement also clears stale hash/zset members.
 export class StorageTransaction {
@@ -50,6 +67,22 @@ export class StorageTransaction {
       || options.px !== undefined && (!Number.isFinite(options.px) || options.px <= 0)) throw new Error('Invalid storage expiry');
     const expiry = options.ex !== undefined ? this.now + options.ex * 1000 : options.px !== undefined ? this.now + options.px
       : options.keepTtl ? previous?.expiresAt ?? null : null;
+    if (previous?.kind === 'string' && previous.value !== null) {
+      if (previous.value === value && previous.expiresAt === expiry) return 'OK' as const;
+      const delta = snapshotDelta(previous.value, value);
+      if (delta) {
+        const updated = await this.sql.execute({
+          sql: `UPDATE storage_keys SET value=CAST(substr(CAST(value AS BLOB),1,?) || ? ||
+            substr(CAST(value AS BLOB),?) AS TEXT), expires_at=? WHERE key=? RETURNING value`,
+          args: [delta.left, delta.middle, delta.tailStart, expiry, key],
+        });
+        if (updated.rows[0]?.value !== value) throw new Error('Storage snapshot verification failed');
+        if (process.env.RENDER === 'true') console.info('[storage-delta]', JSON.stringify({
+          fullBytes: Buffer.byteLength(value), patchBytes: delta.middle.length,
+        }));
+        return 'OK' as const;
+      }
+    }
     // A Redis SET replaces any previous type and clears TTL unless requested.
     await this.sql.batch([
       { sql: 'DELETE FROM storage_hash WHERE key=?', args: [key] },

@@ -129,13 +129,16 @@ export function sameOrigin(req: VercelRequest) {
   }
 }
 
-function sessionKey(req: VercelRequest) {
+export function sessionCookie(req: VercelRequest) {
   const token = (req.headers.cookie || '').split(';')
     .map((part) => part.trim()).find((part) => part.startsWith(`${COOKIE_NAME}=`))
     ?.slice(COOKIE_NAME.length + 1);
-  return token && /^[a-f0-9]{64}$/.test(token)
-    ? `auth:session:${digest(token).toString('hex')}`
-    : null;
+  return token && /^[a-f0-9]{64}$/.test(token) ? { name: COOKIE_NAME, token } : null;
+}
+
+function sessionKey(req: VercelRequest) {
+  const session = sessionCookie(req);
+  return session ? `auth:session:${digest(session.token).toString('hex')}` : null;
 }
 
 export async function readSession(req: VercelRequest): Promise<Session | null> {

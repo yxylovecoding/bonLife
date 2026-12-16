@@ -1,5 +1,6 @@
 import type { PossessionItem } from '../src/models/types.js';
 import { privateJson } from './_privateCache.js';
+import { renderJob } from './_renderJob.js';
 import { withAccountScope } from './_accountRoute.js';
 import { hydrateMakeupEntries } from '../src/utils/lifeMakeup.js';
 import { DEFAULT_SKIN_SETTINGS, currentSkinSettings, parseSkinSettings, type SkinSettings } from '../src/utils/lifeSkin.js';
@@ -24,6 +25,15 @@ async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Vary', 'Cookie');
   if (!sameOrigin(req)) return res.status(403).json({ error: '请求来源无效' });
   try {
+    if (process.env.VERCEL === '1') {
+      if (req.method === 'PUT') return renderJob(req, res, 'bonlife');
+      if (req.method === 'POST') {
+        let action;
+        try { action = (typeof req.body === 'string' ? JSON.parse(req.body) : req.body)?.action; }
+        catch { return res.status(400).json({ error: '请求内容无效' }); }
+        if (['sync-periods', 'sync-training', 'sync-done', 'save-cycle'].includes(action)) return renderJob(req, res, 'bonlife');
+      }
+    }
     if (!await authOk(req)) return res.status(401).json({ error: '请先登录' });
     if (!['GET', 'POST', 'PUT', 'DELETE'].includes(req.method || '')) return res.status(405).json({ error: '请求方式无效' });
     if (req.method === 'DELETE') {

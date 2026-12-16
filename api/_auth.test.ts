@@ -91,6 +91,7 @@ beforeEach(() => {
   vi.stubEnv('LOGIN_USERNAME', '');
   vi.stubEnv('LOGIN_PASSWORD', undefined);
   vi.stubEnv('VERCEL', '1');
+  vi.stubEnv('VERCEL_ENV', 'production');
   vi.stubEnv('CRON_SECRET', 'test-cron-secret');
   data.clear();
   vi.clearAllMocks();
@@ -107,6 +108,42 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+});
+
+describe('双平台分流', () => {
+  it('BonWell 同步只发给固定 Render 服务，保留账号并过滤无关凭据', async () => {
+    const { cookie } = await login();
+    const send = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ connected: true }));
+    const body = { action: 'sync-periods', year: 2026 };
+    const syncRequest = (headers = {}) => Object.assign(request('POST', body, {
+      cookie: 'other=private; ' + cookie, authorization: 'Bearer ignored', ...headers,
+    }), { query: { app: 'bonlife', scheduler: '1', origin: 'https://other.test' } });
+    expect((await call(syncRequest({ origin: 'https://other.test' }), outlook)).status).toBe(403);
+    expect((await call(syncRequest({ 'x-bonbills-account': 'other' }), outlook)).status).toBe(401);
+    expect(send).not.toHaveBeenCalled();
+    expect((await call(syncRequest(), outlook)).body).toEqual({ connected: true });
+    const [url, init] = send.mock.calls[0];
+    expect(String(url)).toBe('https://bonbills.onrender.com/api/bonlife');
+    expect(init?.headers).toEqual({ Cookie: cookie, 'X-BonBills-Account': 'legacy',
+      Origin: 'https://bonbills.onrender.com', 'Content-Type': 'application/json' });
+    expect(init?.body).toBe(JSON.stringify(body));
+    expect(init?.redirect).toBe('error');
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('定时入口在 Vercel 关闭，手动备份结果不明时不重发或改为本地写入', async () => {
+    const { cookie } = await login();
+    const send = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('offline'));
+    const cron = request('GET', undefined, { authorization: 'Bearer test-cron-secret' });
+    cron.query = { scheduler: '1' };
+    expect((await call(cron, ticktick)).status).toBe(403);
+    expect((await call(cron, backup)).status).toBe(403);
+    const body = { 'bill-details': { value: 'local' } };
+    expect((await call(request('POST', body, { cookie }), backup)).status).toBe(502);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][1]?.body).toBe(JSON.stringify(body));
+    expect(data.has('sync-history:manual:index')).toBe(false);
+  });
 });
 
 describe('独立 Orche 登录', () => {
@@ -343,6 +380,8 @@ describe('账号密码与 Key 登录', () => {
   });
 
   it('新账号各自保存账单、备份，任意客户端字段不能指定他人的账本', async () => {
+    vi.stubEnv('VERCEL', '');
+    vi.stubEnv('RENDER', 'true');
     data.set('bill-details', { private: 'owner' });
     const a = await register({ username: 'a' });
     const b = await register({ username: 'b' });
@@ -457,6 +496,9 @@ describe('会话与受保护接口', () => {
   it('保留原 Bearer Key；登录 Cookie 不授权定时备份', async () => {
     expect(await authOk(request('GET', undefined, { authorization: 'Bearer test-original-key' }))).toBe(true);
     const { cookie } = await login();
+    expect((await call(request('GET', undefined, { cookie }), backup)).status).toBe(403);
+    vi.stubEnv('VERCEL', '');
+    vi.stubEnv('RENDER', 'true');
     expect((await call(request('GET', undefined, { cookie }), backup)).status).toBe(401);
   });
 });

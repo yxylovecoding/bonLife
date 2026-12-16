@@ -1,5 +1,15 @@
 # 免费托管迁移
 
+## 2026-12-16 双平台试点
+
+Render 和 Vercel 的 bonbills 项目使用同一份 main、Turso 和 R2。每次发布先看两边的部署记录，Vercel 已连接 GitHub，等待对应提交的生产部署 READY。Render 如未自动开始，只手动发布一次。两边都核对提交和真实 HTTP 响应后再扩大范围。首页版本说明按既有要求更新。无需新增任何定时器或流量代理。
+
+试点只涉及 `well.bonbills.cn`。Vercel 项目已验证域名所有权，实际归属以公共 CNAME、HTTPS 证书与响应头为准。切换前由 Render 通配记录承接。确认域名账号内无冲突后，单独设置 well 为 Vercel 推荐的 DNS only CNAME，保留通配、根域、其他业务域、cv 和证书验证记录。回退时只恢复 well 的原记录（原来无单独记录时撤掉试点记录），等待缓存过期后核对 Render 响应，保留同一数据库。
+
+Vercel 处理会话、已保存数据、普通编辑和 Orche 提交与进度。经期、训练、完成记录、日历与待办同步、涉及游泳排程的周期设置、手动备份等通过固定 Render 地址处理。转发只允许生产环境，验证同源、会话及账号，只携带必要的登录 Cookie 和已确认账号，Render 再次鉴权。写入结果未知不重放。Vercel 禁止调度执行与月度定时入口，Cloudflare 现有队列仍直连 Render。
+
+从实际切换起观察至少 48 小时，核对登录、日历读取及保存、自然运行的队列任务和两端剩余额度。Render 分开看 Service-Initiated 和 HTTP Responses。大快照在原事务内复用未变字节，回读不一致则回滚，`[storage-delta]` 只记录原文和差异字节数，不能代替账单。若预计任一额度达到 80%，暂停扩大分流。Vercel 余量不足时将受影响入口切回 Render。其他域名逐一验证后再迁移。
+
 核对日期：2026-11-04。已迁至 Render 免费 Web Service，在用户确认的 `xinyi's workspace` 使用新加坡 `bonbills` 服务（`srv-dbld16gu01pc739s7o2g`，`https://bonbills.onrender.com`）。17 项应用配置已迁入，PR #2 与 CPU 优化已发布。正式域名已切换，根域跳转到 `https://www.bonbills.cn`；五个业务子域的 HTTPS、正式域名登录、Turso 规则/衣柜读取及既有 R2 照片验证通过。旧 Vercel 项目保留用于回滚。
 
 BonLog 的独立入口为 `fit.bonbills.cn`（BonFit）、`well.bonbills.cn`（BonWell）、`done.bonbills.cn`（DoneList）及 `orche.bonbills.cn`（Orche）。各站沿用当前 Render 服务、`*.bonbills.cn` 的 DNS 和 TLS，以及现有按域名隔离的登录会话。
