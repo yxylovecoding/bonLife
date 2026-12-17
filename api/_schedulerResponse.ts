@@ -4,6 +4,8 @@ export function schedulerResponse(body: Record<string, any>) {
   for (const key of ['ok', 'busy', 'deferred', 'connected', 'sent', 'duplicate', 'rulesComplete', 'partial', 'reconcile'])
     if (typeof body?.[key] === 'boolean') safe[key] = body[key];
   if (body?.error) safe.error = true;
+  if (!body?.failure && body?.partial === true && typeof body.rainRetry === 'string'
+    && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(body.rainRetry)) safe.rainRetry = body.rainRetry;
   if (['rest-window', 'sleep-window', 'restore-pending', 'disconnected', 'included-in-full'].includes(body?.skipped)) safe.skipped = body.skipped;
   if (body?.partial === true && Array.isArray(body.rules?.results))
     safe.completedRules = body.rules.results.filter((rule: { status?: string }) => rule.status === 'success').length;

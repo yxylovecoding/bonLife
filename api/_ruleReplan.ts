@@ -49,6 +49,7 @@ const plusDay = (date: string) => new Date(Date.parse(`${date}T12:00:00Z`) + 864
 const PERIOD_SOURCE_MAX_AGE = 6 * 60 * 60_000;
 
 interface RuleReplanResult {
+  rainRetry?: string;
   busy: boolean; connected?: boolean; skipped?: string; updated?: number; rules?: SchedulingRun; rulesComplete?: boolean; partial?: boolean; error?: string;
   dailyPlan?: DailyPlanState['summary']; details?: DailyPlanState['briefing'];
   alwaysToday?: { matched: number; updated: number }; timedTasks?: { matched: number; updated: number };
@@ -346,10 +347,12 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
           overBudget = result.overBudget;
         });
       }
-      if (options.scope !== 'visibility' && !sleeping) {
-        // Spray separation constrains the final dates; it does not reserve an
-        // unchanged date ahead of location, recurrence or ordinary rotation.
+      // Midnight alignment must not undo a previously separated pair.
+      if ((options.scope !== 'visibility' && !sleeping) ||
+          (handlers['always-today'] && tasks.some(t => pending(t) && sprayKind(t) && isAlwaysTodayTask(t)))) {
         plan('sprays', async () => {}, { history: true, location: tasks.some(t => sprayKind(t) && needsLocation(t)) });
+      }
+      if (options.scope !== 'visibility' && !sleeping) {
         plan('scene-date', async branch => {
           const values = draft.values();
           const wasCompleted = matchCompletedOccurrences(values, state.history.filter(record =>
@@ -600,17 +603,19 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
         if (sprays.length && allowed('sprays')) {
           // These rules specify an eligible date/lower bound, not an exact-day
           // appointment. A later eligible spray day satisfies both constraints.
-          const flexible = new Set<SchedulingRuleId>(['scene-date', 'repeat-date', 'daily-plan'].filter(id => allowed(id as SchedulingRuleId)) as SchedulingRuleId[]);
+          const flexible = new Set<SchedulingRuleId>(['scene-date', 'repeat-date', 'daily-plan', 'always-today'].filter(id => allowed(id as SchedulingRuleId)) as SchedulingRuleId[]);
           const branch = draft.branch('sprays', flexible);
           try {
             if (!visibility.locations && sprays.some(needsLocation)) throw new RuleDeferredError('boncal 地点未确认，保留原安排');
-            const movable = new Set(sprays.filter(t => !abandonedToday.has(t.id)
-              && !(t.tags ?? []).includes('always-today') && routineRecurrence(t.repeatFlag) !== 'unknown'
+            const completedToday = matchCompletedOccurrences(values, state.history.filter(record =>
+              calendarDateInTimeZone(record.completedTime, 'Asia/Shanghai') === today));
+            const movable = new Set(sprays.filter(t => !abandonedToday.has(t.id) && !completedToday(t)
+              && routineRecurrence(t.repeatFlag) !== 'unknown'
               && (!draft.dateOwner(t.id) || flexible.has(draft.dateOwner(t.id)!))).map(t => t.id));
             const dates = new Map<string, string>();
             const resolved = separateTickTickSprays({ tasks: values, dates, history: state.history, calendarState, today, now,
               excludedTaskIds: excluded, movableTaskIds: movable,
-              nextEligibleDate: (task, from) => allowed('scene-date') || allowed('scene-eligibility')
+              nextEligibleDate: (task, from) => isAlwaysTodayTask(task) || allowed('scene-date') || allowed('scene-eligibility')
                 ? nextTaskLocationDate(task, calendarState, from, fixedRepeatWeekdays(task.repeatFlag)) : from });
             for (const [id, date] of dates) await branch.api.updateTask(id, routineTaskPayload(values.find(t => t.id === id)!, date));
             const changes = branch.accept();
@@ -879,9 +884,14 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
       if (state.briefing && !historyError && allowed('daily-plan')) state.briefing.rules = run;
       if (!historyError && maintainsDates) await kv.set(DAILY_PLAN_KEY, state);
       await saveRun(run);
-      const complete = run.results.every(result => !handlers[result.id] || result.status === 'success' && !result.deferred);
+      const incomplete = run.results.filter(result => handlers[result.id] && (result.status !== 'success' || result.deferred));
+      const complete = incomplete.length === 0;
+      // The next hourly job already includes the morning weather check. A missing
+      // forecast alone must not invalidate the rest of today's full sync.
+      const rainOnly = !uncertainWrite && !sleeping && incomplete.length === 1 && incomplete[0].id === 'rain-reminder'
+        && incomplete[0].status === 'failed' && incomplete[0].reason === '当天降雨预报未确认';
       if (options.scope === 'full' && !sleeping) await kv.set('ticktick:daily-special-success:v1',
-        complete ? { date: today, connectionId } : null);
+        complete || rainOnly ? { date: today, connectionId } : null);
       const aggregate = (id: SchedulingRuleId) => {
         const result = run.results.find(r => r.id === id)!;
         return { matched: result.matched, updated: result.updated };
@@ -889,8 +899,9 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
       return { busy: false, connected: true, updated, alwaysToday: aggregate('always-today'), timedTasks: aggregate('visibility-timed'), dailyPlan: state.summary, details: state.briefing, rules: run,
         ...(sleeping ? { skipped: 'sleep-window' } : {}),
         rulesComplete: complete, partial: !complete && run.results.some(result => result.status === 'success'),
-        reconcile: !complete && !uncertainWrite && !sleeping,
-        ...(run.results.some(r => handlers[r.id] && (r.status !== 'success' || r.deferred)) ? { error: '部分规则未完成，请查看规则状态' } : {}) };
+        reconcile: !complete && !rainOnly && !uncertainWrite && !sleeping,
+        ...(rainOnly ? { rainRetry: run.generatedAt } : {}),
+        ...(!complete ? { error: '部分规则未完成，请查看规则状态' } : {}) };
     });
   } catch (error) {
     if (activeConfig && !hasRunTrace) await saveRun({ version: activeConfig.version, scope: options.scope,

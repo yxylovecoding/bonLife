@@ -205,6 +205,29 @@ function fixture() {
   return { ctx, env, queue, enqueue, tick, state: () => ctx.storage.get('state') };
 }
 describe('durable serial execution', () => {
+  it.each(['hourly', 'full'])('%s 天气补跑在重启、再次失败后始终只请求关窗步骤', async kind => {
+    vi.setSystemTime(new Date('2026-10-24T01:01:00Z'));
+    const f = fixture(), rainRetry = new Date().toISOString();
+    const partial = schedulerResponse({ partial: true, rulesComplete: false, rainRetry, reconcile: false,
+      rules: { results: [{ status: 'success' }, { status: 'failed' }] } });
+    const urls: URL[] = [];
+    let retries = 0;
+    vi.stubGlobal('fetch', vi.fn(async url => {
+      const action = actionOf(url);
+      if (action === 'orche-journal') return sent();
+      urls.push(new URL(url));
+      if (action === 'life-periods') return Response.json({ ok: true, connected: false });
+      if (action === 'routine-visibility' || action === 'rain-retry' && ++retries === 2)
+        return Response.json({ ok: true, rulesComplete: true });
+      return Response.json(partial);
+    }));
+    await f.enqueue([manualJob(kind, 'rain', Date.now())]);
+    for (let i = 0; i < 9 && (await f.state()).jobs[0].status !== 'success'; i++) await f.tick(new SchedulerQueue(f.ctx, f.env));
+    expect((await f.state()).jobs[0]).toMatchObject({ status: 'success', retryRound: 2 });
+    expect(urls.map(actionOf)).toEqual([...(kind === 'full' ? ['routine-visibility', 'life-periods', null] : ['hourly-replan']),
+      'rain-retry', 'rain-retry']);
+    expect(urls.slice(-2).map(url => url.searchParams.get('run'))).toEqual([rainRetry, rainRetry]);
+  });
   it('部分显隐继续经期和完整排程，保留部分结果且不重放已确认步骤', async () => {
     const partial = { ok: true, partial: true, rulesComplete: false, error: 'some rules held',
       rules: { results: [{ id: 'visibility-reading', status: 'success' }, { id: 'visibility-location', status: 'skipped' }] } };

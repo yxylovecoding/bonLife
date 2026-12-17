@@ -612,6 +612,20 @@ describe('城市待办日期', () => {
     expect(status(result, 'always-today')).toMatchObject({ status: 'success', deferred: 1 });
     expect(m.write).not.toHaveBeenCalled();
   });
+  it.each(['full', 'hourly', 'visibility'] as const)('%s 两种固定今日喷雾撞期时，较久未做的先排，后者跳过非北京日且不回弹', async scope => {
+    m.data.set('calendar-tags', { tagMap: { [day]: 'home', [arrival]: 'school', '2027-02-13': 'home', '2027-02-14': 'school' } });
+    const tags = ['寄', 'hidden', '居', 'always-today', '当天', 'at-least', '北京'];
+    m.tasks = ['香香喷雾', '除螨喷雾'].map((title, i) => task(String(i), { title, tags, priority: i ? 1 : 3,
+      startDate: `${arrival}T00:00:00+0800`, dueDate: `${arrival}T00:00:00+0800`, repeatFlag: 'RRULE:FREQ=WEEKLY;WKST=MO;INTERVAL=1' }));
+    m.history = m.tasks.map((t, i) => ({ ...t, status: 2, completedTime: `2026-10-0${2-i}T09:00:00+0800` }));
+    for (const mode of [scope, 'visibility', 'hourly'] as const) {
+      const result = await runRuleReplan({ scope: mode, visibilityKind: 'daily' });
+      expect(status(result, 'sprays')).toMatchObject({ status: 'success', conflicts: [] });
+      expect(m.tasks[0]).toMatchObject({ tags, dueDate: '2027-02-14T00:00:00+0800', repeatFlag: 'RRULE:FREQ=WEEKLY;WKST=MO;INTERVAL=1' });
+      expect(m.tasks[1]).toMatchObject({ tags, dueDate: `${arrival}T00:00:00+0800` });
+    }
+    expect(m.write).toHaveBeenCalledOnce();
+  });
   it.each(['full', 'hourly'] as const)('%s 喷雾地点与错日共同满足，不锁住逾期日，重复运行不漂移', async scope => {
     m.tasks = [task('fragrance', { title: '香香喷雾', tags: ['北京', 'hidden'],
       repeatFlag: 'RRULE:FREQ=WEEKLY', repeatFrom: '1', startDate: '2026-11-01T08:00:00+0800',
@@ -1155,6 +1169,14 @@ describe('当天放弃的重复任务不重新安排', () => {
     await runRuleReplan({ scope: 'full' });
     expect(m.tasks[0].dueDate?.slice(0, 10)).toBe('2026-11-06');
   });
+});
+
+it.each(['full', 'hourly'] as const)('%s 仅日预报失败时只请求关窗补跑，不要求再跑全套规则', async scope => {
+  vi.setSystemTime(new Date(`${day}T07:01:00+08:00`));
+  m.rain.mockRejectedValue(new Error('当天降雨预报未确认'));
+  const result = await runRuleReplan({ scope });
+  expect(result).toMatchObject({ partial: true, rulesComplete: false, reconcile: false, rainRetry: result.rules!.generatedAt });
+  if (scope === 'full') expect(m.data.get('ticktick:daily-special-success:v1')).toEqual({ date: day, connectionId: hash });
 });
 
 it.each(['full', 'hourly'] as const)('%s 接入雨天规则与统一回读，关窗固定时刻不被普通轮换顺延', async scope => {

@@ -789,8 +789,7 @@ export function separateTickTickSprays(options: {
       && (record.id === task.id || (unique && family(record) === family(task))))
       .map(record => Date.parse(record.completedTime!)));
   };
-  open.sort((a, b) => (last(a) || Date.parse(a.createdTime ?? '') || 0) - (last(b) || Date.parse(b.createdTime ?? '') || 0)
-    || a.id.localeCompare(b.id));
+  open.sort((a, b) => last(a) - last(b) || a.id.localeCompare(b.id));
   const bookings = new Map<string, Set<string>>(), resolved = new Map<string, string>();
   const reserve = (day: string, kind: string) => { const set = bookings.get(day) ?? new Set(); set.add(kind); bookings.set(day, set); };
   const conflict = (day: string, kind: string) => [...bookings.get(day) ?? []].some(other => other !== kind);
@@ -799,8 +798,9 @@ export function separateTickTickSprays(options: {
     if (day) reserve(day, sprayKind(task)!);
   }
   // A scoped replan treats other tasks as reservations, never as write targets.
+  const movable = (task: TickTickTask) => options.movableTaskIds?.has(task.id) ?? !isAlwaysTodayTask(task);
   for (const task of open) {
-    if (!isAlwaysTodayTask(task) && (!options.movableTaskIds || options.movableTaskIds.has(task.id))) continue;
+    if (movable(task)) continue;
     const day = dates.get(task.id) ?? routineTaskDate(task);
     if (day) {
       const effective = day < today ? today : day;
@@ -809,7 +809,7 @@ export function separateTickTickSprays(options: {
     }
   }
   for (const task of open) {
-    if (isAlwaysTodayTask(task) || (options.movableTaskIds && !options.movableTaskIds.has(task.id))) continue;
+    if (!movable(task)) continue;
     const original = dates.get(task.id) ?? routineTaskDate(task);
     if (!original) continue;
     const kind = sprayKind(task)!, effective = original < today ? today : original;

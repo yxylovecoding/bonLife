@@ -360,7 +360,7 @@ export function planTickTickDay(options: {
       if (candidate.minutes > capacity || !fits) oversizedCount++;
     }
   }
-  const sprayMovable = new Set(open.filter(task => (!options.movableTaskIds || options.movableTaskIds.has(task.id))
+  const sprayMovable = new Set(open.filter(task => !isAlwaysTodayTask(task) && (!options.movableTaskIds || options.movableTaskIds.has(task.id))
     && (Boolean(routineTaskDate(task) && routineTaskDate(task)! <= today) || dates.get(task.id) === today)).map(task => task.id));
   if (precedes('sprays', 'daily-plan')) separateTickTickSprays({ tasks, dates, history: state.history, calendarState, today, now, excludedTaskIds,
     movableTaskIds: sprayMovable });

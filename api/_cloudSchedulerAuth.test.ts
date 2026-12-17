@@ -6,7 +6,7 @@ const req = (action?: unknown, method = 'GET', scheduler: unknown = '1', authori
   method, query: { action, scheduler }, headers: { authorization },
 }) as VercelRequest;
 describe('scoped cloud scheduler execution credential', () => {
-  it.each([undefined, 'hourly-replan', 'life-periods', 'night-routine', 'daily-routine', 'routine-visibility', 'hair-wash', 'reading-visibility'])('allows the required %s step', action => {
+  it.each([undefined, 'hourly-replan', 'rain-retry', 'life-periods', 'night-routine', 'daily-routine', 'routine-visibility', 'hair-wash', 'reading-visibility'])('allows the required %s step', action => {
     vi.stubEnv('CLOUD_SCHEDULER_RUN_SECRET', 'dedicated');
     expect(cloudSchedulerAuthOk(req(action))).toBe(true);
   });

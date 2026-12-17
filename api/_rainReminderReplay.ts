@@ -1,3 +1,4 @@
+import type { SchedulingRun, SchedulingRuleConfig } from '../src/utils/schedulingRules.js';
 import { createHash } from 'node:crypto';
 import { readBonCalInputs } from './_bonCal/repository.js';
 import { kv } from './_accountKv.js';
@@ -7,7 +8,7 @@ import { sleepWindow } from './_ticktickSleepTags.js';
 import { TickTickOpenApiClient, decryptTickTickToken, readAllTickTickTasks, type TickTickConnection, type TickTickTask } from './_ticktickTrips.js';
 import { DAILY_PLAN_KEY, refreshDailyHistory, type DailyPlanState } from './_ticktickDailyPlan.js';
 import { readAbandonedTaskRecords, abandonedTodayTaskIds } from './_ticktickAbandoned.js';
-import { readSchedulingRules, executeRuleGraph, schedulingRuleFailureReason } from './_schedulingRules.js';
+import { PLAN_RUN_KEY, RULE_RUN_KEY, readSchedulingRules, executeRuleGraph, schedulingRuleFailureReason } from './_schedulingRules.js';
 import { RuleTaskDraft, ruleTaskFailureReason } from './_ruleTaskDraft.js';
 import { planRainReminder, readRainReminderForecast, isRainReminderOnDay, rainReminderKey } from './_ticktickRainReminder.js';
 
@@ -77,28 +78,8 @@ export async function runRainReminderReplay(raw: string | undefined, report: (va
       }
       // Never invent a past clock or change cron's normal morning gate.
       if (sleepWindow(new Date()).day !== request.date) throw new Error('补跑日期必须是北京时间今天');
-      const draft = new RuleTaskDraft(api, tasks, protectedIds);
-      const run = await executeRuleGraph(config, 'hourly', { 'rain-reminder': async () => {
-        const branch = draft.branch('rain-reminder');
-        try {
-          const outcome = await planRainReminder(branch.api, { connectionId, projectId: request.projectId, tasks: draft.values(),
-            completedTasks: history.history, abandonedTasks, calendarState: calendar ?? {}, now: new Date(), manualDate: request.date,
-            verifyReminder: async () => {
-              if ([...history.history, ...abandonedTasks].some(sameDay)) return true;
-              const candidates = draft.committedValues().filter(sameDay);
-              const verified = await Promise.all(candidates.map(async task => {
-                const current = await api.getTask(task.projectId, task.id);
-                return current?.id === task.id && current.projectId === task.projectId && sameDay(current);
-              }));
-              return verified.some(Boolean);
-            }, deferState: save => draft.saveAfterCommit('rain-reminder', save, { afterAllWrites: true }) });
-          branch.accept(); return outcome;
-        } catch (error) { branch.reject(); throw error; }
-      } }, { save: false });
-      const rule = run.results.find(result => result.id === 'rain-reminder')!;
-      const updated = await draft.commit({ order: config.order, createOnly: true, allowed: id => id === 'rain-reminder' && rule.status === 'success',
-        afterRule: async () => {}, failed: (_ids, error) => { rule.status = 'failed'; rule.reason = ruleTaskFailureReason(error); } });
-      rule.updated = updated;
+      const { draft, rule } = await executeRainOnly({ api, config, connectionId, projectId: request.projectId, date: request.date,
+        tasks, completedTasks: history.history, protectedIds, abandonedTasks, calendar });
       const result = { ...context, phase: 'finished', rule, checkedDay: await kv.get(rainReminderKey(connectionId)),
         tasks: rule.status === 'success' ? draft.committedValues().filter(sameDay).map(taskEvidence) : [], at: new Date().toISOString() };
       await kv.set(key, result); emit(result);
@@ -108,4 +89,97 @@ export async function runRainReminderReplay(raw: string | undefined, report: (va
       emit(result);
     } finally { await releaseTickTickLock(lock); }
   });
+}
+
+async function executeRainOnly({ api, config, connectionId, projectId, date, tasks, completedTasks, protectedIds,
+  abandonedTasks, calendar, automatic, retryForecast }: {
+  api: TickTickOpenApiClient; config: SchedulingRuleConfig; connectionId: string; projectId: string; date: string;
+  tasks: TickTickTask[]; completedTasks: TickTickTask[]; protectedIds: Set<string>; abandonedTasks: TickTickTask[];
+  calendar: unknown; automatic?: boolean; retryForecast?: Parameters<typeof planRainReminder>[1]['retryForecast'];
+}) {
+  const sameDay = (task: TickTickTask) => isRainReminderOnDay(task, date);
+  const draft = new RuleTaskDraft(api, tasks, protectedIds);
+  const run = await executeRuleGraph(config, 'hourly', { 'rain-reminder': async () => {
+    const branch = draft.branch('rain-reminder');
+    try {
+      const outcome = await planRainReminder(branch.api, { connectionId, projectId, tasks: draft.values(),
+        completedTasks, abandonedTasks, calendarState: calendar ?? {}, now: new Date(), manualDate: automatic ? undefined : date, retryForecast,
+        verifyReminder: async () => {
+          if ([...completedTasks, ...abandonedTasks].some(sameDay)) return true;
+          const candidates = draft.committedValues().filter(sameDay);
+          const verified = await Promise.all(candidates.map(async task => {
+            const current = await api.getTask(task.projectId, task.id);
+            return current?.id === task.id && current.projectId === task.projectId && sameDay(current);
+          }));
+          return verified.some(Boolean);
+        }, deferState: save => draft.saveAfterCommit('rain-reminder', save, { afterAllWrites: true }) });
+      branch.accept(); return outcome;
+    } catch (error) { branch.reject(); throw error; }
+  } }, { save: false });
+  const rule = run.results.find(result => result.id === 'rain-reminder')!;
+  const updated = await draft.commit({ order: config.order, createOnly: true, allowed: id => id === 'rain-reminder' && rule.status === 'success',
+    afterRule: async () => {}, failed: (_ids, error) => { rule.status = 'failed'; rule.reason = ruleTaskFailureReason(error); } });
+  rule.updated = updated;
+  return { draft, rule };
+}
+
+// Only the scheduler can resume a specific failed forecast. Never turn a stale
+// retry into a new plan, or use the operator's afternoon override.
+export async function retryMorningRain(generatedAt: unknown) {
+  const stop = { ok: false, rulesComplete: false, busy: false };
+  const now = new Date(), { day, hidden } = sleepWindow(now);
+  const noon = Date.parse(`${day}T12:00:00+08:00`);
+  if (typeof generatedAt !== 'string' || hidden || now.getTime() >= noon) return stop;
+  const lock = await acquireTickTickLock();
+  if (!lock) return { ...stop, busy: true };
+  try {
+    const [plan, connection, config] = await Promise.all([kv.get<SchedulingRun>(PLAN_RUN_KEY),
+      kv.get<TickTickConnection>('ticktick:connection:v1'), readSchedulingRules()]);
+    if (!plan || plan.generatedAt !== generatedAt || sleepWindow(new Date(plan.generatedAt)).day !== day
+        || !connection || plan.version !== config.version || config.removed?.includes('rain-reminder')) return stop;
+    const previous = plan.results.find(r => r.id === 'rain-reminder');
+    if (previous?.status !== 'failed' || previous.reason !== '当天降雨预报未确认') return stop;
+    const parents = config.predecessors['rain-reminder'] ?? [];
+    if (!parents.every(id => plan.results.some(r => r.id === id && r.status === 'success' && !r.deferred))) return stop;
+    const token = decryptTickTickToken(connection.encryptedToken, (process.env.SYNC_SECRET || '').trim());
+    const connectionId = createHash('sha256').update(token).digest('hex');
+    const saved = await kv.get<DailyPlanState>(DAILY_PLAN_KEY);
+    if (saved?.connectionId !== connectionId) return stop;
+    const partial = { ...stop, partial: true, rules: plan };
+    const calendar = (await readBonCalInputs()).calendar ?? {};
+    let retryForecast: Parameters<typeof planRainReminder>[1]['retryForecast'];
+    if (await kv.get(rainReminderKey(connectionId)) !== day) {
+      try {
+        retryForecast = { checkedAt: new Date(), forecast: await readRainReminderForecast(day, calendar) };
+      } catch (error) {
+        return schedulingRuleFailureReason(error) === '当天降雨预报未确认' ? { ...partial, rainRetry: generatedAt } : partial;
+      }
+    }
+    const api = new TickTickOpenApiClient(token, (process.env.TICKTICK_API_BASE_URL || '').trim() || undefined);
+    const tasks = retryForecast?.forecast.rainy ? await readAllTickTickTasks(api, [0, 2]) : [];
+    const history = structuredClone(saved);
+    let abandoned: TickTickTask[] = [];
+    if (retryForecast?.forecast.rainy) {
+      abandoned = await readAbandonedTaskRecords(api, [...tasks.map(t => t.projectId), connection.projectId]);
+      await refreshDailyHistory(api, tasks, history, new Date(), [connection.projectId]);
+    }
+    const checked = new Date();
+    if (checked.getTime() >= noon) return partial;
+    // Predecessors already succeeded in this exact plan. Do not execute them again.
+    const { rule } = await executeRainOnly({ api, config: { ...config, predecessors: { ...config.predecessors, 'rain-reminder': [] } },
+      connectionId, projectId: connection.projectId, date: day, tasks, completedTasks: history.history,
+      protectedIds: abandonedTodayTaskIds(tasks, abandoned, day, checked),
+      abandonedTasks: abandoned.filter(t => Date.parse(t.completedTime!) <= checked.getTime()), calendar, automatic: true, retryForecast });
+    const success = rule.status === 'success' && await kv.get(rainReminderKey(connectionId)) === day;
+    if (rule.status === 'success' && !success) return partial;
+    plan.results = plan.results.map(item => item.id === 'rain-reminder' ? rule : item);
+    const latest = await kv.get<SchedulingRun>(RULE_RUN_KEY);
+    await kv.set(PLAN_RUN_KEY, plan);
+    if (latest?.generatedAt === generatedAt) await kv.set(RULE_RUN_KEY, plan);
+    if (saved.briefing?.rules?.generatedAt === generatedAt) {
+      saved.briefing.rules = plan;
+      await kv.set(DAILY_PLAN_KEY, saved);
+    }
+    return success ? { ok: true, busy: false, rulesComplete: true } : partial;
+  } finally { await releaseTickTickLock(lock); }
 }

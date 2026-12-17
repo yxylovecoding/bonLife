@@ -82,8 +82,15 @@ export function classify(action, status, body, attempt) {
   // The backend committed/verified independent work. Do not replay it or stop
   // later independent steps merely because a source-dependent rule was held.
   if ([200, 502].includes(status) && body?.rulesComplete === false && body?.partial === true
-      && !body.busy && Number.isInteger(body.completedRules) && body.completedRules > 0)
-    return { outcome: 'partial', reason: 'rules-incomplete', http: status, ...(body.reconcile === true ? { reconcile: true } : {}) };
+      && !body.busy && Number.isInteger(body.completedRules) && body.completedRules > 0) {
+    const rainRetry = ['full', 'hourly-replan', 'rain-retry'].includes(action) && status === 200
+      && typeof body.rainRetry === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(body.rainRetry);
+    return { outcome: 'partial', reason: 'rules-incomplete', http: status,
+      ...(rainRetry ? { rainRetry: body.rainRetry, reconcile: true }
+        : body.reconcile === true && action !== 'rain-retry' ? { reconcile: true } : {}) };
+  }
+  if (action === 'rain-retry') return status === 200 && body?.ok === true && body?.rulesComplete === true
+    ? { outcome: 'success' } : fail('incomplete');
   if (status === 502 && body?.rulesComplete === true && body?.failure?.stage === 'completion-archive')
     return { outcome: 'partial', reason: 'completion-archive', http: status };
   if ([200, 502].includes(status) && body?.rulesComplete === false && body.reconcile === true && !body.busy)
@@ -103,7 +110,7 @@ export function classify(action, status, body, attempt) {
   }
   return { outcome: 'success' };
 }
-export async function callAction(action, env, attempt, events) {
+export async function callAction(action, env, attempt, events, rainRetry) {
   // Also suppress email steps already persisted by an older deployment.
   if (action === 'daily-email') return { outcome: 'skipped', reason: 'email-cancelled' };
   const backup = action === 'monthly-backup';
@@ -115,6 +122,7 @@ export async function callAction(action, env, attempt, events) {
   if (!backup) {
     url.searchParams.set('scheduler', '1');
     if (action !== 'full') url.searchParams.set('action', action);
+    if (action === 'rain-retry') url.searchParams.set('run', rainRetry);
   }
   const started = Date.now();
   try {

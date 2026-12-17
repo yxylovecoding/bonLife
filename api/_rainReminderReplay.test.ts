@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { runRainReminderReplay, parseRainReplay } from './_rainReminderReplay';
+import { runRainReminderReplay, parseRainReplay, retryMorningRain } from './_rainReminderReplay';
+import { PLAN_RUN_KEY, RULE_RUN_KEY } from './_schedulingRules';
+import { DAILY_PLAN_KEY } from './_ticktickDailyPlan';
 import { defaultRuleConfig } from '../src/utils/schedulingRules';
 import { rainReminderKey } from './_ticktickRainReminder';
 import type { TickTickTask } from './_ticktickTrips';
@@ -49,6 +51,53 @@ beforeEach(() => {
   m.hourly.mockResolvedValue({ hours: Array.from({ length: 24 }, (_, i) => i === 16 ? 3 : 0), fetchedAt: new Date().toISOString() });
 });
 afterEach(() => vi.useRealTimers());
+
+function failedMorning() {
+  vi.setSystemTime(new Date(`${date}T07:05:00+08:00`));
+  const generatedAt = new Date().toISOString();
+  const plan = { version: 0, scope: 'full', generatedAt, results: [
+    { id: 'daily-plan', status: 'success', updated: 3 },
+    { id: 'rain-reminder', status: 'failed', reason: '当天降雨预报未确认' },
+  ] };
+  m.data.set(PLAN_RUN_KEY, plan); m.data.set(RULE_RUN_KEY, plan);
+  m.data.set(DAILY_PLAN_KEY, { connectionId: createHash('sha256').update('token').digest('hex'),
+    history: [], deadlines: {}, briefing: { rules: plan, selected: ['keep'] } });
+  return generatedAt;
+}
+
+it('晨间只重查预报，成功后只创建一次关窗，更新原排期的对应规则', async () => {
+  const stamp = failedMorning();
+  m.weather.mockResolvedValueOnce({ stale: true, days: {} });
+  expect(await retryMorningRain(stamp)).toMatchObject({ partial: true, rainRetry: stamp });
+  expect(m.historyRead).not.toHaveBeenCalled(); expect(m.create).not.toHaveBeenCalled();
+  expect(await retryMorningRain(stamp)).toMatchObject({ ok: true, rulesComplete: true });
+  await retryMorningRain(stamp);
+  expect(m.weather).toHaveBeenCalledTimes(2); expect(m.create).toHaveBeenCalledOnce();
+  expect(m.get).toHaveBeenCalledWith(projectId, 'created'); expect(m.data.get(key)).toBe(date);
+  const updated = m.data.get(PLAN_RUN_KEY);
+  expect(updated.results).toMatchObject([{ id: 'daily-plan', updated: 3 }, { id: 'rain-reminder', status: 'success', updated: 1 }]);
+  expect(m.data.get(RULE_RUN_KEY)).toEqual(updated);
+  expect(m.data.get(DAILY_PLAN_KEY).briefing).toEqual({ rules: updated, selected: ['keep'] });
+});
+
+it('预报无雨不重读待办，不覆盖较新的显隐记录', async () => {
+  const stamp = failedMorning();
+  m.data.set(RULE_RUN_KEY, { generatedAt: 'newer' });
+  m.weather.mockResolvedValue({ stale: false, days: { [date]: { code: 0, precipitation: 0 } } });
+  expect(await retryMorningRain(stamp)).toMatchObject({ ok: true });
+  expect(m.historyRead).not.toHaveBeenCalled(); expect(m.filter).not.toHaveBeenCalled(); expect(m.create).not.toHaveBeenCalled();
+  expect(m.data.get(key)).toBe(date); expect(m.data.get(RULE_RUN_KEY)).toEqual({ generatedAt: 'newer' });
+});
+
+it('自动补跑拒绝过期快照、午后和连接变更', async () => {
+  const stamp = failedMorning();
+  await retryMorningRain('stale');
+  m.data.get(DAILY_PLAN_KEY).connectionId = 'other';
+  await retryMorningRain(stamp);
+  failedMorning(); vi.setSystemTime(new Date(`${date}T12:00:00+08:00`));
+  await retryMorningRain(stamp);
+  expect(m.weather).not.toHaveBeenCalled(); expect(m.create).not.toHaveBeenCalled();
+});
 
 it('默认关闭，不读取数据或获得锁', async () => {
   const report = vi.fn(); await runRainReminderReplay(undefined, report); await runRainReminderReplay(' ', report);

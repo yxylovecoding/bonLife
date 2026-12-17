@@ -244,6 +244,12 @@ async function handler(req: VercelRequest, res: VercelResponse) {
     }
     if (req.query?.action === 'daily-email') return res.status(410).json({ error: '每日邮件已取消' });
     if (isCron && automaticRestWindow()) return res.status(200).json({ ok: true, skipped: 'rest-window' });
+    if (req.query?.action === 'rain-retry') {
+      if (!isCron || !cloudSchedulerAuthOk(req)) return res.status(403).json({ error: 'scheduler authorization required' });
+      const { retryMorningRain } = await import('./_rainReminderReplay.js');
+      const result = await retryMorningRain(req.query.run);
+      return res.status(result.busy ? 202 : 200).json(result);
+    }
     if (req.query?.action === 'orche-journal') {
       if (!isOwnerScope()) return res.status(403).json({ error: 'owner authorization required' });
       const { deliverOrcheJournal, parseOrcheJournalEvents, readOrcheJournal } = await import('./_orcheJournal.js');

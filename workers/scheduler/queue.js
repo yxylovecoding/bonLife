@@ -240,7 +240,11 @@ export class SchedulerQueue {
       });
       if (!claimed) return;
       const action = claimed.steps[claimed.index];
-      const result = await callAction(action, this.env, claimed.attempt);
+      // Retain the original step for journal and completion accounting. A
+      // weather retry stays scoped across restarts and readiness/busy retries.
+      const rainRetry = claimed.results.find(item => item.action === action)?.rainRetry;
+      const result = await callAction(rainRetry ? 'rain-retry' : action, this.env, claimed.attempt, undefined, rainRetry);
+      if (rainRetry && canRetry(result)) result.rainRetry = rainRetry;
       await this.change(async state => {
         const job = state.jobs.find(item => item.id === claimed.id);
         if (!job || job.inFlightUntil !== claimed.inFlightUntil) return;

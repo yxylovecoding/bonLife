@@ -18,6 +18,7 @@ export async function planRainReminder(api: TickTickApi, options: {
   calendarState: unknown; now: Date; deferState: (save: () => Promise<unknown>) => void;
   verifyReminder: () => Promise<boolean>;
   manualDate?: string;
+  retryForecast?: { checkedAt: Date; forecast: Awaited<ReturnType<typeof readRainReminderForecast>> };
 }) {
   const { day, hidden } = sleepWindow(options.now);
   const noon = Date.parse(`${day}T12:00:00+08:00`);
@@ -35,8 +36,8 @@ export async function planRainReminder(api: TickTickApi, options: {
   if ([...options.tasks, ...options.completedTasks, ...options.abandonedTasks].some(task => isRainReminderOnDay(task, day))) {
     finish(true); return { reason: '已有同日关窗，不重复创建' };
   }
-  const checkedAt = new Date();
-  const forecast = await readRainReminderForecast(day, options.calendarState);
+  const checkedAt = options.retryForecast?.checkedAt ?? new Date();
+  const forecast = options.retryForecast?.forecast ?? await readRainReminderForecast(day, options.calendarState);
   if (forecast.rainy) {
     const time = `${day}T08:00:00+0800`;
     const hourly = await readHourlyRain(forecast.city, day);
