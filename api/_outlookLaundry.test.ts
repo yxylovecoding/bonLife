@@ -17,6 +17,7 @@ vi.mock('@vercel/kv', () => ({ kv: {
 } }));
 let task: TickTickTask;
 let events: Map<string, any>;
+let eventCalendars: Map<string, string>;
 let writes: { method: string; body: any; headers: any }[];
 let loseCreateResponse: boolean;
 let rejectPatch: boolean;
@@ -29,7 +30,7 @@ function cycle(completion = '2026-10-05T03:56:00Z') {
   data.set(LAUNDRY_STATE_KEY, { connectionId: 'tick', anchors: { wash: { projectId: 'life', repeatFlag: task.repeatFlag, completion, target: '2026-10-10' } } });
 }
 beforeEach(() => {
-  vi.stubEnv('SYNC_SECRET', 'test'); data.clear(); events = new Map(); writes = []; loseCreateResponse = false; rejectPatch = false;
+  vi.stubEnv('SYNC_SECRET', 'test'); data.clear(); events = new Map(); eventCalendars = new Map(); writes = []; loseCreateResponse = false; rejectPatch = false;
   task = { id: 'wash', projectId: 'life', title: '洗衣服', status: 0, startDate: '2026-10-08T00:00:00Z', dueDate: '2026-10-08T01:00:00Z',
     isAllDay: false, timeZone: 'Asia/Shanghai', repeatFlag: 'RRULE:FREQ=DAILY;INTERVAL=5', content: '（1h1m）' };
   vi.mocked(api.getTask).mockReset().mockImplementation(async () => structuredClone(task)); cycle();
@@ -38,9 +39,13 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit = {}) => {
     const url = new URL(input), method = init.method ?? 'GET';
     expect(url.origin).toBe('https://graph.microsoft.com');
+    if (url.pathname === '/v1.0/me/calendars') return json({ value: [
+      { id: 'calendar', name: '日历', canEdit: true }, { id: 'work-calendar', name: '干', canEdit: true },
+    ] });
     if (method === 'POST') {
       const body = JSON.parse(init.body as string), id = `event-${events.size + 1}`;
       const event = { ...body, id, type: 'singleInstance', '@odata.etag': 'v1' }; events.set(id, event); writes.push({ method, body, headers: init.headers });
+      eventCalendars.set(id, url.pathname.split('/')[4]);
       if (loseCreateResponse) { loseCreateResponse = false; throw new TypeError('connection lost after write'); }
       return json(event, 201);
     }
@@ -57,7 +62,8 @@ beforeEach(() => {
     }
     if (id === 'events') {
       const subject = url.searchParams.get('$filter')?.match(/^subject eq '(.+)'$/)?.[1];
-      return json({ value: [...events.values()].filter(event => event.subject === subject) });
+      return json({ value: [...events.values()].filter(event => event.subject === subject
+        && (!eventCalendars.has(event.id) || eventCalendars.get(event.id) === url.pathname.split('/')[4])) });
     }
     return events.has(id) ? json(events.get(id)) : json({}, 404);
   }));
@@ -97,6 +103,9 @@ it('游泳预约依照各自时刻创建，改期只更新原日程，实际完�
     tasks: [task, other, preparation, wrongCity], calendarState,
   });
   expect(await sync()).toMatchObject({ created: 2, updated: 0 });
+  expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST')
+    .every(([url]) => String(url).includes('/calendars/work-calendar/events'))).toBe(true);
+  expect(data.get(OUTLOOK_WRITE_KEY).calendarId).toBe('calendar');
   expect(events.get('event-1')).toMatchObject({ subject: '游泳', start: { dateTime: `${dates[0]}T12:15:00` }, end: { dateTime: `${dates[0]}T13:00:00` } });
   expect(events.get('event-2')).toMatchObject({ start: { dateTime: `${dates[1]}T21:00:00` }, end: { dateTime: `${dates[1]}T22:00:00` } });
   vi.mocked(fetch).mockClear();
@@ -125,6 +134,57 @@ it('游泳结束时刻缺失时沿用待办估时，全天和已完成任务不�
   expect(swimmingEventPlan({ ...swim, isAllDay: true }, '2026-10-05', {})).toBeNull();
   expect(swimmingEventPlan({ ...swim, status: 2 }, '2026-10-05', {})).toBeNull();
 });
+
+it('游泳从旧目标迁到干，目标回读成功后才删除旧预约，再次同步零请求', async () => {
+  task = { ...task, title: '游泳', content: '' };
+  const sync = () => syncSwimmingOutlook(api, { ...options(), history: [], excludedTaskIds: new Set(), calendarState: {} });
+  // Simulate the earlier version writing its appointment to the shared calendar.
+  data.set(OUTLOOK_WRITE_KEY, { ...data.get(OUTLOOK_WRITE_KEY), calendarName: '干' });
+  expect(await sync()).toMatchObject({ created: 1 });
+  expect(eventCalendars.get('event-1')).toBe('calendar');
+  data.set(OUTLOOK_WRITE_KEY, { ...data.get(OUTLOOK_WRITE_KEY), calendarName: '日历' });
+  expect(await sync()).toMatchObject({ created: 1, deleted: 1 });
+  expect(events.has('event-1')).toBe(false);
+  expect(eventCalendars.get('event-2')).toBe('work-calendar');
+  expect(writes.filter(write => write.method === 'POST')[1].body.transactionId)
+    .not.toBe(writes.filter(write => write.method === 'POST')[0].body.transactionId);
+  vi.mocked(fetch).mockClear();
+  expect(await sync()).toMatchObject({ skipped: 1 });
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('游泳迁移保留人工改时的旧日程', async () => {
+  task = { ...task, title: '游泳', content: '' };
+  const sync = () => syncSwimmingOutlook(api, { ...options(), history: [], excludedTaskIds: new Set(), calendarState: {} });
+  data.set(OUTLOOK_WRITE_KEY, { ...data.get(OUTLOOK_WRITE_KEY), calendarName: '干' });
+  await sync();
+  events.get('event-1').start.dateTime = '2026-10-08T09:00:00';
+  data.set(OUTLOOK_WRITE_KEY, { ...data.get(OUTLOOK_WRITE_KEY), calendarName: '日历' });
+  expect(await sync()).toMatchObject({ created: 1, deleted: 0 });
+  expect(events.has('event-1')).toBe(true);
+});
+
+it('游泳新日历写入失败时保留旧预约，下一轮查重恢复后再清理', async () => {
+  task = { ...task, title: '游泳', content: '' };
+  const sync = () => syncSwimmingOutlook(api, { ...options(), history: [], excludedTaskIds: new Set(), calendarState: {} });
+  data.set(OUTLOOK_WRITE_KEY, { ...data.get(OUTLOOK_WRITE_KEY), calendarName: '干' });
+  await sync();
+  data.set(OUTLOOK_WRITE_KEY, { ...data.get(OUTLOOK_WRITE_KEY), calendarName: '日历' });
+  loseCreateResponse = true;
+  expect(await sync()).toHaveProperty('error');
+  expect(events.has('event-1')).toBe(true);
+  expect(await sync()).toMatchObject({ created: 0, deleted: 1 });
+  expect(events.has('event-1')).toBe(false);
+});
+
+it.each([{ calendars: [] }, { calendars: [{ id: 'a', name: '干', canEdit: true }, { id: 'b', name: '干', canEdit: true }] }])(
+  '游泳目标缺失或不唯一时报告错误，不写入共用日历 %#', async ({ calendars }) => {
+    task = { ...task, title: '游泳' };
+    vi.mocked(fetch).mockResolvedValue(json({ value: calendars }));
+    const result = await syncSwimmingOutlook(api, { ...options(), history: [], excludedTaskIds: new Set(), calendarState: {} });
+    expect(result).toMatchObject({ error: '请核对唯一可编辑的「干」日历', created: 0 });
+    expect(writes).toEqual([]);
+  });
 
 it('合并接车待办时清理关联的未来预约副本，重复同步不调用 Outlook', async () => {
   task = { ...task, title: '接电动车', repeatFlag: undefined, content: '(20m)\nBonBills charging pickup: life/charge/initial' };

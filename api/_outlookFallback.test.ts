@@ -57,6 +57,17 @@ it('同名不同日历、无写权限、短密钥及尚未启用的主连接均�
   await expect(connectOutlookFallback(backupUrl, secret)).rejects.toThrow('先连接');
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+it('游泳独立目标沿用 Make，不将未核实的日历转发给备用连接', async () => {
+  const fetch = vi.fn().mockResolvedValue(result({ id: 'swim' }));
+  vi.stubGlobal('fetch', fetch);
+  const client = await outlookGraphClient(connection(), undefined, 'work-calendar');
+  expect(await client('/me/calendars/work-calendar/events/swim')).toEqual({ id: 'swim' });
+  expect(fetch.mock.calls[0][0]).toBe(makeUrl);
+  fetch.mockRejectedValue(new TypeError('network failed'));
+  await expect(client('/me/calendars/work-calendar/events/swim')).rejects.toThrow('Make');
+  expect(fetch.mock.calls.every(([url]) => url === makeUrl)).toBe(true);
+});
+
 it('平时优先使用 Make，不额外探测或消耗备用额度', async () => {
   const fetch = vi.fn().mockResolvedValue(result({ id: 'event' })); vi.stubGlobal('fetch', fetch);
   expect(await (await outlookGraphClient(connection()))(eventPath)).toEqual({ id: 'event' });

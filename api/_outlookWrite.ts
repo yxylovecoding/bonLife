@@ -16,6 +16,7 @@ export interface WriteConnection {
   provider?: 'microsoft' | 'make';
   fallback?: { provider: 'activepieces'; encrypted: string; calendarId: string };
   calendarId?: string; calendarName?: string; lastSyncAt?: string; lastError?: string;
+  taskCalendars?: Record<string, { id: string; name: string }>;
   syncErrors?: Record<string, string>;
   syncUsage?: Record<string, { at: string; reads: number; creates: number; updates: number; deletes: number; skipped: number; failed: boolean }>;
 }
@@ -187,13 +188,14 @@ function relayClient(provider: 'make' | 'activepieces', credentials: RelayCreden
     return data.body as T;
   };
 }
-export async function outlookGraphClient(connection: WriteConnection, onRequest?: (method: string) => void): Promise<GraphClient> {
+export async function outlookGraphClient(connection: WriteConnection, onRequest?: (method: string) => void,
+  targetCalendarId = connection.calendarId): Promise<GraphClient> {
   if (connection.provider !== 'make') {
     const token = await accessToken(connection);
     return <T>(path: string, init?: RequestInit) => { onRequest?.(init?.method ?? 'GET'); return graphRequest<T>(token, path, init); };
   }
   const primary = relayClient('make', unsealOutlookWrite<RelayCredentials>(connection.encrypted), connection.fallback ? 12_000 : 25_000, onRequest);
-  if (!connection.fallback || connection.fallback.calendarId !== connection.calendarId) return primary;
+  if (!connection.fallback || connection.fallback.calendarId !== targetCalendarId) return primary;
   const backup = relayClient('activepieces', unsealOutlookWrite<RelayCredentials>(connection.fallback.encrypted), 12_000, onRequest);
   const saved = await kv.get<RelayState>(RELAY_STATE_KEY);
   let state: RelayState = saved?.connectionId === connection.id ? saved : { connectionId: connection.id, activeProvider: 'make' };

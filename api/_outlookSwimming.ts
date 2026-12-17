@@ -37,6 +37,7 @@ export function swimmingEventPlan(task: TickTickTask, today: string, calendarSta
 
 export function syncSwimmingOutlook(api: TickTickApi, options: RecurringTaskEventOptions & { calendarState: unknown }) {
   return syncRecurringTaskOutlook(api, options, {
+    calendarName: '干',
     timeSource: 'task', completionBySeries: true,
     subject: SUBJECT, propertyId: SWIMMING_EVENT_PROPERTY, statePrefix: 'outlook:swimming-events:v1',
     cyclesKey: 'ticktick:swimming-cycles:v1',

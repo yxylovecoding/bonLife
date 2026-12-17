@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 import { kv } from './_accountKv.js';
 import { calendarDateInTimeZone, routineTaskDate, type TickTickApi, type TickTickTask } from './_ticktickTrips.js';
 import { wallTimeInstant } from './_calendarTimezone.js';
-import { OUTLOOK_WRITE_KEY, OutlookWriteError, outlookGraphClient, withOutlookWriteLock, type GraphClient, type WriteConnection } from './_outlookWrite.js';
+import { OUTLOOK_WRITE_KEY, OutlookWriteError, outlookGraphClient, writableCalendars, withOutlookWriteLock, type GraphClient, type WriteConnection } from './_outlookWrite.js';
 
-interface Entry { eventId?: string; transactionId: string; deleted?: boolean; replacement?: number; adoptTaskUrl?: string; verifiedPlan?: string; verifiedOn?: string; duplicatesChecked?: boolean }
+interface Entry { eventId?: string; transactionId: string; deleted?: boolean; replacement?: number; adoptTaskUrl?: string; verifiedPlan?: string; verifiedOn?: string; duplicatesChecked?: boolean; previousCalendarChecked?: boolean }
 interface EventsState { entries: Record<string, Entry> }
 export interface EventTime { dateTime: string; timeZone: string }
 interface CalendarEvent {
@@ -23,6 +23,7 @@ export interface TaskEventOptions {
 }
 export interface EventSpec {
   subject: string; propertyId: string; statePrefix: string;
+  calendarName?: string;
   timeSource?: 'task';
   mergedTasks?: (task: TickTickTask) => Pick<TickTickTask, 'projectId' | 'id'>[];
   cycle: (task: TickTickTask) => string | null;
@@ -95,11 +96,13 @@ async function taskAppointments(request: GraphClient, connection: WriteConnectio
   throw new OutlookWriteError(`${spec.subject}日程查重未完成，请稍后重试`);
 }
 async function syncEvents(request: GraphClient, connection: WriteConnection, api: TickTickApi, options: TaskEventOptions,
-  spec: EventSpec, keepLease: () => Promise<void>) {
+  spec: EventSpec, keepLease: () => Promise<void>, previousCalendar?: { id: string; request: GraphClient }) {
   const expand = propertyExpand(spec.propertyId);
   const calendarPath = `/me/calendars/${encodeURIComponent(connection.calendarId!)}/events`;
   const stateKey = `${spec.statePrefix}:${digest(connection.calendarId!)}`;
   const state = await kv.get<EventsState>(stateKey) ?? { entries: {} };
+  const previousState = previousCalendar
+    ? await kv.get<EventsState>(`${spec.statePrefix}:${digest(previousCalendar.id)}`) : null;
   const now = options.now?.getTime() ?? Date.now();
   const since = Math.max(Date.parse(`${options.today}T00:00:00+08:00`), now);
   let created = 0, updated = 0, deleted = 0, verifiedCount = 0, skipped = 0;
@@ -121,17 +124,45 @@ async function syncEvents(request: GraphClient, connection: WriteConnection, api
     const plan = spec.plan(task);
     if (!plan) continue;
     const key = digest(`${options.ticktickConnectionId}:${task.projectId}:${task.id}:${cycle}`);
-    const entry = state.entries[key] ??= { transactionId: key };
+    const entry = state.entries[key] ??= { transactionId: spec.calendarName ? digest(`${key}:calendar:${connection.calendarId}`) : key };
     const mergedTasks = spec.mergedTasks?.(task) ?? [];
     const fingerprint = digest(JSON.stringify(spec.timeSource === 'task' ? { plan, mergedTasks, timeSource: 'task' }
       : mergedTasks.length ? { plan, mergedTasks } : plan));
+    const cleanPrevious = async () => {
+      if (!previousCalendar || entry.previousCalendarChecked) return;
+      const previous = previousState?.entries[key];
+      if (previous?.eventId && !previous.deleted) {
+        const path = `/me/calendars/${encodeURIComponent(previousCalendar.id)}/events/${encodeURIComponent(previous.eventId)}`;
+        let old: CalendarEvent | undefined;
+        try { old = await previousCalendar.request<CalendarEvent>(`${path}?${expand}&${select}`); }
+        catch (error) { if (!(error instanceof OutlookWriteError) || error.status !== 404) throw error; }
+        const unchanged = old && previous.verifiedPlan === digest(JSON.stringify({ plan: { ...plan,
+          start: localEventTime(eventInstant(old.start)), end: localEventTime(eventInstant(old.end)) }, mergedTasks, timeSource: 'task' }));
+        if (old && unchanged && owned(old, key, spec.propertyId) && futureAppointment(old, since, spec)) {
+          // Verify the destination and current task before removing the old appointment.
+          const confirmed = await request<CalendarEvent>(`${calendarPath}/${encodeURIComponent(entry.eventId!)}?${expand}&${select}`);
+          const fresh = await api.getTask(task.projectId, task.id);
+          if (!owned(confirmed, key, spec.propertyId) || !matchesPlan(confirmed, plan)
+            || spec.cycle(fresh) !== cycle || JSON.stringify(spec.plan(fresh)) !== JSON.stringify(plan))
+            throw new OutlookWriteError('游泳日程迁移尚未确认，请稍后重试');
+          if (!old['@odata.etag']) throw new OutlookWriteError('日程版本不可用，请稍后重试');
+          await keepLease();
+          await previousCalendar.request(path, { method: 'DELETE', headers: { 'If-Match': old['@odata.etag'] } });
+          try { await previousCalendar.request(`${path}?$select=id`); throw new OutlookWriteError('旧游泳日程删除未确认，请稍后重试'); }
+          catch (error) { if (!(error instanceof OutlookWriteError) || error.status !== 404) throw error; }
+          deleted++;
+        }
+      }
+      entry.previousCalendarChecked = true;
+      await kv.set(stateKey, state);
+    };
     let event: CalendarEvent | undefined;
     // Only the corresponding task's effective plan/cycle can trigger another
     // Outlook call. Midnight, the appointment date and time elapsed do not.
     // State is already scoped to the account, target calendar and task cycle.
     // Unconfirmed writes retain their recovery path until verified.
     if (entry.eventId && !entry.deleted && !entry.adoptTaskUrl && entry.duplicatesChecked && entry.verifiedPlan === fingerprint) {
-      skipped++; continue;
+      await cleanPrevious(); skipped++; continue;
     }
     // Include linked appointments from older cycles and connector-created copies,
     // which cannot be found by the current cycle's extended property alone.
@@ -159,7 +190,7 @@ async function syncEvents(request: GraphClient, connection: WriteConnection, api
       if (!event) event = candidates.find(candidate => eventInstant(candidate.start) === eventInstant(plan.start)) ?? candidates[0];
       if (!event && (entry.eventId || entry.deleted)) {
         entry.replacement = (entry.replacement ?? 0) + 1;
-        entry.transactionId = digest(`${key}:replacement:${entry.replacement}`);
+        entry.transactionId = digest(`${key}:calendar:${connection.calendarId}:replacement:${entry.replacement}`);
         delete entry.eventId; delete entry.deleted; delete entry.verifiedOn;
         await kv.set(stateKey, state);
       }
@@ -224,6 +255,7 @@ async function syncEvents(request: GraphClient, connection: WriteConnection, api
       throw new OutlookWriteError(`旧${spec.subject}日程删除未确认，请稍后重试`);
     }
     await verify(entry, fingerprint);
+    await cleanPrevious();
   }
   return { created, updated, deleted, verifiedCount, skipped };
 }
@@ -236,13 +268,29 @@ export async function syncTaskOutlook(api: TickTickApi, options: TaskEventOption
     (connection.syncUsage ??= {})[spec.subject] = usage;
     try {
       let client: Promise<GraphClient> | undefined;
-      const request: GraphClient = async (path, init) => (await (client ??= outlookGraphClient(connection, method => {
+      const onRequest = (method: string) => {
         if (method === 'GET') usage.reads++;
         else if (method === 'POST') usage.creates++;
         else if (method === 'PATCH') usage.updates++;
         else if (method === 'DELETE') usage.deletes++;
-      })))(path, init);
-      const result = await syncEvents(request, connection, api, options, spec, keepLease);
+      };
+      let calendarId = connection.calendarId;
+      if (spec.calendarName && connection.calendarName !== spec.calendarName) {
+        let target = connection.taskCalendars?.[spec.subject];
+        if (target?.name !== spec.calendarName) {
+          const calendars = await writableCalendars(await outlookGraphClient(connection, onRequest));
+          const matches = calendars.filter(calendar => calendar.name === spec.calendarName);
+          if (matches.length !== 1) throw new OutlookWriteError(`请核对唯一可编辑的「${spec.calendarName}」日历`, 400);
+          target = { id: matches[0].id, name: matches[0].name };
+          (connection.taskCalendars ??= {})[spec.subject] = target;
+        }
+        calendarId = target.id;
+      }
+      const request: GraphClient = async (path, init) => (await (client ??= outlookGraphClient(connection, onRequest, calendarId)))(path, init);
+      let previousClient: Promise<GraphClient> | undefined;
+      const result = await syncEvents(request, { ...connection, calendarId }, api, options, spec, keepLease,
+        calendarId !== connection.calendarId ? { id: connection.calendarId,
+          request: async (path, init) => (await (previousClient ??= outlookGraphClient(connection, onRequest)))(path, init) } : undefined);
       usage.skipped = result.skipped;
       if (result.verifiedCount) connection.lastSyncAt = new Date().toISOString();
       if (connection.syncErrors) delete connection.syncErrors[spec.subject];
