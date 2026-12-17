@@ -1,12 +1,14 @@
 import { BODY_REGIONS, categoryLabel, type BodyRegion, type ClothesItem } from './types.js';
 
+export type WarmthPiece = Pick<ClothesItem, 'name' | 'subtype' | 'category' | 'thickness' | 'warmth' | 'learnedWarmth' | 'sleepwear' | 'warmthRegions'>;
 export type WarmthTotals = Record<BodyRegion, number>;
 export const COMFORT_TEMPERATURE = 26;
-export function itemRegions(item: ClothesItem): BodyRegion[] {
+export function itemRegions(item: WarmthPiece): BodyRegion[] {
   if (item.warmthRegions) return item.warmthRegions;
   const category = categoryLabel(item.category);
+  const name = item.subtype && item.subtype !== category ? item.subtype : item.name;
   if (category === '连衣裙') return ['upper', 'lower'];
-  if (category === '下装' || (category === '内衣' && /裤/.test(item.name))) return ['lower'];
+  if (category === '下装' || (category === '内衣' && /裤/.test(name))) return ['lower'];
   if (['内衣', '上衣', '外套'].includes(category)) return ['upper'];
   if (category === '鞋') return ['feet'];
   if (category !== '配饰') return [];
@@ -14,7 +16,7 @@ export function itemRegions(item: ClothesItem): BodyRegion[] {
     ['head', /帽|耳罩|hat|beanie|cap|earmuff/i], ['face', /口罩|面罩|mask/i],
     ['neck', /围巾|围脖|脖套|领套|scarf|neckwarmer/i], ['feet', /袜|sock/i], ['hands', /手套|glove|mitten/i],
   ];
-  return names.filter(([, pattern]) => pattern.test(item.name)).map(([region]) => region);
+  return names.filter(([, pattern]) => pattern.test(name)).map(([region]) => region);
 }
 export function accessoriesOverlap(a: ClothesItem, b: ClothesItem) {
   if (categoryLabel(a.category) !== '配饰' || categoryLabel(b.category) !== '配饰') return false;
@@ -23,8 +25,8 @@ export function accessoriesOverlap(a: ClothesItem, b: ClothesItem) {
 }
 
 // Initial personal estimates. An explicit wardrobe value always takes precedence.
-export function estimateWarmth(item: ClothesItem): number {
-  const category = categoryLabel(item.category), name = item.name;
+export function estimateWarmth(item: WarmthPiece): number {
+  const category = categoryLabel(item.category), name = item.subtype && item.subtype !== category ? item.subtype : item.name;
   if (category === '文胸') return 0;
   if (category === '鞋') {
     if (/凉鞋|拖鞋|sandal|slipper/i.test(name)) return .5;
@@ -57,8 +59,8 @@ export function estimateWarmth(item: ClothesItem): number {
   if (/长袖|衬衫/.test(name) && item.thickness === 1) return 1.5;
   return [1, 3, 5][item.thickness - 1];
 }
-export function itemWarmth(item: ClothesItem): number { return item.learnedWarmth ?? item.warmth ?? estimateWarmth(item); }
-export function warmthTotals(items: ClothesItem[]): WarmthTotals {
+export function itemWarmth(item: WarmthPiece): number { return item.learnedWarmth ?? item.warmth ?? estimateWarmth(item); }
+export function warmthTotals(items: WarmthPiece[]): WarmthTotals {
   return items.reduce((total, item) => {
     const warmth = itemWarmth(item);
     for (const region of itemRegions(item)) total[region] += warmth;
@@ -86,8 +88,8 @@ export function warmthGap(items: ClothesItem[], temperature: number, tolerance =
   // A thicker sock does not substitute for warmer shoes (or vice versa).
   return regions + Math.abs(shoes - shoesTarget) + Math.abs(totals.feet - shoes - (targets.feet - shoesTarget));
 }
-export function isOutdoorCoat(item: ClothesItem) { return categoryLabel(item.category) === '外套' && !item.sleepwear; }
-export function environmentWarmth(items: ClothesItem[], indoorCoat = false) {
+export function isOutdoorCoat(item: WarmthPiece) { return categoryLabel(item.category) === '外套' && !item.sleepwear; }
+export function environmentWarmth(items: WarmthPiece[], indoorCoat = false) {
   return {
     indoor: warmthTotals(indoorCoat ? items : items.filter((item) => !isOutdoorCoat(item))),
     outdoor: warmthTotals(items),

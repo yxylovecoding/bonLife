@@ -11,6 +11,9 @@ import { ClothesError, clothesRequest, photoUrl, readLocal, writeLocal } from '.
 import ItemEditor, { newItem, readItemDraft, type ItemDraft } from './ItemEditor';
 import { itemCategories, outfitPairCounts, updatePairCounts } from './pairing';
 import { itemWarmth } from './warmth';
+import { useWardrobe } from './WardrobeFilter';
+import { itemLabel, matchesItem } from './wardrobe';
+import { cityLabel } from '../utils/sceneCities';
 import Today from './Today';
 import SavedOutfits from './SavedOutfits';
 import PhotoOptimizer from './PhotoOptimizer';
@@ -60,6 +63,7 @@ function ClothesApp({ owner, onExpired }: { owner: string; onExpired: () => void
   const [tab, setTab] = useState<'today' | 'wardrobe' | 'outfits'>('today');
   const [size, setSize] = useState(() => readLocal<'small' | 'medium' | 'large'>(`bonclothes:view:${owner}`, 'medium'));
   const [category, setCategory] = useState('全部'), [status, setStatus] = useState('全部状态');
+  const [query, setQuery] = useState('');
   const [discarded, setDiscarded] = useState(false);
   const [data, setData] = useState<ClothesData | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(false);
   const [refresh, setRefresh] = useState(0), [editor, setEditor] = useState<ItemDraft | null>(null);
@@ -124,7 +128,8 @@ function ClothesApp({ owner, onExpired }: { owner: string; onExpired: () => void
   }
   const wardrobe = (data?.items ?? []).filter((item) => !item.deleted && (item.status === '已丢弃') === discarded);
   const discardedCount = (data?.items ?? []).filter((item) => !item.deleted && item.status === '已丢弃').length;
-  const items = wardrobe.filter((item) => (category === '全部' || (category === '睡衣' ? item.sleepwear : itemCategories(item).some((role) => role === category))) && (discarded || status === '全部状态' || item.status === status));
+  const { filtered, control } = useWardrobe(wardrobe, context.location, date, true);
+  const items = (discarded ? wardrobe : filtered).filter((item) => (discarded || matchesItem(item, query)) && (category === '全部' || (category === '睡衣' ? item.sleepwear : itemCategories(item).some((role) => role === category))) && (discarded || status === '全部状态' || item.status === status));
   return <main className="life-shell clothes-shell">
     <header className="life-header"><h1><img src="/bonclothes.svg" alt="" width="27" height="27" />BonClothes</h1><div className="life-header-actions"><a href={APP_LINKS.log.url}>BonLog</a><InstallApp app="clothes" /><button onClick={async () => {
       try { await requestSession({ method: 'DELETE' }); localStorage.setItem('bonclothes-logout-at', String(Date.now())); onExpired(); }
@@ -139,14 +144,15 @@ function ClothesApp({ owner, onExpired }: { owner: string; onExpired: () => void
         : <section aria-label={discarded ? '已丢弃衣物' : '衣柜'}><div className="clothes-wardrobe-toolbar"><div>{discarded && <><button type="button" className="clothes-icon-button" aria-label="返回衣柜" title="返回衣柜" onClick={() => setDiscarded(false)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14" /></svg></button><span className="clothes-archive-label">已丢弃{discardedCount > 0 ? ` · ${discardedCount}` : ''}</span></>}<select aria-label="衣物分类" value={category} onChange={(e) => setCategory(e.target.value)}>{['全部', ...CATEGORIES, '睡衣'].map((value) => <option key={value}>{value}</option>)}</select>{!discarded && <select aria-label="衣物状态" value={status} onChange={(e) => setStatus(e.target.value)}>{['全部状态', '可穿', '收起'].map((value) => <option key={value}>{value}</option>)}</select>}</div>{!discarded && <div><button type="button" className="clothes-icon-button" aria-label={`查看已丢弃衣物（${discardedCount} 件）`} title={`已丢弃（${discardedCount} 件）`} onClick={() => setDiscarded(true)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6" /></svg></button><button className="life-primary" onClick={() => {
           const draft = readItemDraft(owner); setEditor(draft ?? { item: newItem(), photo: '', mutationId: crypto.randomUUID() });
         }}>{hasDraft ? '继续编辑' : '新增衣物'}</button></div>}</div>
+          {!discarded && <div className="clothes-wardrobe-search">{control}<input type="search" aria-label="搜索衣柜" placeholder="名称、昵称或分类" value={query} onChange={e => setQuery(e.target.value)} /></div>}
           {!discarded && <div className="clothes-view" aria-label="衣柜视图"><span>图片大小</span>{([['small', '小'], ['medium', '中'], ['large', '大']] as const).map(([value, label]) => <button key={value} aria-pressed={size === value} onClick={() => { setSize(value); writeLocal(`bonclothes:view:${owner}`, value); }}>{label}</button>)}</div>}
-          {discarded ? <div className="clothes-discarded-list">{items.map((item) => <button type="button" key={item.id} className="clothes-row" onClick={() => openItem(item)}><strong>{item.name}</strong><span>{categoryLabel(item.category)} · {item.color} <span aria-hidden="true">›</span></span></button>)}</div>
-            : <div className={`clothes-grid clothes-wardrobe-grid clothes-size-${size}`}>{items.map((item) => <button className="clothes-card" key={item.id} onClick={() => openItem(item)}><img loading="lazy" src={photoUrl(item.photoId)} alt={item.name} /><div className="clothes-card-caption"><strong>{item.name}</strong><span>{itemWarmth(item)}°C{item.sleepwear ? ' · 睡衣' : ''}{item.status === '收起' ? ' · 收起' : ''}</span></div></button>)}</div>}
+          {discarded ? <div className="clothes-discarded-list">{items.map((item) => <button type="button" key={item.id} className="clothes-row" onClick={() => openItem(item)}><strong>{itemLabel(item)}</strong><span>{categoryLabel(item.category)} · {item.color} <span aria-hidden="true">›</span></span></button>)}</div>
+            : <div className={`clothes-grid clothes-wardrobe-grid clothes-size-${size}`}>{items.map((item) => <button className="clothes-card" key={item.id} onClick={() => openItem(item)}><img loading="lazy" src={photoUrl(item.photoId)} alt={itemLabel(item)} /><div className="clothes-card-caption"><div><strong>{itemLabel(item)}</strong>{item.storageCity && <span>{cityLabel(item.storageCity)}</span>}</div><span>{itemWarmth(item)}°C{item.sleepwear ? ' · 睡衣' : ''}{item.status === '收起' ? ' · 收起' : ''}</span></div></button>)}</div>}
           {!items.length && <div className="clothes-empty">{wardrobe.length ? '暂无符合条件的衣物' : discarded ? '还没有丢弃的衣物' : '添加第一件衣物'}</div>}
         </section>}
     <footer className="clothes-footer"><a href={APP_LINKS.bills.url}>BonBills</a>{tab === 'wardrobe' && <PhotoOptimizer storage={data?.photoStorage} onExpired={onExpired} />}<button disabled={loading} onClick={() => refreshData()}>{loading ? '刷新中…' : '刷新'}</button></footer>
-    {editor && <ItemEditor initial={editor} owner={owner} onClose={() => { setEditor(null); setHasDraft(Boolean(readItemDraft(owner))); }} onSaved={saved} onExpired={onExpired} />}
-    {wearEditor && data && <WearEditor initial={wearEditor.draft} storageKey={wearEditor.storageKey} items={data.items} pairCounts={data.pairCounts ?? outfitPairCounts([...data.records, ...(data.outfits ?? [])])} onSaved={(record) => {
+    {editor && <ItemEditor recent={data?.recentLayers ?? []} temperatures={data?.layerWarmth ?? {}} currentCity={context.location} initial={editor} owner={owner} onClose={() => { setEditor(null); setHasDraft(Boolean(readItemDraft(owner))); }} onSaved={saved} onExpired={onExpired} />}
+    {wearEditor && data && <WearEditor recent={data.recentLayers ?? []} temperatures={data.layerWarmth ?? {}} initial={wearEditor.draft} storageKey={wearEditor.storageKey} items={data.items} pairCounts={data.pairCounts ?? outfitPairCounts([...data.records, ...(data.outfits ?? [])])} onSaved={(record) => {
       onRecord(record); refreshData(); setWearEditor(null); setHasWearDraft(Boolean(readWearDraft(owner, date))); setTab(record.kind === 'styled' ? 'outfits' : 'today');
       if (record.kind !== 'styled') setSelectedDate(record.date === today ? null : record.date);
     }} onClose={() => { setWearEditor(null); setHasWearDraft(Boolean(readWearDraft(owner, date))); }} onExpired={onExpired} onRefresh={() => refreshData()} />}

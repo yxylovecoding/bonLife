@@ -1,3 +1,4 @@
+import { currentCut, changeCut } from './BodySelector';
 import { describe, expect, it } from 'vitest';
 import { emptyContext, recommend, replacements } from './rules';
 import { pinReplacement, replacementChoices, replaceSelectedItem } from './outfitSelection';
@@ -15,6 +16,26 @@ const warm = piece('warm-top', '上衣', { warmth: 5 });
 const wardrobe = [top, warm, bottom, shoes, light, heavy];
 
 describe('推荐采纳与逐件选择', () => {
+  it('连衣与分体仅交换主体，保留外套、鞋、厚薄和未提交的另一套', () => {
+    const shirt = { category: '上衣' as const, name: '吊带', thickness: 1 as const };
+    const dress = { category: '连衣裙' as const, name: '吊带裙', thickness: 2 as const };
+    const split = { items: [bottom, light, shoes], layers: [shirt] };
+    expect(currentCut(split)).toBe('分体');
+    const onePiece = changeCut(split, '连衣');
+    expect(onePiece.items).toEqual([light, shoes]);
+    expect(onePiece.layers).toEqual([]);
+    expect(currentCut({ items: [], layers: [dress] })).toBe('连衣');
+    const restored = changeCut({ ...onePiece, layers: [dress] }, '分体');
+    expect(restored.layers).toEqual([shirt]);
+    expect(restored.items).toEqual([light, shoes, bottom]);
+    expect(changeCut(restored, '连衣').layers).toEqual([dress]);
+  });
+  it('同一单品切换穿法后不会重复提交', () => {
+    const dual = { ...top, wearAs: ['上衣', '外套'] as Category[] };
+    const onePiece = changeCut({ items: [dual], layers: [] }, '连衣');
+    const result = changeCut({ ...onePiece, items: [wearAs(dual, '外套')] }, '分体');
+    expect(result.items.map(item => item.category)).toEqual(['外套']);
+  });
   it('采纳后替换只修改点击的单件，文胸和其余衣物也不被自动增减', () => {
     const bra = piece('bra', '文胸');
     const selected = [bra, top, bottom, heavy, shoes];

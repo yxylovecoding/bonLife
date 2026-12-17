@@ -362,6 +362,46 @@ describe('衣柜与实际穿搭接口', () => {
     hashes.set(ITEMS_KEY, { [item.id]: item }); evalMock.mockResolvedValueOnce([-2, '']);
     expect((await call('POST', {}, body)).body.wardrobeChanged).toBe(true);
   });
+  it('纯分类和混搭独立保存、回读，分类不能伪造单品或保暖值', async () => {
+    const layers = [{ category: '下装', name: '瑜伽裤', thickness: 2, warmth: 39, id: item.id },
+      { category: '上衣', name: '吊带', thickness: 1 }, { category: '外套', name: '防晒外套', thickness: 1 }];
+    const body = { action: 'confirm', recordId: uid('categories'), context, revision: '', mutationId: uid('categories-new'),
+      items: [], layers, weather: null, purpose: '休闲', indoor: '很热', indoorTemperature: 20, outdoor: null, time: '09:00' };
+    const first = await call('POST', {}, body);
+    expect(first.status).toBe(200);
+    expect(first.body.value.layers[0]).toEqual({ name: '瑜伽裤', category: '下装', thickness: 2, warmth: 3 });
+    expect(first.body.value.items).toEqual([]);
+    expect(hashes.has(ITEMS_KEY)).toBe(false);
+    const loaded = (await call('GET', { date: context.date })).body;
+    expect(loaded.layerWarmth['下装:瑜伽裤:2']).toBe(4);
+    expect(loaded.wearCounts).toEqual({});
+    expect(loaded.recentLayers).toHaveLength(3);
+    hashes.set(ITEMS_KEY, { [item.id]: item });
+    const mixed = await call('POST', {}, { ...body, revision: first.body.value.revision, items: [item],
+      layers: [layers[0]], mutationId: uid('mixed-save') });
+    expect(mixed.status).toBe(200);
+    expect(mixed.body.value.layers[0].warmth).toBe(3);
+    const history = (await call('GET', { view: 'history', date: context.date })).body;
+    expect(history.records[0]).toEqual(mixed.body.value);
+    expect((await call('GET', { date: context.date })).body.wearCounts).toEqual({ [item.id]: 1 });
+    for (const invalid of [[], [null], [{ ...layers[0], thickness: 4 }], Array(25).fill(layers[0])]) {
+      expect((await call('POST', {}, { ...body, layers: invalid, mutationId: uid('bad-layers') })).status).toBe(400);
+    }
+  });
+  it('衣物存放城市、昵称和细分类可保存和清除', async () => {
+    hashes.set(ITEMS_KEY, { [item.id]: item });
+    const storageCity = { name: '北京', source: 'manual', latitude: 39.9, longitude: 116.4 };
+    const result = await call('POST', {}, { action: 'save-item', mutationId: uid('tag-city'), item: {
+      ...item, nickname: ' lulu吊带 ', subtype: '吊带', storageCity } });
+    expect(result.body.value).toMatchObject({ nickname: 'lulu吊带', subtype: '吊带', storageCity, name: item.name });
+    const loaded = (await call('GET', { date: context.date })).body.items[0];
+    expect(loaded.learnedWarmth).toBe(.5);
+    const cleared = await call('POST', {}, { action: 'save-item', item: { ...loaded, storageCity: null, nickname: '', subtype: '' }, mutationId: uid('clear-city') });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.value).not.toHaveProperty('nickname');
+    expect(cleared.body.value).not.toHaveProperty('storageCity');
+    expect(cleared.body.value).not.toHaveProperty('learnedWarmth');
+  });
   it('新记录同一天保留多套，用途和体感可独立修改，重试不会重复新增', async () => {
     hashes.set(ITEMS_KEY, { [item.id]: item });
     const body = { action: 'confirm', recordId: uid('wear-one'), context: { ...context, scene: null, active: null },
@@ -680,6 +720,17 @@ describe('出行预报与计划接口', () => {
     expect((await call('POST', {}, { ...body, plan: { ...plan, days: { '2026-10-05': { ...plan.days['2026-10-05'], active: true } } } })).status).toBe(400);
     expect((await call('POST', {}, { ...body, plan: { ...plan, endDate: '2026-10-04' } })).status).toBe(400);
     expect(evalMock.mock.calls.filter(([script]) => script === SAVE_CLOTHES)).toHaveLength(0);
+  });
+  it.each(['school', 'home', 'intern'])('拆分出游从上一段旅行之前最近的 %s 城市取衣，目的地独立', async tag => {
+    const origin = { name: '广州', latitude: 23.13, longitude: 113.26 };
+    const destination = { name: '北京', latitude: 39.9, longitude: 116.4 };
+    data.set('calendar-tags', { tagMap: { '2026-10-04': tag, '2026-10-05': 'travel', '2026-10-06': 'travel' },
+      dayOverrides: { '2026-10-04': { city: origin }, '2026-10-05': { city: destination }, '2026-10-06': { city: destination } } });
+    data.set('trip-tags', { tripSplits: { '2026-10-06': true } });
+    const result = await readClothesTrips('2026-10-05', 'Asia/Shanghai');
+    expect(result.trips).toHaveLength(2);
+    expect(result.trips[1].packingCity).toMatchObject(origin);
+    expect(result.trips[1].locations?.[0]).toMatchObject(destination);
   });
   it('行程消失保留计划，Outlook 失败仍能读取已有出游', async () => {
     data.set('calendar-tags', { tagMap: { '2026-10-06': 'travel' } }); data.set('trip-tags', { tripTags: { '2026-10-06': '杭州' } });

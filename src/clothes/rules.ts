@@ -122,7 +122,7 @@ export function recommend(items: ClothesItem[], context: ClothesDayContext, inpu
   const timesWorn = (list: ClothesItem[]) => list.reduce((sum, item) => sum + (wearCounts[item.id] ?? 0), 0);
   const social = context.purpose === '见朋友';
   const formal = context.purpose === '见重要的人';
-  const styledCounts = records.filter((record) => record.kind === 'styled' && (!formal || record.purpose === context.purpose)).reduce((counts, record) => {
+  const styledCounts = records.filter((record) => record.kind === 'styled' && !record.layers?.length && (!formal || record.purpose === context.purpose)).reduce((counts, record) => {
     const key = outfitKey(record.items);
     counts.set(key, (counts.get(key) ?? 0) + (record.purpose === context.purpose ? 2 : 1));
     return counts;

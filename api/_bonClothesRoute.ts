@@ -8,10 +8,11 @@ import { kv } from './_accountKv.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authOk, sameOrigin } from './_auth.js';
 import { CONTEXTS_KEY, ITEMS_KEY, WEAR_KEY, SAVE_CLOTHES, photoKey, receiptKey, signature, readClothesCalendar, readWeather, searchCities } from './_bonClothes.js';
-import { ClothesInputError, feelingsInput, numberInput, contextInput, dateInput, id, itemInput, locationInput, photoData, photoInput, requireInput, timezoneInput, validLayers } from './_clothesValidation.js';
+import { ClothesInputError, feelingsInput, numberInput, contextInput, dateInput, id, itemInput, layerInput, locationInput, photoData, photoInput, requireInput, timezoneInput, validLayers } from './_clothesValidation.js';
 import { CATEGORIES, MAX_OUTFIT_ITEMS, PURPOSES, SENSATIONS, categoryLabel, type ClothesDayContext, type ClothesItem, type WearRecord, type WeatherSnapshot } from '../src/clothes/types.js';
 import { itemCategories, wearAs, outfitPairCounts } from '../src/clothes/pairing.js';
-import { calibratedItems } from '../src/clothes/thermalLearning.js';
+import { recentLayers, layerValue, layerKey } from '../src/clothes/wardrobe.js';
+import { calibrateWardrobe } from '../src/clothes/thermalLearning.js';
 import { itemWarmth, normalizeItem, wearable } from '../src/clothes/warmth.js';
 import { TRIP_PLANS_KEY, readClothesTrips, readTripForecast, tripPlanInput } from './_clothesTrips.js';
 import { saveBonCalLocationRecord } from './_bonCal/repository.js';
@@ -100,7 +101,12 @@ async function handler(req: VercelRequest, res: VercelResponse) {
       const records = worn.filter((record) => dates.includes(record.date));
       const [items, context, locations] = await Promise.all([kv.hgetall<Record<string, ClothesItem>>(ITEMS_KEY), kv.hget<ClothesDayContext>(CONTEXTS_KEY, date), readCalendarLocations(date, date)]);
       const learningTimezone = timezoneInput(req.query.timezone ?? context?.timezone ?? 'Asia/Shanghai');
-      return privateJson(req, res, { photoStorage: r2Enabled() ? 'r2' : 'redis', calendarLocation: locations[date], items: calibratedItems(Object.values(items ?? {}).filter((item) => !item.deleted).map(normalizeItem), allRecords, deviceDate(new Date(), learningTimezone)), context: context ?? allRecords.find((record) => record.date === date)?.context ?? null, records, outfits, wearCounts: totalWearCounts(worn), pairCounts: outfitPairCounts(allRecords) });
+      const wardrobe = Object.values(items ?? {}).filter(item => !item.deleted).map(normalizeItem);
+      const calibrated = calibrateWardrobe(wardrobe, allRecords, deviceDate(new Date(), learningTimezone));
+      const recent = recentLayers(allRecords, wardrobe);
+      return privateJson(req, res, { photoStorage: r2Enabled() ? 'r2' : 'redis', calendarLocation: locations[date],
+        items: calibrated.items, ...(recent.length ? { recentLayers: recent } : {}),
+        ...(Object.keys(calibrated.layerWarmth).length ? { layerWarmth: calibrated.layerWarmth } : {}), context: context ?? allRecords.find((record) => record.date === date)?.context ?? null, records, outfits, wearCounts: totalWearCounts(worn), pairCounts: outfitPairCounts(allRecords) });
     }
     if (req.method !== 'POST') return res.status(405).json({ error: '请求方式无效' });
     let body: Record<string, any>;
@@ -186,12 +192,23 @@ async function handler(req: VercelRequest, res: VercelResponse) {
         requireInput(typeof body.time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(body.time), '穿着时间无效');
         requireInput(body.indoorCoat === undefined || typeof body.indoorCoat === 'boolean', '室内外套状态无效');
       }
-      requireInput(Array.isArray(body.items) && body.items.length > 0 && body.items.length <= MAX_OUTFIT_ITEMS, '请选择穿搭');
+      const requestedLayers: unknown = body.layers === undefined ? previous?.layers ?? [] : body.layers;
+      requireInput(Array.isArray(body.items) && Array.isArray(requestedLayers) && (manual || !requestedLayers.length)
+        && body.items.length + requestedLayers.length > 0 && body.items.length + requestedLayers.length <= MAX_OUTFIT_ITEMS, '请选择穿搭');
+      const inputs = requestedLayers.map(layerInput);
       checks = body.items.map((item: { id: unknown; revision: unknown }) => ({ id: id(item.id), revision: id(item.revision) }));
       requireInput(new Set(checks.map((item) => item.id)).size === checks.length, '衣物重复');
       const [learningRecords, learningItems] = await Promise.all([kv.hgetall<Record<string, WearRecord>>(WEAR_KEY), kv.hgetall<Record<string, ClothesItem>>(ITEMS_KEY)]);
       const currentItems = checks.map((check) => learningItems?.[check.id] ?? null);
-      const calibrated = new Map(calibratedItems(Object.values(learningItems ?? {}), Object.values(learningRecords ?? {}), deviceDate(new Date(), context.timezone)).map((item) => [item.id, item]));
+      const wardrobe = calibrateWardrobe(Object.values(learningItems ?? {}).filter(item => !item.deleted),
+        Object.values(learningRecords ?? {}), deviceDate(new Date(), context.timezone));
+      const calibrated = new Map(wardrobe.items.map(item => [item.id, item]));
+      const retainedLayers = [...(previous?.layers ?? [])];
+      const layers = inputs.map(layer => {
+        const index = retainedLayers.findIndex(entry => layerKey(entry) === layerKey(layer));
+        if (index >= 0) return retainedLayers.splice(index, 1)[0];
+        return { ...layer, warmth: layerValue(layer, wardrobe.layerWarmth) };
+      });
       const retained = new Set<string>();
       const items = currentItems.map((item, i) => {
         const check = checks[i];
@@ -229,7 +246,7 @@ async function handler(req: VercelRequest, res: VercelResponse) {
       const feelings = body.feelings === undefined ? previous?.feelings : feelingsInput(body.feelings);
       value = { ...(indoorTemperature !== undefined ? { indoorTemperature: kind === 'styled' ? null : indoorTemperature } : {}), ...(feelings ? { feelings: kind === 'styled' ? {} : Object.fromEntries(Object.entries(feelings).map(([period, entry]) => [period,
         body.purpose === '睡觉' ? { ...entry, ...(entry.cycling !== undefined ? { cycling: null } : {}), outdoor: null, outdoorTemperature: null } : entry])) } : {}), kind, ...(manual ? { id: field, purpose: body.purpose, indoor: kind === 'styled' ? null : body.indoor, outdoor: kind === 'styled' || body.purpose === '睡觉' ? null : body.outdoor, time: body.time,
-        ...(body.indoorCoat !== undefined || previous?.indoorCoat !== undefined ? { indoorCoat: body.indoorCoat ?? previous?.indoorCoat } : {}) } : {}), date: context.date, revision: mutationId, confirmedAt: previous?.confirmedAt ?? new Date().toISOString(), items, context, weather };
+        ...(body.indoorCoat !== undefined || previous?.indoorCoat !== undefined ? { indoorCoat: body.indoorCoat ?? previous?.indoorCoat } : {}) } : {}), date: context.date, revision: mutationId, confirmedAt: previous?.confirmedAt ?? new Date().toISOString(), items, ...(layers.length ? { layers } : {}), context, weather };
     } else throw new ClothesInputError('操作无效');
     if (photo && r2Enabled()) photo = JSON.stringify(await storeR2Photo(photo));
     const write = () => kv.eval<string[], [number, string | unknown]>(SAVE_CLOTHES,

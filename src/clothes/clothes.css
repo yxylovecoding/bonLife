@@ -120,7 +120,10 @@
 .clothes-history-pieces figcaption { font-size: 11px; margin-top: 6px; overflow-wrap: anywhere; }
 .clothes-dialog .clothes-upload { display: flex; flex-direction: column; gap: 10px; color: var(--life-muted); font-size: 12px; text-align: center; margin: 0 auto 24px; width: 150px; }
 .clothes-upload img { width: 150px; height: 175px; object-fit: contain; background: var(--clothes-photo); border-radius: 10px; }
-.clothes-upload input { font-size: 10px; padding: 3px; }
+.clothes-dialog .clothes-upload input {
+  position: absolute; width: 1px; height: 1px; padding: 0; clip-path: inset(50%); overflow: hidden;
+}
+.clothes-dialog .clothes-upload:focus-within { outline: 2px solid var(--life-accent); }
 .clothes-checks { display: flex; gap: 18px; margin-top: 20px; font-size: 12px; color: var(--life-muted); }
 .clothes-checks label { display: flex; align-items: center; gap: 7px; }
 .clothes-editor-actions .clothes-danger { color: #a95555; margin-right: auto; }
@@ -211,3 +214,63 @@
 .clothes-city-dialog[open] { display: flex; flex-direction: column; }
 .clothes-city-dialog > :not(.clothes-city-results) { flex-shrink: 0; }
 .clothes-city-results { min-height: 0; overflow-y: auto; }
+
+.clothes-wardrobe-search, .clothes-layer-row {
+  display: flex; gap: 10px; align-items: center; margin: 0 0 20px;
+}
+.clothes-wardrobe-search input, .clothes-city-filter {
+  min-width: 0; min-height: 40px; padding: 8px 10px; border: 1px solid var(--life-line);
+  border-radius: 8px; background: var(--clothes-field); color: var(--life-ink); font-size: 13px;
+}
+.clothes-wardrobe-search input { flex: 1; }
+.clothes-city-filter { max-width: 100%; text-overflow: ellipsis; align-self: end; }
+.clothes-wardrobe-search .clothes-city-filter, .clothes-row .clothes-city-filter { max-width: 54%; }
+.clothes-wardrobe-grid .clothes-card-caption { flex-wrap: wrap; gap: 5px; }
+.clothes-wardrobe-grid .clothes-card-caption > div { min-width: 0; }
+.clothes-wardrobe-grid .clothes-card-caption div span { overflow-wrap: anywhere; white-space: normal; }
+.clothes-layer-row { margin: 8px 0; font-size: 13px; }
+.clothes-layer-row > span { flex: 1; overflow-wrap: anywhere; }
+.clothes-layer-row .clothes-view { margin: 0; gap: 2px; flex-shrink: 0; }
+.clothes-layer-row > button { color: var(--life-muted); padding: 8px; font-size: 17px; }
+.clothes-layer-row .clothes-view button { min-height: 34px; border-radius: 8px; }
+.clothes-layer-picker { margin-bottom: 24px; }
+.clothes-layer-picker .clothes-fields { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; margin: 14px 0; }
+.clothes-layer-tags { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+.clothes-layer-tags > span, .clothes-layer-tags > button {
+  background: var(--clothes-field); border: 1px solid var(--life-line); border-radius: 16px;
+  padding: 7px 12px; font-size: 13px; color: var(--life-ink); overflow-wrap: anywhere;
+}
+.clothes-layer-tags:empty { display: none; }
+.clothes-layer-tags button:active { background: var(--clothes-soft); }
+.clothes-history-pieces:empty, .clothes-outfit-grid:empty { display: none; }
+.clothes-piece-nickname { display: block; font-size: 12px; margin-top: 6px; overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .clothes-wardrobe-search input, .clothes-city-filter { font-size: 16px; }
+}
+
+.clothes-cut {
+  display: flex; width: fit-content; margin: 12px auto; gap: 4px; padding: 3px;
+  background: var(--clothes-soft); border-radius: 12px;
+}
+.clothes-cut button { color: var(--life-muted); padding: 7px 26px; font-size: 13px; }
+.clothes-cut button[aria-pressed="true"] { color: var(--life-accent); background: white; box-shadow: 0 1px 3px #692f4d12; }
+.clothes-body { position: relative; width: min(100%, 330px); margin: 0 auto 18px; }
+.clothes-body svg { width: 100%; display: block; }
+.clothes-body .clothes-body-part {
+  position: absolute; width: 27%; transform: translateY(-50%); padding: 5px 3px;
+  min-height: 38px; font-size: 13px; background: var(--clothes-field); border: 1px solid var(--life-line);
+  color: var(--life-muted); border-radius: 12px;
+}
+.clothes-body-part strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; font-weight: 500; }
+.clothes-body-part[data-filled="true"] { background: var(--clothes-soft); color: var(--life-accent); }
+.clothes-body-part[aria-expanded="true"] { border-color: var(--life-accent); color: var(--life-accent); }
+.clothes-part-panel { border-block: 1px solid var(--life-line); padding: 16px 0; margin-bottom: 16px; font-size: 13px; }
+.clothes-part-panel strong { font-weight: 500; overflow-wrap: anywhere; }
+.clothes-part-panel .clothes-link { flex-shrink: 0; }
+.clothes-part-panel .clothes-layer-picker { margin-bottom: 12px; }
+.clothes-part-panel .clothes-wardrobe-search { margin: 0 0 8px; }
+.clothes-layer-row > .clothes-picked { display: flex; align-items: center; gap: 10px; flex: 1; padding: 4px; font-size: 13px; color: var(--life-ink); }
+.clothes-picked img { width: 36px; height: 44px; object-fit: contain; }
+.clothes-picked span { flex: 1; overflow-wrap: anywhere; text-align: left; }
+.clothes-picked small { color: var(--life-accent); }
+.clothes-picked[aria-pressed="true"] { background: var(--clothes-soft); }

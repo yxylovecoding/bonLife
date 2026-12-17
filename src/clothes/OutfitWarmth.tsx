@@ -1,7 +1,7 @@
-import { BODY_REGIONS, REGION_LABELS, type ClothesItem } from './types';
-import { environmentWarmth, isOutdoorCoat } from './warmth';
+import { BODY_REGIONS, REGION_LABELS } from './types';
+import { type WarmthPiece, environmentWarmth, isOutdoorCoat } from './warmth';
 
-export default function OutfitWarmth({ items, indoorCoat = false, indoorOnly = false }: { items: ClothesItem[]; indoorCoat?: boolean; indoorOnly?: boolean }) {
+export default function OutfitWarmth({ items, indoorCoat = false, indoorOnly = false }: { items: WarmthPiece[]; indoorCoat?: boolean; indoorOnly?: boolean }) {
   if (!items.length) return null;
   const totals = environmentWarmth(items, indoorCoat);
   const hasCoat = items.some(isOutdoorCoat);

@@ -1,3 +1,5 @@
+import { RecordedLayers } from './LayerPicker';
+import { itemLabel } from './wardrobe';
 import type { ClothesDayContext, ClothesItem, WearRecord } from './types';
 import { wearId } from './types';
 import ItemPhoto from './ItemPhoto';
@@ -22,11 +24,11 @@ export default function SavedOutfits({ outfits, items, context, onOpenWear, hasW
       const available = pieces.every((piece) => !!piece);
       return <article className="clothes-daily-record" key={wearId(outfit)}>
         <div className="clothes-row"><strong>{outfit.date}{outfit.purpose ? ` · ${outfit.purpose}` : ''}</strong><button className="clothes-link" onClick={() => onOpenWear(createWearDraft(context, null, [], outfit))}>编辑穿搭</button></div>
-        <div className="clothes-history-pieces">{outfit.items.map((item) => <figure key={item.id}><ItemPhoto item={item} current={items.find((piece) => piece.id === item.id)} /><figcaption>{item.name}</figcaption></figure>)}</div>
+        <RecordedLayers record={outfit} /><div className="clothes-history-pieces">{outfit.items.map((item) => <figure key={item.id}><ItemPhoto item={item} current={items.find((piece) => piece.id === item.id)} /><figcaption>{itemLabel(items.find(piece => piece.id === item.id) ?? item)}</figcaption></figure>)}</div>
         <WearDetails record={outfit} />
         <div className="clothes-row">{!available ? <span className="clothes-muted">部分衣物不可穿</span> : <span />}<button className="clothes-save" disabled={!available} onClick={() => onOpenWear({
           ...createWearDraft(context, weatherFor(context, null), pieces as ClothesItem[]),
-          purpose: outfit.purpose ?? '', indoorCoat: outfit.indoorCoat ?? false,
+          layers: outfit.layers ?? [], purpose: outfit.purpose ?? '', indoorCoat: outfit.indoorCoat ?? false,
         })}>穿这套</button></div>
       </article>;
     }) : <p className="clothes-muted">还没有保存的搭配</p>}

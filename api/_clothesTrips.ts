@@ -1,3 +1,5 @@
+import type { BonCalContext } from '../src/boncal/state.js';
+import { readCalendarLocations } from './_bonCal/locations.js';
 import { readBonCalContext } from './_bonCal/service.js';
 import { isNonTravelCalendarTitle } from '../src/boncal/events.js';
 import { kv } from './_accountKv.js';
@@ -8,6 +10,18 @@ import { dateInput, id, locationInput, requireInput } from './_clothesValidation
 import { readDailyWeather } from './_dailyWeather.js';
 
 export const TRIP_PLANS_KEY = 'bonclothes:trip-plans:v1';
+export async function packingCity(context: BonCalContext, start: string): Promise<ClothesLocation | null> {
+  // Home and residence (including internship work/rest days) can both be packing days.
+  for (let date = addTripDays(start, -1); date >= '2000-01-01'; date = addTripDays(date, -1)) {
+    const day = context.days[date];
+    if ((day?.tag ?? context.calendar.tagMap[date]) === 'travel') continue;
+    if (day) return day.location ? { ...day.location, source: 'calendar' } : null;
+    // A long or split trip can start before the loaded Outlook window.
+    const earlier = (await readCalendarLocations(date, date))[date];
+    return earlier?.locations.length === 1 && !earlier.unresolved?.length ? earlier.locations[0] : null;
+  }
+  return null;
+}
 export async function readClothesTrips(today: string, timezone: string): Promise<ClothesTripsData> {
   const [context, saved] = await Promise.all([
     readBonCalContext(addTripDays(today, -30), addTripDays(today, 181), { refresh: true, repair: true }),
@@ -24,6 +38,7 @@ export async function readClothesTrips(today: string, timezone: string): Promise
     trips.push({ id: plan.tripId, title: plan.title, startDate: plan.startDate, endDate: plan.endDate,
       dates: tripDates(plan.startDate, plan.endDate), destinations: [], events: [], archived: true });
   }
+  await Promise.all(trips.map(async trip => { trip.packingCity = await packingCity(context, trip.startDate); }));
   return { trips: trips.sort((a, b) => a.startDate.localeCompare(b.startDate)), plans, connected: context.status.connected, calendarError: context.status.error };
 }
 

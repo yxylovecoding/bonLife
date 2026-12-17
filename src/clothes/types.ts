@@ -10,7 +10,13 @@ export const BODY_REGIONS = ['upper', 'lower', 'head', 'face', 'neck', 'feet', '
 export type BodyRegion = typeof BODY_REGIONS[number];
 export const REGION_LABELS: Record<BodyRegion, string> = { upper: '上身', lower: '下身', head: '头', face: '脸', neck: '脖子', feet: '脚', hands: '手' };
 export const MAX_OUTFIT_ITEMS = 24;
+export interface WearLayer {
+  category: Category; name: string; thickness: 1 | 2 | 3; warmth?: number;
+}
 export interface ClothesItem {
+  subtype?: string;
+  nickname?: string;
+  storageCity?: ClothesLocation | null;
   id: string; revision: string; name: string; category: Category; color: typeof COLORS[number];
   thickness: 1 | 2 | 3; active: boolean; windproof: boolean; waterproof: boolean;
   warmth?: number;
@@ -56,6 +62,7 @@ export type WearFeelings = Partial<Record<DayPeriod, PeriodFeeling>>;
 export type WearKind = 'worn' | 'styled';
 export const wearId = (record: WearRecord) => record.id ?? record.date;
 export interface WearRecord {
+  layers?: WearLayer[];
   feelings?: WearFeelings;
   indoorTemperature?: number | null;
   kind?: WearKind;
@@ -66,8 +73,9 @@ export interface WearRecord {
 }
 export interface Outfit { items: ClothesItem[]; missing: string[]; key: string }
 export type PairCounts = Record<string, Record<string, number>>;
-export interface ClothesData { calendarLocation?: import('../utils/calendarWeather.js').CalendarLocationDay; photoStorage?: 'redis' | 'r2'; items: ClothesItem[]; context: ClothesDayContext | null; records: WearRecord[]; outfits?: WearRecord[]; wearCounts?: Record<string, number>; pairCounts?: PairCounts }
+export interface ClothesData { layerWarmth?: Record<string, number>; recentLayers?: WearLayer[]; calendarLocation?: import('../utils/calendarWeather.js').CalendarLocationDay; photoStorage?: 'redis' | 'r2'; items: ClothesItem[]; context: ClothesDayContext | null; records: WearRecord[]; outfits?: WearRecord[]; wearCounts?: Record<string, number>; pairCounts?: PairCounts }
 export interface ClothesTrip {
+  packingCity?: ClothesLocation | null;
   id: string; title: string; startDate: string; endDate: string; dates: string[];
   locations?: ClothesLocation[];
   unresolvedDestinations?: string[];
