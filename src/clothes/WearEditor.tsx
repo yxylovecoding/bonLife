@@ -6,7 +6,7 @@ import type { WearLayer } from './types';
 import { useEffect, useRef, useState } from 'react';
 import { MAX_OUTFIT_ITEMS, PURPOSES, PURPOSE_LABELS, SENSATIONS, DAY_PERIODS, categoryLabel, wearId, type DayPeriod, type WearFeelings, type PeriodFeeling, type Category, type PairCounts, type ClothesDayContext, type ClothesItem, type Purpose, type Sensation, type WearKind, type WearRecord, type WeatherSnapshot } from './types';
 import { ClothesError, clothesRequest, photoUrl, readLocal, writeLocal } from './client';
-import { isOutdoorCoat, wearable } from './warmth';
+import { wornIndoors, wearable } from './warmth';
 import OutfitWarmth from './OutfitWarmth';
 import { blankFeeling, outdoorTemperatureForPeriod, recordFeelings, timePeriod } from './feelings';
 import { itemCategories, wearAs, pairingScore } from './pairing';
@@ -89,7 +89,6 @@ export default function WearEditor({ recent, temperatures, initial, storageKey, 
     const updated = { ...feeling, ...next };
     change({ feelings: { ...draft.feelings, [period]: updated }, outdoor: updated.outdoor });
   }
-  const hasCoat = pieces.some(isOutdoorCoat);
   const replaceItem = draft.items.find((item) => item.id === replace);
   const cut = currentCut({ ...draft, layers });
   const selectedItems = draft.items.filter(piece => categoryLabel(piece.category) === active);
@@ -118,7 +117,7 @@ export default function WearEditor({ recent, temperatures, initial, storageKey, 
     try {
       const { value } = await clothesRequest<{ value: WearRecord }>('POST', { action: 'confirm', recordId: draft.id, revision: draft.revision,
         mutationId: draft.mutationId, indoorTemperature: draft.indoorTemperature === undefined ? draft.context.indoorTemperature ?? null : draft.indoorTemperature, feelings: styled ? {} : draft.feelings, kind: draft.kind, purpose: draft.purpose, indoor: styled ? null : draft.indoor, outdoor: styled ? null : draft.outdoor, time: draft.time, indoorCoat: draft.indoorCoat,
-        context: draft.context, weather: draft.weather, layers: layers.map(({ name, category, thickness }) => ({ name, category, thickness })), items: draft.items.map(({ id, revision, category }) => ({ id, revision, category })) });
+        context: draft.context, weather: draft.weather, layers: layers.map(layer => ({ name: layer.name, category: layer.category, thickness: layer.thickness, indoor: wornIndoors(layer, draft.indoorCoat) })), items: draft.items.map(item => ({ id: item.id, revision: item.revision, category: item.category, indoor: wornIndoors(item, draft.indoorCoat) })) });
       writeLocal(key, null); onSaved(value);
     } catch (cause) {
       if (cause instanceof ClothesError) {
@@ -173,8 +172,16 @@ export default function WearEditor({ recent, temperatures, initial, storageKey, 
         <OutfitWarmth items={pieces} indoorCoat={draft.indoorCoat} indoorOnly={draft.purpose === '睡觉'} />
         <div className="clothes-fields">
           <label>用途<select required value={draft.purpose} onChange={(e) => change({ purpose: e.target.value as Purpose, ...(e.target.value === '睡觉' ? { outdoor: null } : {}) })}><option value="">请选择</option>{PURPOSES.map((purpose) => <option key={purpose} value={purpose}>{PURPOSE_LABELS[purpose]}</option>)}</select></label>
-          {hasCoat && <label className="clothes-check clothes-full"><input type="checkbox" checked={draft.indoorCoat} onChange={(e) => change({ indoorCoat: e.target.checked })} />室内穿外套</label>}
         </div>
+        {count > 0 && <div role="group" aria-label="室内穿着">
+          <span className="clothes-label">室内穿着</span>
+          <div className="clothes-checks">
+            {draft.items.map(item => <label key={item.id}><input type="checkbox" checked={wornIndoors(item, draft.indoorCoat)}
+              onChange={e => change({ items: draft.items.map(piece => piece.id === item.id ? { ...piece, indoor: e.target.checked } : piece) })} />{itemLabel(item)}</label>)}
+            {layers.map((layer, index) => <label key={index}><input type="checkbox" checked={wornIndoors(layer, draft.indoorCoat)}
+              onChange={e => change({ layers: layers.map((piece, i) => i === index ? { ...piece, indoor: e.target.checked } : piece) })} />{layer.name}</label>)}
+          </div>
+        </div>}
         {weatherStatus === 'loading' && <p className="clothes-muted" role="status">天气加载中…</p>}
         {weatherStatus === 'failed' && <p className="clothes-status" role="status">暂无天气 <button type="button" onClick={() => setRetry(value => value + 1)}>重试</button></p>}
         {!styled && <section className="clothes-feelings" aria-label="分时段体感">
@@ -195,7 +202,7 @@ export default function WearEditor({ recent, temperatures, initial, storageKey, 
       {count > MAX_OUTFIT_ITEMS && <p className="life-error" role="alert">每套最多 {MAX_OUTFIT_ITEMS} 件</p>}
       {error && <p className="life-error" role="alert">{error}</p>}
       {wardrobeChanged && <button type="button" className="clothes-link" disabled={busy} onClick={() => {
-        change({ items: draft.items.flatMap((piece) => { const current = items.find((item) => item.id === piece.id && wearable(item)); return current && itemCategories(current).includes(categoryLabel(piece.category)) ? [wearAs(current, piece.category)] : []; }) }); setWardrobeChanged(false);
+        change({ items: draft.items.flatMap((piece) => { const current = items.find((item) => item.id === piece.id && wearable(item)); return current && itemCategories(current).includes(categoryLabel(piece.category)) ? [{ ...wearAs(current, piece.category), ...(piece.indoor !== undefined ? { indoor: piece.indoor } : {}) }] : []; }) }); setWardrobeChanged(false);
       }}>更新已选衣物</button>}
       {conflict && <div className="life-conflict"><button type="button" disabled={busy} onClick={() => { change({ revision: conflict.revision }); setConflict(null); }}>保留当前编辑</button></div>}
       </div>

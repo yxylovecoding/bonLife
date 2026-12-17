@@ -1,7 +1,7 @@
 import { calibrationFeelings } from './feelings.js';
 import { itemLayer, layerKey, defaultItemWarmth } from './wardrobe.js';
 import { wearId, type ClothesItem, type Sensation, type WearRecord } from './types.js';
-import { COMFORT_TEMPERATURE, estimateWarmth, type WarmthPiece, isOutdoorCoat, itemRegions, itemWarmth } from './warmth.js';
+import { COMFORT_TEMPERATURE, estimateWarmth, type WarmthPiece, wornIndoors, itemRegions, itemWarmth } from './warmth.js';
 
 const sensations: Record<Sensation, number> = { 很冷: -4, 偏冷: -2, 舒适: 0, 偏热: 2, 很热: 4 };
 
@@ -48,7 +48,7 @@ export function calibrateWardrobe(items: ClothesItem[], records: WearRecord[], t
     for (const environment of ['indoor', 'outdoor'] as const) {
       const sensation = entry[environment], temperature = entry[`${environment}Temperature`];
       if (!sensation || temperature == null || !Number.isFinite(temperature) || (record.purpose === '睡觉' && environment === 'outdoor')) continue;
-      const included = (piece: WarmthPiece) => environment !== 'indoor' || record.indoorCoat || !isOutdoorCoat(piece);
+      const included = (piece: WarmthPiece) => environment !== 'indoor' || wornIndoors(piece, record.indoorCoat);
       const worn = record.items.filter(included), layers = (record.layers ?? []).filter(included);
       const target = Math.max(0, COMFORT_TEMPERATURE + sensations[sensation] - temperature);
       // Replay individual observations from the first snapshot, never from today's class estimate.

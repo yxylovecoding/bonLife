@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { environmentWarmth } from './warmth';
 import { calibratedItems } from './thermalLearning';
 import { emptyContext, recommend } from './rules';
 import { feelingEntries, outdoorTemperatureForPeriod, timePeriod } from './feelings';
@@ -34,6 +35,21 @@ describe('按分时段体感校准保暖值', () => {
     expect(result[1].learnedWarmth).toBeUndefined();
     expect(records[0].items[0].warmth).toBe(4);
     expect(calibratedItems([top], [record('one')], context.date)[0].learnedWarmth).toBeUndefined();
+  });
+  it('室内任意保留内胆或外壳，未穿衣物不参与室内体感学习', () => {
+    const shell = { ...coat, id: 'shell', indoor: false, warmth: 3 };
+    const liner = { ...coat, id: 'liner', indoor: true, warmth: 5 };
+    const removedTop = { ...top, indoor: false };
+    const items = [removedTop, shell, liner];
+    expect(environmentWarmth(items).indoor.upper).toBe(5);
+    expect(environmentWarmth(items).outdoor.upper).toBe(12);
+    const entries = [record('inside-one', { items }), record('inside-two', { items })];
+    const learned = calibratedItems(items, entries, context.date);
+    expect(learned[0].learnedWarmth).toBeUndefined();
+    expect(learned[1].learnedWarmth).toBeUndefined();
+    expect(learned[2].learnedWarmth).toBe(3.5);
+    expect(environmentWarmth([{ ...shell, indoor: true }, { ...liner, indoor: false }]).indoor.upper).toBe(3);
+    expect(environmentWarmth(items, true).indoor.upper).toBe(5);
   });
   it('仅搭过、未来、运动和无温度的体感不会改变保暖值', () => {
     const records = [record('styled', { kind: 'styled' }), record('future', { date: '2026-10-06' }),

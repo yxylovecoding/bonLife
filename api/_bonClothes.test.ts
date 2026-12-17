@@ -447,6 +447,30 @@ describe('衣柜与实际穿搭接口', () => {
     expect(history.body.records.find((record: any) => record.id === uid('coat-wear-one')).indoorCoat).toBe(true);
     expect(history.body.records.find((record: any) => record.id === uid('coat-wear-two')).indoorCoat).toBe(false);
   });
+  it('逐件保存室内穿着，分类与单品可混搭，修改状态保留原保暖快照', async () => {
+    hashes.set(ITEMS_KEY, { [item.id]: item });
+    const body = { action: 'confirm', recordId: uid('indoor-pieces'), context, revision: '', mutationId: uid('indoor-first'),
+      items: [{ id: item.id, revision: item.revision, indoor: false }],
+      layers: [{ category: '外套', name: '外壳', thickness: 2, indoor: false }, { category: '外套', name: '绒内胆', thickness: 2, indoor: true }],
+      weather: null, purpose: '休闲', time: '10:00', indoor: '舒适', outdoor: '偏冷' };
+    const first = await call('POST', {}, body);
+    expect(first.status).toBe(200);
+    expect(first.body.value.items[0].indoor).toBe(false);
+    expect(first.body.value.layers.map((layer: any) => layer.indoor)).toEqual([false, true]);
+    const changed = await call('POST', {}, { ...body, revision: first.body.value.revision, mutationId: uid('indoor-edit'),
+      items: [{ id: item.id, revision: item.revision, indoor: true }], layers: body.layers.map(layer => ({ ...layer, indoor: !layer.indoor })) });
+    expect(changed.status).toBe(200);
+    expect(changed.body.value.items[0].indoor).toBe(true);
+    expect(changed.body.value.layers.map((layer: any) => layer.indoor)).toEqual([true, false]);
+    expect(changed.body.value.layers.map((layer: any) => layer.warmth)).toEqual(first.body.value.layers.map((layer: any) => layer.warmth));
+    const history = await call('GET', { view: 'history', date: context.date });
+    expect(history.body.records.find((record: any) => record.id === body.recordId).layers).toEqual(changed.body.value.layers);
+    expect(hashes.get(ITEMS_KEY)![item.id].indoor).toBeUndefined();
+    for (const invalid of ['false', null, 1]) {
+      expect((await call('POST', {}, { ...body, mutationId: uid('invalid-indoor'), items: [{ id: item.id, revision: item.revision, indoor: invalid }] })).status).toBe(400);
+      expect((await call('POST', {}, { ...body, mutationId: uid('invalid-layer-indoor'), layers: [{ ...body.layers[0], indoor: invalid }] })).status).toBe(400);
+    }
+  });
   it('用途必须选择，体感及时间必须有效，不接受非法保暖值', async () => {
     const body = { action: 'confirm', recordId: uid('wear'), context, revision: '', mutationId: uid('wear-save'),
       items: [{ id: item.id, revision: item.revision }], weather: null, purpose: '休闲', time: '10:00', indoor: null, outdoor: null };

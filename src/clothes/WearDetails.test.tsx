@@ -22,6 +22,15 @@ describe('穿搭历史保留实际天气和温度参考', () => {
     expect(html).toContain('北京'); expect(html).toContain('雨 · 10–20℃'); expect(html).toContain('有室外');
     expect(html).toContain('舒适'); expect(html).not.toContain('衣物保暖值'); expect(html).not.toContain('上身');
   });
+  it('编辑与回顾保留每件衣物的室内穿着状态', () => {
+    const mixed: WearRecord = { ...record, items: [{ ...item, indoor: false }], layers: [
+      { category: '外套', name: '外壳', thickness: 2, indoor: false }, { category: '外套', name: '绒内胆', thickness: 2, indoor: true }] };
+    const html = renderToStaticMarkup(<WearDetails record={mixed} />);
+    expect(html).toContain('室内穿着 · 绒内胆');
+    const draft = createWearDraft(context, null, [], mixed);
+    expect(draft.items[0].indoor).toBe(false);
+    expect(draft.layers?.map(layer => layer.indoor)).toEqual([false, true]);
+  });
   it('只穿过的记录仍参与温度校准，不需要先保存搭配', () => {
     expect(calibratedItems([item], [record, { ...record, id: 'worn-again' }], context.date)[0].learnedWarmth).toBe(2.5);
     expect(record.items[0].warmth).toBe(4);

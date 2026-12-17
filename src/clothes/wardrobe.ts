@@ -39,7 +39,7 @@ export function filterWardrobe(items: ClothesItem[], city?: ClothesLocation | nu
 
 export const thicknessLabels = ['薄', '适中', '厚'] as const;
 export function itemLayer(item: ClothesItem): WearLayer {
-  return { name: item.subtype || categoryLabel(item.category), category: categoryLabel(item.category), thickness: item.thickness };
+  return { name: item.subtype || categoryLabel(item.category), category: categoryLabel(item.category), thickness: item.thickness, ...(item.indoor !== undefined ? { indoor: item.indoor } : {}) };
 }
 export function layerKey(layer: WearLayer) {
   return [categoryLabel(layer.category), layer.name.trim().toLowerCase(), hasThickness(layer.name) ? layer.thickness : 2].join(':');

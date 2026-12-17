@@ -1,6 +1,6 @@
 import { BODY_REGIONS, categoryLabel, type BodyRegion, type ClothesItem } from './types.js';
 
-export type WarmthPiece = Pick<ClothesItem, 'name' | 'subtype' | 'category' | 'thickness' | 'warmth' | 'learnedWarmth' | 'sleepwear' | 'warmthRegions'>;
+export type WarmthPiece = Pick<ClothesItem, 'name' | 'subtype' | 'category' | 'thickness' | 'warmth' | 'learnedWarmth' | 'sleepwear' | 'warmthRegions' | 'indoor'>;
 export type WarmthTotals = Record<BodyRegion, number>;
 export const COMFORT_TEMPERATURE = 26;
 export function itemRegions(item: WarmthPiece): BodyRegion[] {
@@ -98,9 +98,12 @@ export function warmthGap(items: ClothesItem[], temperature: number, tolerance =
   return regions + Math.abs(shoes - shoesTarget) + Math.abs(totals.feet - shoes - (targets.feet - shoesTarget));
 }
 export function isOutdoorCoat(item: WarmthPiece) { return categoryLabel(item.category) === '外套' && !item.sleepwear; }
+export function wornIndoors(item: WarmthPiece, indoorCoat = false) {
+  return item.indoor ?? (indoorCoat || !isOutdoorCoat(item));
+}
 export function environmentWarmth(items: WarmthPiece[], indoorCoat = false) {
   return {
-    indoor: warmthTotals(indoorCoat ? items : items.filter((item) => !isOutdoorCoat(item))),
+    indoor: warmthTotals(items.filter((item) => wornIndoors(item, indoorCoat))),
     outdoor: warmthTotals(items),
   };
 }

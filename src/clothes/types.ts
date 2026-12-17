@@ -11,9 +11,12 @@ export type BodyRegion = typeof BODY_REGIONS[number];
 export const REGION_LABELS: Record<BodyRegion, string> = { upper: '上身', lower: '下身', head: '头', face: '脸', neck: '脖子', feet: '脚', hands: '手' };
 export const MAX_OUTFIT_ITEMS = 24;
 export interface WearLayer {
+  indoor?: boolean;
   category: Category; name: string; thickness: 1 | 2 | 3; warmth?: number;
 }
 export interface ClothesItem {
+  /** Wearing snapshot only. */
+  indoor?: boolean;
   subtype?: string;
   nickname?: string;
   storageCity?: ClothesLocation | null;

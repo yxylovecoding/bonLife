@@ -19,7 +19,7 @@ export default function SavedOutfits({ outfits, items, context, onOpenWear, hasW
     {outfits.length ? [...outfits].sort((a, b) => b.date.localeCompare(a.date) || b.confirmedAt.localeCompare(a.confirmedAt)).map((outfit) => {
       const pieces = outfit.items.map((piece) => {
         const current = items.find((item) => item.id === piece.id && wearable(item) && itemCategories(item).includes(categoryLabel(piece.category)));
-        return current && wearAs(current, piece.category);
+        return current && { ...wearAs(current, piece.category), ...(piece.indoor !== undefined ? { indoor: piece.indoor } : {}) };
       });
       const available = pieces.every((piece) => !!piece);
       return <article className="clothes-daily-record" key={wearId(outfit)}>

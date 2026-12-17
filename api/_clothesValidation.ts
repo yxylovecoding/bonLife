@@ -35,7 +35,8 @@ export function layerInput(value: unknown): WearLayer {
   const v = value as WearLayer;
   requireInput(v && CATEGORIES.includes(categoryLabel(v.category)) && typeof v.name === 'string'
     && v.name.trim().length > 0 && v.name.trim().length <= 60 && [1, 2, 3].includes(v.thickness), '衣物分类无效');
-  return { category: categoryLabel(v.category), name: v.name.trim(), thickness: v.thickness };
+  requireInput(v.indoor === undefined || typeof v.indoor === 'boolean', '室内穿着状态无效');
+  return { category: categoryLabel(v.category), name: v.name.trim(), thickness: v.thickness, ...(v.indoor !== undefined ? { indoor: v.indoor } : {}) };
 }
 export function itemInput(value: unknown): ClothesItem {
   const v = value as ClothesItem;

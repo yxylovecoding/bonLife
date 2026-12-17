@@ -211,7 +211,7 @@ async function handler(req: VercelRequest, res: VercelResponse) {
       const retainedLayers = [...(previous?.layers ?? [])];
       const layers = inputs.map(layer => {
         const index = retainedLayers.findIndex(entry => layerKey(entry) === layerKey(layer));
-        if (index >= 0) return retainedLayers.splice(index, 1)[0];
+        if (index >= 0) return { ...retainedLayers.splice(index, 1)[0], ...(layer.indoor !== undefined ? { indoor: layer.indoor } : {}) };
         return { ...layer, warmth: layerValue(layer, wardrobe.layerWarmth) };
       });
       const retained = new Set<string>();
@@ -225,7 +225,10 @@ async function handler(req: VercelRequest, res: VercelResponse) {
         if (snapshot) retained.add(check.id);
         const learned = snapshot ? source : calibrated.get(source.id) ?? source;
         const frozen = learned.learnedWarmth === undefined ? source : { ...source, warmth: itemWarmth(learned) };
-        return role === undefined ? frozen : wearAs(frozen, role);
+        const indoor = body.items[i].indoor;
+        requireInput(indoor === undefined || typeof indoor === 'boolean', '室内穿着状态无效');
+        const worn = role === undefined ? frozen : wearAs(frozen, role);
+        return indoor === undefined ? worn : { ...worn, indoor };
       });
       if (items.some((item) => !item)) return res.status(409).json({ error: '衣柜已更新，请刷新后重新选择', wardrobeChanged: true });
       checks = checks.filter((check) => !retained.has(check.id));
