@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import CityPicker from './CityPicker';
 import { cityLabel } from '../utils/sceneCities';
-import { itemLabel, layerChoices, defaultItemWarmth } from './wardrobe';
+import { sameCity } from '../boncal/daily';
+import { cityChoices, cityId, itemLabel, layerChoices, defaultItemWarmth } from './wardrobe';
 import type { ClothesLocation, WearLayer } from './types';
 import { BODY_REGIONS, REGION_LABELS, CATEGORIES, COLORS, categoryLabel, hasBraRequirement, type ClothesItem } from './types';
 import { itemCategories } from './pairing';
@@ -18,8 +19,8 @@ export function readItemDraft(owner: string): ItemDraft | null {
   const draft = readLocal<ItemDraft | null>(itemDraftKey(owner), null);
   return draft?.item && CATEGORIES.includes(categoryLabel(draft.item.category)) && typeof draft.mutationId === 'string' ? draft : null;
 }
-export default function ItemEditor({ recent, temperatures, currentCity, initial, owner, onClose, onSaved, onExpired }: {
-  recent: WearLayer[]; temperatures: Record<string, number>; currentCity: ClothesLocation | null;
+export default function ItemEditor({ recent, temperatures, currentCity, wardrobe, initial, owner, onClose, onSaved, onExpired }: {
+  wardrobe: ClothesItem[]; recent: WearLayer[]; temperatures: Record<string, number>; currentCity: ClothesLocation | null;
   initial: ItemDraft; owner: string; onClose: () => void; onSaved: (item: ClothesItem) => void; onExpired: () => void;
 }) {
   const [draft, setDraft] = useState({ ...initial, item: normalizeItem(initial.item) }), [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -33,6 +34,7 @@ export default function ItemEditor({ recent, temperatures, currentCity, initial,
   const subtype = item.subtype?.trim() || (!item.revision || initial.item.subtype ? categoryLabel(item.category) : undefined);
   const estimated = defaultItemWarmth({ ...item, subtype }, temperatures);
   const choices = layerChoices(item.category, recent);
+  const cities = cityChoices(wardrobe, currentCity, item.storageCity);
   useEffect(() => { dialog.current?.showModal(); }, []);
   useEffect(() => { writeLocal(itemDraftKey(owner), draft); }, [draft, owner]);
   function change(next: Partial<ClothesItem>, nextPhoto = photo) {
@@ -70,10 +72,18 @@ export default function ItemEditor({ recent, temperatures, currentCity, initial,
         <div className="clothes-fields">
           <label className="clothes-full">名称<input value={item.name} maxLength={60} placeholder={`${item.color === '多色' ? item.color : `${item.color}色`}${categoryLabel(item.category)}`} onChange={(e) => change({ name: e.target.value })} /></label>
           <label className="clothes-full">昵称<input maxLength={60} value={item.nickname ?? ''} placeholder="如 lulu瑜伽裤" onChange={e => change({ nickname: e.target.value })} /></label>
-          <div className="clothes-row clothes-full"><span className="clothes-label">存放城市</span>
-            <button type="button" className="clothes-link" onClick={() => setPickingCity(true)}>{cityLabel(item.storageCity) || '选择城市'} ⌄</button>
-            {item.storageCity ? <button type="button" className="clothes-link" onClick={() => change({ storageCity: null })}>清空</button>
-              : currentCity && currentCity.name !== '当前位置' && <button type="button" className="clothes-link" onClick={() => change({ storageCity: currentCity })}>用{cityLabel(currentCity)}</button>}
+          <div className="clothes-storage-cities clothes-full" role="group" aria-label="存放城市">
+            <span className="clothes-label">存放城市</span>
+            <button type="button" className="clothes-link" aria-label="搜索城市" onClick={() => setPickingCity(true)}>
+              <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                <circle cx="8" cy="8" r="5.5" /><path d="m12 12 5 5" strokeLinecap="round" />
+              </svg>搜索
+            </button>
+            {cities.map(city => {
+              const selected = sameCity(city, item.storageCity);
+              return <button type="button" key={cityId(city)} aria-pressed={selected} title={selected ? '取消选择' : city.name}
+                onClick={() => change({ storageCity: selected ? null : city })}>{cityLabel(city)}</button>;
+            })}
           </div>
           <label>类别<select aria-label="类别" value={categoryLabel(item.category)} onChange={(e) => change({ category: e.target.value as ClothesItem['category'], wearAs: [], warmthRegions: undefined, subtype: '' })}>{CATEGORIES.map((v) => <option key={v}>{v}</option>)}</select></label>
           <label>细分类<input list="clothes-subtypes" maxLength={60} placeholder={categoryLabel(item.category)} value={item.subtype ?? ''} onChange={e => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cityId, filterWardrobe, itemLabel, matchesItem, layerChoices, layerKey, recentLayers } from './wardrobe';
+import { cityChoices, cityId, filterWardrobe, itemLabel, matchesItem, layerChoices, layerKey, recentLayers } from './wardrobe';
 import { calibrateWardrobe } from './thermalLearning';
 import { environmentWarmth, itemWarmth } from './warmth';
 import { emptyContext } from './rules';
@@ -27,6 +27,16 @@ describe('衣物地点和名称', () => {
     expect(filterWardrobe(items, gz, 'unset')).toEqual([unknown]);
     expect(filterWardrobe(items, null)).toEqual(items);
     expect(filterWardrobe(items, gz, 'all')).toEqual(items);
+  });
+  it('存放城市首选今天所在城市，列出整个衣柜的城市，并保留新搜索的选择', () => {
+    const cz = { ...gz, name: '常州', latitude: 31.8, longitude: 119.97 };
+    const items: ClothesItem[] = [other, { ...other, storageCity: { ...bj, name: '北京市 · 中国' } },
+      { ...pants, storageCity: cz, status: '已丢弃' }, { ...pants, deleted: true }];
+    expect(cityChoices(items, gz)).toEqual([gz, bj]);
+    expect(cityChoices(items, bj)).toEqual([bj]);
+    expect(cityChoices(items, null)).toEqual([bj]);
+    expect(cityChoices(items, gz, cz)).toEqual([gz, bj, cz]);
+    expect(cityChoices([{ ...other, status: '收起' }], gz)).toEqual([gz, bj]);
   });
   it('昵称、名称和分类均可搜索', () => {
     expect(itemLabel(pants)).toBe('lulu瑜伽裤');

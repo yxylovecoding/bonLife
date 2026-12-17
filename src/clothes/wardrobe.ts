@@ -21,6 +21,14 @@ export function storageCities(items: ClothesItem[]) {
   return cities.sort((a, b) => cityLabel(a).localeCompare(cityLabel(b), 'zh-CN'));
 }
 
+export function cityChoices(items: ClothesItem[], current?: ClothesLocation | null, selected?: ClothesLocation | null) {
+  const stored = storageCities(items.filter(item => !item.deleted && item.status !== '已丢弃'));
+  const first = current?.name === '当前位置' ? stored.find(city => sameCity(city, current)) : current;
+  const choices = first ? [first, ...stored.filter(city => !sameCity(city, first))] : stored;
+  if (selected && !choices.some(city => sameCity(city, selected))) choices.push(selected);
+  return choices;
+}
+
 export function filterWardrobe(items: ClothesItem[], city?: ClothesLocation | null, scope = 'local') {
   if (scope === 'all') return items;
   if (scope === 'unset') return items.filter(item => !item.storageCity);

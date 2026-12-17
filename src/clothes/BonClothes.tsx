@@ -68,6 +68,16 @@ function ClothesApp({ owner, onExpired }: { owner: string; onExpired: () => void
   const [data, setData] = useState<ClothesData | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(false);
   const [refresh, setRefresh] = useState(0), [editor, setEditor] = useState<ItemDraft | null>(null);
   const refreshData = () => { invalidateAccountRequests(); setRefresh((value) => value + 1); };
+  const [todayCity, setTodayCity] = useState<{ date: string; city: ClothesDayContext['location'] } | null>(null);
+  const needTodayCity = !!editor && date !== today && todayCity?.date !== today;
+  useEffect(() => {
+    if (!needTodayCity) return;
+    const controller = new AbortController();
+    void clothesRequest<{ city: ClothesDayContext['location'] }>('GET', { view: 'location', date: today }, controller.signal)
+      .then(({ city }) => { if (!controller.signal.aborted) setTodayCity({ date: today, city }); })
+      .catch(error => { if (error instanceof ClothesError && error.status === 401) onExpired(); });
+    return () => controller.abort();
+  }, [needTodayCity, today, onExpired]);
   const [hasDraft, setHasDraft] = useState(() => Boolean(readItemDraft(owner)));
   const [wearEditor, setWearEditor] = useState<{ draft: WearDraft; storageKey: string } | null>(null);
   const [hasWearDraft, setHasWearDraft] = useState(() => Boolean(readWearDraft(owner, date)));
@@ -151,7 +161,7 @@ function ClothesApp({ owner, onExpired }: { owner: string; onExpired: () => void
           {!items.length && <div className="clothes-empty">{wardrobe.length ? '暂无符合条件的衣物' : discarded ? '还没有丢弃的衣物' : '添加第一件衣物'}</div>}
         </section>}
     <footer className="clothes-footer"><a href={APP_LINKS.bills.url}>BonBills</a>{tab === 'wardrobe' && <PhotoOptimizer storage={data?.photoStorage} onExpired={onExpired} />}<button disabled={loading} onClick={() => refreshData()}>{loading ? '刷新中…' : '刷新'}</button></footer>
-    {editor && <ItemEditor recent={data?.recentLayers ?? []} temperatures={data?.layerWarmth ?? {}} currentCity={context.location} initial={editor} owner={owner} onClose={() => { setEditor(null); setHasDraft(Boolean(readItemDraft(owner))); }} onSaved={saved} onExpired={onExpired} />}
+    {editor && <ItemEditor recent={data?.recentLayers ?? []} temperatures={data?.layerWarmth ?? {}} wardrobe={data?.items ?? []} currentCity={date === today ? context.location : todayCity?.date === today ? todayCity.city : null} initial={editor} owner={owner} onClose={() => { setEditor(null); setHasDraft(Boolean(readItemDraft(owner))); }} onSaved={saved} onExpired={onExpired} />}
     {wearEditor && data && <WearEditor recent={data.recentLayers ?? []} temperatures={data.layerWarmth ?? {}} initial={wearEditor.draft} storageKey={wearEditor.storageKey} items={data.items} pairCounts={data.pairCounts ?? outfitPairCounts([...data.records, ...(data.outfits ?? [])])} onSaved={(record) => {
       onRecord(record); refreshData(); setWearEditor(null); setHasWearDraft(Boolean(readWearDraft(owner, date))); setTab(record.kind === 'styled' ? 'outfits' : 'today');
       if (record.kind !== 'styled') setSelectedDate(record.date === today ? null : record.date);

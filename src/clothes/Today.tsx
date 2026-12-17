@@ -5,7 +5,7 @@ import { linkedClothesContext } from './calendarContext';
 import type { CalendarLocationDay } from '../utils/calendarWeather';
 import { dailyWeatherLabel, weatherSymbol } from '../utils/weather';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ClothesCalendar, ClothesDayContext, ClothesItem, ClothesLocation, Outfit, PairCounts, WearRecord, WeatherSnapshot } from './types';
+import type { ClothesCalendar, ClothesDayContext, ClothesItem, ClothesLocation, Outfit, PairCounts, WearRecord } from './types';
 import { SCENES, PURPOSES, PURPOSE_LABELS, wearId, type Purpose, type Category, categoryLabel } from './types';
 import { calendarDestinations, deviceDate, effectiveContext, eligibleItems, recommend, replacements, weatherFor } from './rules';
 import { ClothesError, clothesRequest } from './client';
@@ -20,8 +20,8 @@ import { outfitPairCounts } from './pairing';
 import { pinReplacement } from './outfitSelection';
 import OutfitPieces from './OutfitPieces';
 import PiecePicker from './PiecePicker';
+import { loadWeather, matchesDay, type WeatherResult } from './weatherLoader';
 
-interface WeatherResult { weather: WeatherSnapshot | null; stale: boolean; error?: string }
 interface Props {
   calendarLocation?: CalendarLocationDay;
   owner: string; items: ClothesItem[]; initial: ClothesDayContext; records: WearRecord[]; outfits: WearRecord[];
@@ -58,7 +58,7 @@ export default function Today({ calendarLocation, owner, items, initial, records
   const todayRecords = [...records, ...outfits].filter((record) => record.date === initial.date).sort((a, b) => (a.time ?? '').localeCompare(b.time ?? '') || a.confirmedAt.localeCompare(b.confirmedAt));
   const location = linked.location;
   const effective = useMemo(() => ({ ...effectiveContext(linked, calendar), location, timezone: location?.timezone ?? linked.timezone }), [linked, calendar, location]);
-  const weather = weatherState.weather;
+  const weather = matchesDay(effective, weatherState.weather) ? weatherState.weather : null;
   const pairs = useMemo(() => pairCounts ?? outfitPairCounts([...records, ...outfits]), [pairCounts, records, outfits]);
   const { filtered, control, scopeKey } = useWardrobe(items, effective.location, effective.date);
   useEffect(() => { setFixed([]); setReplace(null); setAdding(null); setIndex(0); }, [scopeKey]);
@@ -125,16 +125,14 @@ export default function Today({ calendarLocation, owner, items, initial, records
     return () => { active = false; geoRequest.current++; window.removeEventListener('focus', auto); };
   }, [locate, past, future, calendarLocation?.travel]);
   useEffect(() => {
-    if (!location) { setWeatherState({ weather: null, stale: false }); return; }
-    const abort = new AbortController(); let active = true;
+    if (!location) { setWeatherBusy(false); setWeatherState({ weather: null, stale: false }); return; }
+    let active = true;
     // Never show weather from the previous destination while a request is pending.
-    setWeatherState((value) => value.weather && value.weather.date === initial.date && value.weather.timezone === effective.timezone && Math.abs(value.weather.latitude - location.latitude) < .001
-      && Math.abs(value.weather.longitude - location.longitude) < .001 ? value : { weather: null, stale: false });
+    setWeatherState(value => matchesDay(effective, value.weather) ? value : { weather: null, stale: false });
     const load = async () => {
       setWeatherBusy(true);
       try {
-        const result = await clothesRequest<WeatherResult>('GET', { view: 'weather', date: initial.date, timezone: effective.timezone,
-          latitude: location.latitude, longitude: location.longitude }, abort.signal);
+        const result = await loadWeather(location, initial.date, effective.timezone);
         if (active) setWeatherState(result);
       } catch (cause) {
         if (active) {
@@ -146,7 +144,7 @@ export default function Today({ calendarLocation, owner, items, initial, records
     void load(); const timer = window.setInterval(() => { if (!document.hidden) void load(); }, 30 * 60000);
     const focus = () => setWeatherRetry((value) => value + 1);
     window.addEventListener('focus', focus);
-    return () => { active = false; abort.abort(); clearInterval(timer); window.removeEventListener('focus', focus); };
+    return () => { active = false; clearInterval(timer); window.removeEventListener('focus', focus); };
   }, [location?.latitude, location?.longitude, initial.date, effective.timezone, weatherRetry, onExpired]);
   function failed(cause: unknown) {
     if (cause instanceof ClothesError) {
@@ -176,7 +174,7 @@ export default function Today({ calendarLocation, owner, items, initial, records
       <div className="clothes-row clothes-section-heading"><h2><button className="clothes-day-toggle" title={past || future ? '返回今天' : '切换到明天'} onClick={() => onToggleDay(location)}>{datedHeading ? `${initial.date.slice(5).replace('-', '.')} 穿搭` : tomorrow ? '明天穿啥' : '今天穿了什么'}</button></h2><button className="life-primary" onClick={() => openWear()}>{hasWearDraft ? '继续记录' : todayRecords.length ? '再记一套' : past ? '补记穿搭' : future ? '搭一套' : '记录穿搭'}</button></div>
       {todayRecords.length ? todayRecords.map((record, i) => <article className="clothes-daily-record" key={wearId(record)}>
         <div className="clothes-row"><strong>{`第 ${i + 1} 套`}{record.purpose ? ` · ${record.purpose}` : ''} · {record.kind === 'styled' ? '搭了' : '穿了'}</strong><button className="clothes-link" onClick={() => openWear([], record)}>编辑穿搭</button></div>
-        <WearDetails record={record} />
+        <WearDetails record={record} dayWeather={weather} />
         <RecordedLayers record={record} /><div className="clothes-history-pieces">{record.items.map((item) => <figure key={item.id}><ItemPhoto item={item} current={items.find((piece) => piece.id === item.id)} /><figcaption>{itemLabel(items.find(piece => piece.id === item.id) ?? item)}</figcaption></figure>)}</div>
       </article>) : <p className="clothes-muted">{past ? '这天还没有穿搭记录' : future ? '这天还没有搭配' : '今天还没有记录穿搭'}</p>}
     </section>
@@ -236,7 +234,7 @@ export default function Today({ calendarLocation, owner, items, initial, records
     <section className="clothes-history"><button className="clothes-row" aria-expanded={history} onClick={() => setHistory(!history)}><span>穿搭历史</span><span>{history ? '−' : '+'}</span></button>
       {history && <div>{historyRecords.length ? historyRecords.map((record) => <article key={wearId(record)}>
         <div className="clothes-row"><strong>{record.date} {record.purpose} · 穿了</strong><button className="clothes-link" onClick={() => onReviewDay(record.date)}>回顾这天</button></div>
-        <WearDetails record={record} />
+        <WearDetails record={record} dayWeather={weather} />
         <RecordedLayers record={record} /><div className="clothes-history-pieces">{record.items.map((item) => <figure key={item.id}><ItemPhoto item={item} current={items.find((piece) => piece.id === item.id)} /><figcaption>{itemLabel(items.find(piece => piece.id === item.id) ?? item)}</figcaption></figure>)}</div>
         <button className="clothes-link" onClick={() => openWear([], record)}>补记体感／编辑穿搭</button>
       </article>) : <p className="clothes-muted">暂无记录</p>}{moreHistory && historyRecords.length >= 30 && <button disabled={busy} onClick={() => void loadHistory()}>更早记录</button>}</div>}

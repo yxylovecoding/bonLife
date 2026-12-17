@@ -632,6 +632,21 @@ describe('天气、Outlook 和设备时区', () => {
     const stale = await readWeather(city, context.date, context.timezone); expect(stale.stale).toBe(true); expect(stale.weather).toEqual(first.weather);
     const missing = await readWeather({ ...city, latitude: 40 }, context.date, context.timezone); expect(missing.weather).toBeNull();
   });
+  it('实况遇到限流时短暂停止重复请求，冷却后恢复', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-10-05T02:00:00Z'));
+    const provider = vi.fn(async () => new Response(null, { status: 429 }));
+    vi.stubGlobal('fetch', provider);
+    const city = { name: '广州', latitude: 23.129, longitude: 113.264, source: 'manual' as const };
+    expect((await readWeather(city, context.date, context.timezone)).stale).toBe(true);
+    await readWeather(city, context.date, context.timezone);
+    expect(provider).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(new Date('2026-10-05T02:11:00Z'));
+    provider.mockResolvedValueOnce(Response.json({ current: { temperature_2m: 21, apparent_temperature: 20 },
+      daily: { time: [context.date], temperature_2m_min: [16], temperature_2m_max: [24], apparent_temperature_min: [15], precipitation_sum: [0], wind_speed_10m_max: [12] } }));
+    expect((await readWeather(city, context.date, context.timezone)).weather?.temperature).toBe(21);
+    expect(provider).toHaveBeenCalledTimes(2);
+  });
   it('历史天气优先保存值和穿搭快照，缺失时只查询逐日历史', async () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date('2026-10-06T12:00:00Z'));
     const fetch = vi.fn(); vi.stubGlobal('fetch', fetch);

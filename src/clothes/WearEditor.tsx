@@ -1,3 +1,4 @@
+import { loadWeather, fillWeather } from './weatherLoader';
 import { useWardrobe } from './WardrobeFilter';
 import { LayerPicker, SelectedLayers } from './LayerPicker';
 import { itemLabel, matchesItem, layerValue } from './wardrobe';
@@ -42,6 +43,8 @@ export default function WearEditor({ recent, temperatures, initial, storageKey, 
   onClose: () => void; onExpired: () => void; onRefresh: () => void;
 }) {
   const [draft, setDraft] = useState(initial), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [weatherStatus, setWeatherStatus] = useState<'idle' | 'loading' | 'failed'>('idle');
+  const [retry, setRetry] = useState(0);
   const [query, setQuery] = useState('');
   const [replace, setReplace] = useState<string | null>(null);
   const { filtered, control } = useWardrobe(items, draft.context.location, draft.context.date);
@@ -59,6 +62,25 @@ export default function WearEditor({ recent, temperatures, initial, storageKey, 
   useEffect(() => { dialog.current?.showModal(); }, []);
   useEffect(() => { writeLocal(key, draft); }, [key, draft]);
   function change(next: Partial<WearDraft>) { setDraft((value) => ({ ...value, ...next, mutationId: crypto.randomUUID() })); setError(''); }
+  useEffect(() => {
+    const { context, weather } = initial;
+    if (weather || context.manualWeather || !context.location) return;
+    let active = true;
+    setWeatherStatus('loading');
+    void loadWeather(context.location, context.date, context.timezone).then(result => {
+      if (!active) return;
+      setWeatherStatus(result.weather ? 'idle' : 'failed');
+      setDraft(current => {
+        const next = fillWeather(current, result.weather);
+        return next === current ? current : { ...next, mutationId: crypto.randomUUID() };
+      });
+    }).catch(error => {
+      if (!active) return;
+      setWeatherStatus('failed');
+      if (error instanceof ClothesError && error.status === 401) onExpired();
+    });
+    return () => { active = false; };
+  }, [initial, onExpired, retry]);
   const snapshotTime = draft.weather?.fetchedAt && Number.isFinite(Date.parse(draft.weather.fetchedAt))
     ? new Intl.DateTimeFormat('en-GB', { timeZone: draft.context.timezone, hour: '2-digit', hourCycle: 'h23' }).format(new Date(draft.weather.fetchedAt)) : null;
   const feeling = draft.feelings[period] ?? { ...blankFeeling(draft.context),
@@ -153,6 +175,8 @@ export default function WearEditor({ recent, temperatures, initial, storageKey, 
           <label>用途<select required value={draft.purpose} onChange={(e) => change({ purpose: e.target.value as Purpose, ...(e.target.value === '睡觉' ? { outdoor: null } : {}) })}><option value="">请选择</option>{PURPOSES.map((purpose) => <option key={purpose} value={purpose}>{PURPOSE_LABELS[purpose]}</option>)}</select></label>
           {hasCoat && <label className="clothes-check clothes-full"><input type="checkbox" checked={draft.indoorCoat} onChange={(e) => change({ indoorCoat: e.target.checked })} />室内穿外套</label>}
         </div>
+        {weatherStatus === 'loading' && <p className="clothes-muted" role="status">天气加载中…</p>}
+        {weatherStatus === 'failed' && <p className="clothes-status" role="status">暂无天气 <button type="button" onClick={() => setRetry(value => value + 1)}>重试</button></p>}
         {!styled && <section className="clothes-feelings" aria-label="分时段体感">
           <div className={`clothes-feeling-layout${draft.purpose === '睡觉' ? ' clothes-feeling-layout-indoor' : ''}`}>
             {draft.purpose !== '睡觉' && <div className="clothes-periods" aria-label="体感时段">{DAY_PERIODS.map((value) => <button type="button" key={value} aria-pressed={period === value} onClick={() => setPeriod(value)}>{value}{draft.feelings[value]?.outdoor || draft.feelings[value]?.cycling ? ' ·' : ''}</button>)}</div>}

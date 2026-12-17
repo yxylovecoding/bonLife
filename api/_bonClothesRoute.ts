@@ -60,6 +60,11 @@ async function handler(req: VercelRequest, res: VercelResponse) {
         return privateJson(req, res, { cities: await searchCities(req.query.q.trim()) });
       }
       const date = dateInput(req.query.date);
+      if (req.query.view === 'location') {
+        const day = (await readCalendarLocations(date, date))[date];
+        const city = day?.locations.length === 1 && !day.unresolved?.length ? day.locations[0] : null;
+        return privateJson(req, res, { city });
+      }
       if (req.query.view === 'calendar-weather') {
         const end = dateInput(req.query.endDate);
         requireInput(date <= end && Date.parse(end) - Date.parse(date) < 31 * 86400000, '天气日期无效');

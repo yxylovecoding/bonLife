@@ -1,11 +1,12 @@
 import { kv } from './_accountKv.js';
-import { upstream } from './_weatherClient.js';
+import { currentWeatherUrl, parseCurrentWeather, weatherQuery } from '../src/clothes/currentWeather.js';
+import { upstream, WeatherRequestError, weatherFailureDetails } from './_weatherClient.js';
 export { upstream } from './_weatherClient.js';
 import { createHash } from 'node:crypto';
 import { readBonCalEvents } from './_bonCal/service.js';
 import { deviceDate } from '../src/clothes/rules.js';
 import { nextCalendarDate } from '../src/utils/outlookCalendar.js';
-import type { ClothesCalendar, ClothesLocation, DayPeriod, WeatherSnapshot } from '../src/clothes/types.js';
+import type { ClothesCalendar, ClothesLocation, WeatherSnapshot } from '../src/clothes/types.js';
 
 export const ITEMS_KEY = 'bonclothes:items:v1';
 export const CONTEXTS_KEY = 'bonclothes:contexts:v1';
@@ -54,46 +55,25 @@ export async function searchCities(query: string): Promise<ClothesLocation[]> {
     .map((city) => ({ name: [...new Set([city.name, city.admin1, city.country].filter(Boolean))].join(' · '),
       latitude: city.latitude, longitude: city.longitude, timezone: city.timezone, source: 'manual' as const }));
 }
+let weatherRetryAt = 0;
 export async function readWeather(location: ClothesLocation, date: string, timezone: string) {
-  const latitude = Number(location.latitude.toFixed(3)), longitude = Number(location.longitude.toFixed(3));
+  const query = weatherQuery(location, date, timezone);
+  const { latitude, longitude } = query;
   const key = `bonclothes:weather:v1:${latitude}:${longitude}:${date}:${timezone}`;
   const saved = await kv.get<WeatherSnapshot>(key);
   if (date < deviceDate(new Date(), timezone)) return { weather: saved, stale: false };
   if (saved && Date.now() - Date.parse(saved.fetchedAt) < 30 * 60 * 1000) return { weather: saved, stale: false };
   try {
-    const url = new URL('https://api.open-meteo.com/v1/forecast');
-    url.search = new URLSearchParams({ latitude: String(latitude), longitude: String(longitude), timezone,
-      current: 'temperature_2m,apparent_temperature,precipitation,wind_speed_10m',
-      hourly: 'temperature_2m',
-      daily: 'temperature_2m_min,temperature_2m_max,apparent_temperature_min,precipitation_sum,wind_speed_10m_max,weather_code',
-      start_date: date, end_date: date }).toString();
-    const data = await upstream(url);
-    const current = data.current, daily = data.daily;
-    const fields = [current?.temperature_2m, current?.apparent_temperature, daily?.temperature_2m_min?.[0],
-      daily?.temperature_2m_max?.[0], daily?.apparent_temperature_min?.[0], daily?.precipitation_sum?.[0], daily?.wind_speed_10m_max?.[0]];
-    if (!fields.every((v) => typeof v === 'number' && Number.isFinite(v)) || daily?.time?.[0] !== date) throw new Error();
-    const [temperature, apparent, min, max, apparentMin, precipitation, wind] = fields;
-    const typicalHours: Record<DayPeriod, number> = { 早晨: 9, 上午: 10, 中午: 13, 下午: 16, 晚上: 20 };
-    const hourlyTemperatures = new Map<number, number>();
-    if (Array.isArray(data.hourly?.time) && Array.isArray(data.hourly?.temperature_2m)) {
-      data.hourly.time.forEach((time: unknown, index: number) => {
-        const value = data.hourly.temperature_2m[index];
-        if (typeof time !== 'string' || !time.startsWith(`${date}T`) || typeof value !== 'number' || !Number.isFinite(value)) return;
-        hourlyTemperatures.set(Number(time.slice(11, 13)), value);
-      });
-    }
-    const periodTemperatures = Object.fromEntries(Object.entries(typicalHours).flatMap(([period, hour]) => {
-      const temperature = hourlyTemperatures.get(hour);
-      return temperature === undefined ? [] : [[period, temperature]];
-    })) as Partial<Record<DayPeriod, number>>;
-    const weather: WeatherSnapshot = { date, timezone, latitude, longitude, fetchedAt: new Date().toISOString(),
-      temperature, apparent, min, max, apparentMin, precipitation, wind,
-      ...(typeof daily.weather_code?.[0] === 'number' ? { code: daily.weather_code[0] } : {}),
-      ...(Object.keys(periodTemperatures).length ? { periodTemperatures } : {}) };
+    if (Date.now() < weatherRetryAt) return { weather: saved, stale: true, error: '天气更新失败' };
+    const data = await upstream(currentWeatherUrl(query));
+    const weather = parseCurrentWeather(data, query);
     // Keep the observed day's weather for later reviews; never relabel live weather as a past day.
-    await kv.set(key, weather);
+    try { await kv.set(key, weather); }
+    catch { console.warn('[clothes-weather-failure]', { stage: 'cache-write' }); }
     return { weather, stale: false };
-  } catch {
+  } catch (error) {
+    if (error instanceof WeatherRequestError && error.status === 429) weatherRetryAt = Date.now() + 10 * 60000;
+    console.warn('[clothes-weather-failure]', JSON.stringify({ stage: 'request', ...weatherFailureDetails(error) }));
     return { weather: saved, stale: true, error: '天气更新失败' };
   }
 }

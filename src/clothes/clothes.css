@@ -274,3 +274,12 @@
 .clothes-picked span { flex: 1; overflow-wrap: anywhere; text-align: left; }
 .clothes-picked small { color: var(--life-accent); }
 .clothes-picked[aria-pressed="true"] { background: var(--clothes-soft); }
+
+.clothes-storage-cities { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.clothes-storage-cities > span { margin-right: auto; }
+.clothes-storage-cities button {
+  display: inline-flex; align-items: center; gap: 3px; min-height: 36px;
+  padding: 6px 9px; color: var(--life-muted); font-size: 13px; overflow-wrap: anywhere;
+}
+.clothes-storage-cities .clothes-link { color: var(--life-accent); }
+.clothes-storage-cities button[aria-pressed="true"] { color: var(--life-accent); background: var(--clothes-soft); }
