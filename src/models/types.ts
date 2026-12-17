@@ -325,9 +325,12 @@ export interface InternshipRules {
   payKind: 'fixed' | 'monthEnd' | 'lastWorkingDay';
   payDay: number;
   payAdjustment: 'none' | 'previous' | 'next';
+  /** residence and attendance are daily rates retained only for old snapshots. */
   housingKind: 'none' | 'monthly' | 'residence' | 'attendance';
   housingAmount: number;
-  housingProrated: boolean;
+  housingProration?: 'attendance' | 'calendar' | 'fixed';
+  /** Legacy monthly settings used true for calendar days and false for a fixed sum. */
+  housingProrated?: boolean;
   housingTaxable: boolean;
   taxRuleText?: string;
 }

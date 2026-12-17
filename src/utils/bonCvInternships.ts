@@ -1,6 +1,6 @@
 import type { AppConfig, InternshipPeriod, InternshipProfile } from '../models/types';
 import type { BonCvInternship } from './bonCv';
-import { BEIJING, DEFAULT_INTERNSHIP_RULES, migratedProfiles, validDate } from './internship';
+import { BEIJING, DEFAULT_INTERNSHIP_RULES, hasLegacyDailyHousing, migratedProfiles, validDate } from './internship';
 
 function companyKey(name: string) {
   const key = name.trim().toLowerCase().replace(/\s+/g, '').replace(/模式$/, '');
@@ -25,7 +25,7 @@ export function prepareBonCvInternship(entry: BonCvInternship, config: Partial<A
   const imported = importedBonCvPeriod(entry, config);
   if (imported) return { period: structuredClone(imported) };
   const key = companyKey(entry.company);
-  const matching = key ? migratedProfiles(config).filter(p => companyKey(p.name) === key) : [];
+  const matching = key ? migratedProfiles(config).filter(p => !hasLegacyDailyHousing(p.rules) && companyKey(p.name) === key) : [];
   // Multiple matching templates require the user's explicit choice.
   const profile: InternshipProfile = matching.length === 1 ? matching[0] : {
     id: uid(), name: entry.company.trim(), revision: 1, rules: { ...DEFAULT_INTERNSHIP_RULES },

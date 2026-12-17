@@ -30,6 +30,12 @@ describe('BonCV 实习导入', () => {
     expect(result.newProfile).toMatchObject({ name: '示例公司', rules: { salary: null, housingKind: 'none', workweek: 'statutory' } });
     expect(result.period).toMatchObject({ startDate: '', endDate: '', city: null, bonCvSource: { entryId: 'cv-1', company: '示例公司', startDate: '2026.10', endDate: '至今' } });
   });
+  it.each(['residence', 'attendance'] as const)('新实习不会从旧模板继承日补 %s', housingKind => {
+    const legacy = { ...profile, rules: { ...profile.rules, housingKind, housingAmount: 100 } };
+    const result = prepareBonCvInternship(entry, { internshipProfiles: [legacy] });
+    expect(result.period.rules).toMatchObject({ housingKind: 'none', housingAmount: 0 });
+    expect(result.period.profileId).not.toBe(profile.id);
+  });
   it('同名模式有歧义时不自动绑定，也不把子串当公司匹配', () => {
     const config = { internshipProfiles: [profile, { ...profile, id: 'byte2', rules: { ...profile.rules, salary: 500 } }] };
     expect(prepareBonCvInternship(entry, config).newProfile?.rules.salary).toBeNull();

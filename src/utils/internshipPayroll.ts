@@ -1,6 +1,6 @@
 import type { InternshipRules, TagKind } from '../models/types.js';
 import { calculateIncomeTax } from './tax.js';
-import { companyWorkingDate, dateRange, migratedProfiles, periodReady, resolveDailyContext, sameCity, shiftDay, showsCompanyPayrollCutoff, type InternshipContext } from './internship.js';
+import { companyWorkingDate, dateRange, migratedProfiles, monthlyHousingProration, periodReady, resolveDailyContext, sameCity, shiftDay, showsCompanyPayrollCutoff, type InternshipContext } from './internship.js';
 import type { HolidayDataByYear } from './holidays.js';
 
 const money = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -44,13 +44,21 @@ export interface InternshipPayroll {
   taxRuleError?: string;
 }
 export function payrollAmount(rules: InternshipRules, cycleDates: string[], employedDays: number, workDays: number, residenceDays: number, holidays: HolidayDataByYear = {}) {
-  const divisor = rules.monthlyDivisor ?? cycleDates.filter(date => companyWorkingDate(date, rules, holidays)).length;
+  const scheduledDays = cycleDates.filter(date => companyWorkingDate(date, rules, holidays)).length;
+  const divisor = rules.monthlyDivisor ?? scheduledDays;
   const salaryAmount = money(rules.salaryKind === 'daily' ? (rules.salary ?? 0) * workDays
     : divisor > 0 ? (rules.salary ?? 0) * workDays / divisor : 0);
-  const housingAmount = money(rules.housingKind === 'monthly' ? employedDays > 0
-    ? rules.housingAmount * (rules.housingProrated ? employedDays / cycleDates.length : 1) : 0
-    : rules.housingKind === 'residence' ? rules.housingAmount * residenceDays
-    : rules.housingKind === 'attendance' ? rules.housingAmount * workDays : 0);
+  let housingAmount = 0;
+  if (rules.housingKind === 'monthly' && employedDays > 0) {
+    switch (monthlyHousingProration(rules)) {
+      case 'attendance': housingAmount = scheduledDays ? money(rules.housingAmount * workDays / scheduledDays) : 0; break;
+      case 'calendar': housingAmount = money(rules.housingAmount * (employedDays / cycleDates.length)); break;
+      case 'fixed': housingAmount = money(rules.housingAmount); break;
+    }
+  } else if (rules.housingKind === 'residence' || rules.housingKind === 'attendance') {
+    // Keep historical daily-rate snapshots in their original units.
+    housingAmount = money(rules.housingAmount * (rules.housingKind === 'residence' ? residenceDays : workDays));
+  }
   const tax = calculateIncomeTax(salaryAmount + (rules.housingTaxable ? housingAmount : 0), rules.taxRuleText);
   return { salaryAmount, housingAmount, grossAmount: money(salaryAmount + housingAmount), taxAmount: tax.taxAmount,
     netAmount: money(tax.netAmount + (rules.housingTaxable ? 0 : housingAmount)), taxRuleError: tax.ruleError };

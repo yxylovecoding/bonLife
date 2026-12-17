@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { AppConfig, InternshipPeriod, InternshipProfile, InternshipRules, SceneCity } from '../models/types';
 import { useConfigStore } from '../stores/configStore';
 import { usePrefsStore } from '../stores/prefsStore';
-import { BEIJING, GUANGZHOU, DEFAULT_INTERNSHIP_RULES, internshipDisplayName, internshipStart, migratedProfiles, periodOverlap, periodReady, rulesError, shiftDay, showsCompanyPayrollCutoff } from '../utils/internship';
+import { BEIJING, GUANGZHOU, DEFAULT_INTERNSHIP_RULES, hasLegacyDailyHousing, internshipDisplayName, internshipStart, migratedProfiles, monthlyHousingProration, periodOverlap, periodReady, rulesError, shiftDay, showsCompanyPayrollCutoff } from '../utils/internship';
 import { TAX_RULE_PRESETS, calculateIncomeTax } from '../utils/tax';
 import SceneCityFields from './SceneCityFields';
 import { fetchBonCvInternships, type BonCvInternship } from '../utils/bonCv';
@@ -39,20 +39,32 @@ function RuleFields({ value: r, onChange }: { value: InternshipRules; onChange: 
       {select('payKind', '发薪日期', [['fixed', '固定日期'], ['monthEnd', '月底'], ['lastWorkingDay', '最后工作日']])}
       {r.payKind === 'fixed' && number('payDay', '发薪日', 1, 31)}
       {select('payAdjustment', '遇休息日', [['none', '不调整'], ['previous', '提前'], ['next', '顺延']])}
-      {select('housingKind', '房补方式', [['none', '无房补'], ['monthly', '月补'], ['residence', '居住自然日补'], ['attendance', '出勤日补']])}
-      {r.housingKind !== 'none' && number('housingAmount', r.housingKind === 'monthly' ? '每月房补' : '每日房补')}
+      <Field label="房补方式"><select aria-label="房补方式" style={input} value={hasLegacyDailyHousing(r) ? '' : r.housingKind}
+        onChange={e => onChange({ ...r, housingKind: e.target.value === 'monthly' ? 'monthly' : 'none',
+          housingProration: monthlyHousingProration(r),
+          housingAmount: hasLegacyDailyHousing(r) ? 0 : r.housingAmount })}>
+        {hasLegacyDailyHousing(r) && <option value="" disabled>请重新选择</option>}
+        <option value="none">无房补</option><option value="monthly">月补</option>
+      </select></Field>
+      {r.housingKind === 'monthly' && <>
+        {number('housingAmount', '每月房补')}
+        <Field label="房补折算"><select aria-label="房补折算" style={input} value={monthlyHousingProration(r)}
+          onChange={e => set('housingProration', e.target.value as InternshipRules['housingProration'])}>
+          <option value="attendance">按出勤比例折算</option>
+          <option value="calendar">按自然日折算</option>
+          <option value="fixed">不折算</option>
+        </select></Field>
+        <label style={{ alignSelf: 'end', fontSize: 12, paddingBottom: 6 }}><input type="checkbox" checked={r.housingTaxable} onChange={e => set('housingTaxable', e.target.checked)} />房补合并扣税</label>
+      </>}
     </div>
-    {r.housingKind !== 'none' && <div style={{ ...row, fontSize: 12 }}>
-      {r.housingKind === 'monthly' && <label><input type="checkbox" checked={r.housingProrated} onChange={e => set('housingProrated', e.target.checked)} />不足期按自然日折算</label>}
-      <label><input type="checkbox" checked={r.housingTaxable} onChange={e => set('housingTaxable', e.target.checked)} />房补合并扣税</label>
-    </div>}
     <div style={{ marginTop: 8 }}><Field label="扣税规则"><select aria-label="扣税预设" style={input} value={TAX_RULE_PRESETS.some(p => p.text === r.taxRuleText) ? r.taxRuleText : r.taxRuleText ? 'custom' : ''} onChange={e => set('taxRuleText', e.target.value === 'custom' ? '税=' : e.target.value)}>
       <option value="">不扣税</option>{TAX_RULE_PRESETS.map(p => <option key={p.key} value={p.text}>{p.label}</option>)}<option value="custom">自定义</option></select>
       <input aria-label="扣税规则" style={input} value={r.taxRuleText ?? ''} onChange={e => set('taxRuleText', e.target.value)} /></Field></div>
   </>;
 }
 export function InternshipPeriods({ config, onChange }: { config: AppConfig; onChange: (changes: Partial<AppConfig>) => void }) {
-  const profiles = migratedProfiles(config), periods = config.internshipPeriods ?? [];
+  const allProfiles = migratedProfiles(config), periods = config.internshipPeriods ?? [];
+  const profiles = allProfiles.filter(p => !hasLegacyDailyHousing(p.rules));
   const [editing, setEditing] = useState<InternshipPeriod | null>(null), [error, setError] = useState('');
   const [switchDate, setSwitchDate] = useState(''), [switchProfile, setSwitchProfile] = useState('');
   const [bonCvEntries, setBonCvEntries] = useState<BonCvInternship[] | null>(null);
@@ -78,7 +90,7 @@ export function InternshipPeriods({ config, onChange }: { config: AppConfig; onC
   function save(next: InternshipPeriod[]) {
     const starts = next.filter(periodReady).map(p => p.startDate);
     const enabled = [internshipStart(config), ...starts].filter((d): d is string => Boolean(d)).sort()[0];
-    const nextProfiles = newProfile && next.some(p => p.profileId === newProfile.id) ? [...profiles, newProfile] : profiles;
+    const nextProfiles = newProfile && next.some(p => p.profileId === newProfile.id) ? [...allProfiles, newProfile] : allProfiles;
     onChange({ internshipPeriods: next, internshipProfiles: nextProfiles, internshipEnabledFrom: enabled,
       internshipLegacyCity: config.internshipLegacyCity ?? config.schoolCity ?? BEIJING });
     setEditing(null); setNewProfile(null); setError('');
@@ -161,6 +173,7 @@ export default function InternshipSettings() {
       {error && <p role="alert" style={{ fontSize: 12, color: '#c5221f' }}>{error}</p>}
       </div>
       <div className="inline-editor-actions" style={{ display: 'flex', gap: 6, marginTop: 8 }}><button style={button} type="button" onClick={() => {
+        if (hasLegacyDailyHousing(draft.rules)) { setError('请重新选择房补方式'); return; }
         const ruleError = rulesError(draft.rules), taxError = calculateIncomeTax(10000, draft.rules.taxRuleText).ruleError;
         if (!draft.name.trim() || (draft.rules.salary !== null && ruleError) || taxError) { setError(!draft.name.trim() ? '请填写公司名称' : taxError ?? ruleError ?? ''); return; }
         const old = profiles.find(p => p.id === draft.id);

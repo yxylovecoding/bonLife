@@ -40,6 +40,7 @@ export function rulesError(r: InternshipRules): string | null {
     || !Number.isInteger(r.cutoffOffset) || r.cutoffOffset < 0 || r.cutoffOffset > 28) return '发薪或截薪日期无效';
   if (r.monthlyDivisor !== undefined && (!Number.isFinite(r.monthlyDivisor) || r.monthlyDivisor <= 0)) return '月薪折算天数须大于零';
   if (!Number.isFinite(r.housingAmount) || r.housingAmount < 0) return '房补金额无效';
+  if (r.housingProration !== undefined && !['attendance', 'calendar', 'fixed'].includes(r.housingProration)) return '房补折算方式无效';
   return null;
 }
 export function periodReady(p: InternshipPeriod): boolean {

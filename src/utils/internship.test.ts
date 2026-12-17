@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppConfig, InternshipPeriod, InternshipRules } from '../models/types';
-import { BEIJING, GUANGZHOU, DEFAULT_INTERNSHIP_RULES, dateRange, internshipDisplayName, migratedProfiles, normalizeDayOverrides, periodOverlap, periodReady, resolveDailyContext, resolvedTagMap } from './internship';
-import { internshipPayrolls, internshipPayrollsPaidInMonth, internshipSchedule } from './internshipPayroll';
+import { BEIJING, GUANGZHOU, DEFAULT_INTERNSHIP_RULES, dateRange, internshipDisplayName, migratedProfiles, monthlyHousingProration, normalizeDayOverrides, periodOverlap, periodReady, resolveDailyContext, resolvedTagMap } from './internship';
+import { internshipPayrolls, internshipPayrollsPaidInMonth, internshipSchedule, payrollAmount } from './internshipPayroll';
 import { isSupersededLegacyInternIncome, resolveAllIncomeForMonth, resolveIncomeForMonth, salaryIncomeLabel } from './payroll';
 import { calculateWishInternPlan, type WishInternPlanOptions } from './wishInternPlan';
 import { chooseInternDays } from './datedWishInternPlan';
@@ -66,7 +66,32 @@ describe('城市、实习期与工休独立解析', () => {
 });
 
 describe('公司结算、工资及房补', () => {
-  it('周末属于实习居住期，只有五天日薪，居住日补有七天', () => {
+  const monthly: InternshipRules = { ...rules, housingKind: 'monthly', housingAmount: 2000, housingProration: 'attendance' };
+  it('新选月补默认按出勤，旧月补保持自然日或固定金额', () => {
+    expect(monthlyHousingProration(rules)).toBe('attendance');
+    expect(monthlyHousingProration({ ...monthly, housingProration: undefined, housingProrated: true })).toBe('calendar');
+    expect(monthlyHousingProration({ ...monthly, housingProration: undefined, housingProrated: false })).toBe('fixed');
+  });
+  it('按公司整期工作日折算月补，月薪除数独立，缺勤只影响分子', () => {
+    const p = { ...period, startDate: '2026-10-01', endDate: '2026-10-31',
+      rules: { ...monthly, salaryKind: 'monthly' as const, salary: 2175, monthlyDivisor: 21.75 } };
+    const input = { config: { internshipPeriods: [p] } };
+    const [full] = internshipPayrolls(input, {}, p.startDate, p.endDate);
+    expect(full.housingAmount).toBe(2000);
+    const [partial] = internshipPayrolls({ ...input, dayOverrides: { '2026-10-19': { attendance: 'rest' } } },
+      { '2026-10-20': 'travel' }, p.startDate, p.endDate);
+    expect(partial).toMatchObject({ salaryAmount: 2000, housingAmount: 1818.18, grossAmount: 3818.18 });
+    expect(payroll(monthly).housingAmount).toBe(454.55);
+  });
+  it('法定调休计入整期应工作日，零出勤或零应工作日无房补', () => {
+    const statutory = { ...monthly, workweek: 'statutory' as const };
+    const dates = dateRange(period.startDate, period.endDate);
+    const holidays = { 2026: { '2026-10-24': { date: '2026-10-24', isOffDay: false } } };
+    expect(payrollAmount(statutory, dates, 7, 3, 7, holidays).housingAmount).toBe(1000);
+    expect(payrollAmount(monthly, dates, 7, 0, 7).housingAmount).toBe(0);
+    expect(payrollAmount(monthly, ['2026-10-25'], 1, 1, 1).housingAmount).toBe(0);
+  });
+  it('历史日补快照沿用原单位', () => {
     expect(payroll({ housingKind: 'residence', housingAmount: 10 })).toMatchObject({ salaryAmount: 500, housingAmount: 70, grossAmount: 570, netAmount: 570, payDate: '2026-11-10' });
     expect(payroll({ housingKind: 'attendance', housingAmount: 10 }).housingAmount).toBe(50);
   });
@@ -118,6 +143,15 @@ describe('按日期的心愿规划', () => {
     expect(result.recommendedLifeExpense).toBe(110);
     expect(result.lifeExpenseBreakdown.intern.days).toBe(7);
     expect(result.recommendedDates.every(date => date <= '2026-10-23')).toBe(true);
+  });
+  it('心愿只计规划期内的出勤月补，不按在职自然日再次分摊', () => {
+    const internship = { config: { internshipPeriods: [{ ...period, rules: { ...rules,
+      housingKind: 'monthly' as const, housingAmount: 2200, housingProration: 'attendance' as const, taxRuleText: '税=收入*10%' } }] } };
+    const plan = calculateWishInternPlan({ ...planOptions, internship, today: new Date(2026, 9, 20),
+      deadline: '2026-10-22', selectedInternDays: 2 });
+    expect(plan.minimumIncome).toBe(0);
+    expect(plan.recommendedIncome).toBe(360);
+    expect(plan.maximumIncome).toBe(540);
   });
   it('没有出勤需求时也计入月房补；收入不因到账日晚于心愿截止日遗漏', () => {
     const result = calculateWishInternPlan({ ...planOptions, internship: { config: { ...config, internshipPeriods: [{ ...period, rules: { ...rules, housingKind: 'monthly', housingAmount: 3100 } }] } }, wishes: [{ id: 'wish', name: '心愿', targetAmount: 100, savedAmount: 0, isActive: true, deadline: planOptions.deadline }] });

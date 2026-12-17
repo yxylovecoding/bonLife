@@ -69,7 +69,7 @@ export function calculateDatedWishInternPlan(o: WishInternPlanOptions): WishInte
     const accrued = (through: string, workDays: number) => {
       const amount = payrollAmount(row.rules, cycleDates, row.employedDates.length, workDays,
         row.residenceDates.filter(date => date <= through).length, holidays);
-      if (row.rules.housingKind === 'monthly') {
+      if (row.rules.housingKind === 'monthly' && row.rules.housingProration !== 'attendance') {
         amount.housingAmount *= row.employedDates.filter(date => date <= through).length / row.employedDates.length;
       }
       const gross = amount.salaryAmount + amount.housingAmount;

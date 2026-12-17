@@ -1,7 +1,17 @@
 // Calendar facts are owned by bonCal; payroll templates remain in BonBills.
 export * from '../boncal/daily.js';
 import { DEFAULT_INTERNSHIP_RULES } from '../boncal/daily.js';
-import type { AppConfig, InternshipProfile } from '../models/types.js';
+import type { AppConfig, InternshipProfile, InternshipRules } from '../models/types.js';
+
+export function hasLegacyDailyHousing(rules: InternshipRules) {
+  return rules.housingKind === 'residence' || rules.housingKind === 'attendance';
+}
+
+export function monthlyHousingProration(rules: InternshipRules) {
+  if (rules.housingProration) return rules.housingProration;
+  if (rules.housingKind !== 'monthly') return 'attendance';
+  return rules.housingProrated ? 'calendar' : 'fixed';
+}
 
 export function migratedProfiles(config: Partial<AppConfig>): InternshipProfile[] {
   if (config.internshipProfiles) return config.internshipProfiles.map(profile => {
