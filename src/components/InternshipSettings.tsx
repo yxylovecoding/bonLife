@@ -62,6 +62,39 @@ function RuleFields({ value: r, onChange }: { value: InternshipRules; onChange: 
       <input aria-label="扣税规则" style={input} value={r.taxRuleText ?? ''} onChange={e => set('taxRuleText', e.target.value)} /></Field></div>
   </>;
 }
+function withProfile(period: InternshipPeriod, profile: InternshipProfile): InternshipPeriod {
+  return { ...period, profileId: profile.id, profileName: profile.name, revision: profile.revision, rules: structuredClone(profile.rules) };
+}
+
+export function PeriodProfileSelect({ period, saved, profiles, onChange }: {
+  period: InternshipPeriod;
+  saved?: InternshipPeriod;
+  profiles: InternshipProfile[];
+  onChange: (period: InternshipPeriod) => void;
+}) {
+  // Keep the saved revision selectable until the edit is committed, even after the template changes.
+  const original = saved ?? period;
+  const options = [...profiles];
+  if (original.profileId && !options.some(p => p.id === original.profileId && p.revision === original.revision)) {
+    options.unshift({ id: original.profileId, name: original.profileName, revision: original.revision, rules: original.rules });
+  }
+  const key = (p: InternshipProfile) => `${p.id}:${p.revision}`;
+  const active = saved && periodReady(saved);
+  return <Field label="公司模式"><select aria-label="实习公司模式" style={input}
+    value={period.profileId ? `${period.profileId}:${period.revision}` : ''} onChange={e => {
+      const profile = options.find(p => key(p) === e.target.value);
+      if (profile) onChange(withProfile(period, profile));
+    }}>
+    <option value="" disabled>选择公司</option>
+    {options.map(p => {
+      const draft = Boolean(rulesError(p.rules));
+      return <option key={key(p)} value={key(p)} disabled={active && draft}>
+        {internshipDisplayName(p.name) || '新公司'} · v{p.revision}{draft ? ' · 草稿' : ''}
+      </option>;
+    })}
+  </select></Field>;
+}
+
 export function InternshipPeriods({ config, onChange }: { config: AppConfig; onChange: (changes: Partial<AppConfig>) => void }) {
   const allProfiles = migratedProfiles(config), periods = config.internshipPeriods ?? [];
   const profiles = allProfiles.filter(p => !hasLegacyDailyHousing(p.rules));
@@ -72,6 +105,7 @@ export function InternshipPeriods({ config, onChange }: { config: AppConfig; onC
   const [newProfile, setNewProfile] = useState<InternshipProfile | null>(null);
   const importRequest = useRef<AbortController>();
   useEffect(() => () => importRequest.current?.abort(), []);
+  const savedPeriod = editing ? periods.find(p => p.id === editing.id) : undefined;
   const editorProfiles = newProfile ? [...profiles, newProfile] : profiles;
   async function loadBonCv() {
     importRequest.current?.abort();
@@ -103,10 +137,10 @@ export function InternshipPeriods({ config, onChange }: { config: AppConfig; onC
   }
   function applySwitch() {
     if (!editing) return;
-    const source = periods.find(p => p.id === editing.id) ?? editing;
+    const source = savedPeriod ?? editing;
     const profile = profiles.find(p => p.id === switchProfile);
     if (!profile || !periodReady({ ...editing, startDate: switchDate, rules: profile.rules }) || switchDate < source.startDate || switchDate > source.endDate) { setError('请选择实习段内的新生效日期和完整公司模式'); return; }
-    const next: InternshipPeriod = { ...editing, id: uid(), startDate: switchDate, endDate: source.endDate, profileId: profile.id, profileName: profile.name, revision: profile.revision, rules: structuredClone(profile.rules) };
+    const next = withProfile({ ...editing, id: uid(), startDate: switchDate, endDate: source.endDate }, profile);
     save([...periods.filter(p => p.id !== editing.id), ...(switchDate > source.startDate ? [{ ...source, endDate: shiftDay(switchDate, -1) }] : []), next].sort((a, b) => a.startDate.localeCompare(b.startDate)));
   }
   return <div style={{ marginTop: 12 }}>
@@ -126,18 +160,17 @@ export function InternshipPeriods({ config, onChange }: { config: AppConfig; onC
     {periods.map(p => <button type="button" key={p.id} style={{ ...button, display: 'block', width: '100%', textAlign: 'left', marginTop: 6 }} onClick={() => begin(p)}>{cityLabel(p.city) || '城市未设置'} · {internshipDisplayName(p.profileName) || '公司未设置'}<br /><span style={{ fontSize: 11, color: '#5f6368' }}>{p.startDate || '开始日期'} — {p.endDate || '结束日期'}{!periodReady(p) ? ' · 草稿' : ''}</span></button>)}
     {editing && <div className="inline-editor" style={{ marginTop: 8, border: '1px solid #dadce0', borderRadius: 10, padding: 10 }}>
       <div className="inline-editor-body">
-      <div style={{ fontSize: 11, color: '#5f6368', marginBottom: 6 }}>{internshipDisplayName(editing.profileName) || '公司未设置'} · v{editing.revision}</div>
       {editing.bonCvSource && <div style={{ fontSize: 11, color: '#5f6368', marginBottom: 6 }}>BonCV · {editing.bonCvSource.startDate || '开始日期未填写'} — {editing.bonCvSource.endDate || '结束日期未填写'}</div>}
-      <Field label="公司模式"><select aria-label="实习公司模式" disabled={periods.some(p => p.id === editing.id && periodReady(p))} style={input} value={`${editing.profileId}:${editing.revision}`} onChange={e => { const p = editorProfiles.find(p => `${p.id}:${p.revision}` === e.target.value); if (p) setEditing({ ...editing, profileId: p.id, profileName: p.name, revision: p.revision, rules: structuredClone(p.rules) }); }}>
-        <option value="">选择公司</option>{editing.profileId && !editorProfiles.some(p => p.id === editing.profileId && p.revision === editing.revision) && <option value={`${editing.profileId}:${editing.revision}`}>{internshipDisplayName(editing.profileName) || '公司未设置'} · v{editing.revision}</option>}{editorProfiles.map(p => <option key={p.id} value={`${p.id}:${p.revision}`}>{internshipDisplayName(p.name) || '新公司'} · v{p.revision}</option>)}
-      </select></Field>
+      <PeriodProfileSelect period={editing} saved={savedPeriod} profiles={editorProfiles} onChange={next => {
+        setEditing(next); setError('');
+      }} />
       {newProfile && editing.profileId === newProfile.id && <div style={{ marginTop: 8 }}>
         <Field label="公司名称"><input aria-label="导入公司名称" style={input} value={newProfile.name} onChange={e => { setNewProfile({ ...newProfile, name: e.target.value }); setEditing({ ...editing, profileName: e.target.value }); }} /></Field>
         <RuleFields value={editing.rules} onChange={rules => { setNewProfile({ ...newProfile, rules }); setEditing({ ...editing, rules }); }} />
       </div>}
       <div style={row}>{(['startDate', 'endDate'] as const).map((key, i) => <Field key={key} label={i ? '结束日期' : '开始日期'}><input aria-label={i ? '实习结束日期' : '实习开始日期'} type="date" style={input} value={editing[key]} onChange={e => setEditing({ ...editing, [key]: e.target.value })} /></Field>)}</div>
       <CityPicker city={editing.city} onChange={city => setEditing({ ...editing, city })} />
-      {periods.some(p => p.id === editing.id && periodReady(p)) && <details style={{ fontSize: 12, marginBottom: 8 }}><summary>从指定日期切换公司</summary><div style={row}><input aria-label="切换生效日期" type="date" style={input} value={switchDate} onChange={e => setSwitchDate(e.target.value)} /><select aria-label="切换到公司" style={input} value={switchProfile} onChange={e => setSwitchProfile(e.target.value)}><option value="">选择公司</option>{profiles.map(p => <option key={p.id} value={p.id}>{internshipDisplayName(p.name) || '新公司'} · v{p.revision}</option>)}</select></div><button type="button" style={{ ...button, marginTop: 8 }} onClick={applySwitch}>切换</button></details>}
+      {savedPeriod && periodReady(savedPeriod) && <details style={{ fontSize: 12, marginBottom: 8 }}><summary>从指定日期切换公司</summary><div style={row}><input aria-label="切换生效日期" type="date" style={input} value={switchDate} onChange={e => setSwitchDate(e.target.value)} /><select aria-label="切换到公司" style={input} value={switchProfile} onChange={e => setSwitchProfile(e.target.value)}><option value="">选择公司</option>{profiles.map(p => <option key={p.id} value={p.id}>{internshipDisplayName(p.name) || '新公司'} · v{p.revision}</option>)}</select></div><button type="button" style={{ ...button, marginTop: 8 }} onClick={applySwitch}>切换</button></details>}
       {error && <div role="alert" style={{ color: '#c5221f', fontSize: 12, marginBottom: 8 }}>{error}</div>}
       </div>
       <div className="inline-editor-actions" style={{ display: 'flex', gap: 6 }}><button type="button" style={button} onClick={() => {
