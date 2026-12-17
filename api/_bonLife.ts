@@ -12,13 +12,18 @@ export const LIFE_SETTINGS_KEY = 'bonlife:settings:v1';
 export const LIFE_TRAINING_ENTRIES_KEY = 'bonlife:training-entries:v1';
 export const LIFE_SYMPTOM_ENTRIES_KEY = 'bonlife:symptom-entries:v1';
 
-export async function readPeriodDays(year: number) {
+export async function readPeriodWindow(year: number) {
   const currentYear = Number(new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date()).slice(0, 4));
   const years = [...new Set([year - 1, year, year + 1, currentYear - 1, currentYear, currentYear + 1])]
     .filter((value) => value >= 1900 && value <= 2200);
-  const snapshots = await Promise.all(years.map((value) => kv.get<PeriodSnapshot>(periodsKey(value))));
+  const snapshots = await kv.mget<(PeriodSnapshot | null)[]>(...years.map(periodsKey));
   const events = snapshots.flatMap((snapshot) => snapshot?.events ?? []);
-  return [...new Set(years.flatMap((value) => periodDays(events, value)))].sort();
+  const days = [...new Set(years.flatMap((value) => periodDays(events, value)))].sort();
+  return { days, snapshot: snapshots[years.indexOf(year)] };
+}
+
+export async function readPeriodDays(year: number) {
+  return (await readPeriodWindow(year)).days;
 }
 
 export { parsePeriodCalendar } from './_bonCal/periods.js';

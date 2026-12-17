@@ -5,7 +5,8 @@ import { appIdentity, isLifeApp, APP_LINKS } from '../utils/apps';
 import { requestSession, restoreSession, type SessionStatus } from '../utils/authClient';
 import './life.css';
 
-const LifeCalendar = lazy(() => import('./LifeCalendar'));
+const loadCalendar = () => import('./LifeCalendar');
+const LifeCalendar = lazy(loadCalendar);
 const LifeBriefing = lazy(() => import('./LifeBriefing'));
 const LifeOrche = lazy(() => import('./LifeOrche'));
 
@@ -22,13 +23,15 @@ export default function BonLife() {
   useEffect(() => {
     let active = true;
     sessionPromise ??= restoreSession();
+    // Download the view during authentication. Personal data still waits for the session.
+    if (app === 'fit') void loadCalendar().catch(() => {});
     void sessionPromise.then((session) => {
       if (!active) return;
       setSession(session);
       setStatus(session.authenticated ? 'ready' : 'login');
     }).catch(() => { if (active) { setError('暂时无法连接，请重试'); setStatus('error'); } });
     return () => { active = false; };
-  }, []);
+  }, [app]);
 
   useEffect(() => {
     if (status !== 'ready') return;

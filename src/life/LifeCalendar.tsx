@@ -21,7 +21,8 @@ import LifeOrcheDetails from './LifeOrcheDetails';
 import { useOrchestrate } from './useOrchestrate';
 import LifeOrchestrator from './LifeOrchestrator';
 import { useLifeTraining } from './useLifeTraining';
-import { DEFAULT_TRAINING_SETTINGS, monthlyTrainingPlan, plannedTraining, rollingTrainingPlan, trainingIdentity, trainingLibrary } from '../utils/lifeTraining';
+import { needsPeriodSync } from './calendarSync';
+import { DEFAULT_TRAINING_SETTINGS, monthlyTrainingPlan, plannedTraining, rollingTrainingPlan, trainingIdentity, trainingLibrary, type TrainingSource } from '../utils/lifeTraining';
 import LifeTrainingSettings from './LifeTrainingSettings';
 import LifeAssistantBind from './LifeAssistantBind';
 import { symptomHistory } from '../utils/lifeSymptoms';
@@ -63,6 +64,7 @@ export default function LifeCalendar({ app, owner, onExpired }: { app: LifeAppKi
     : restored.legacy && isWellKind(restored.legacy.kind) ? { date: restored.legacy.date, section: restored.legacy.kind } : null);
   const [selection, setSelection] = useState(() => initialDate(app, restored.legacy, restored.well?.date));
   const { year, month, kind } = selection;
+  const calendarApp = kind === 'training' || kind === 'body' ? 'fit' : app;
   const [data, setData] = useState<LifeYear | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -93,7 +95,8 @@ export default function LifeCalendar({ app, owner, onExpired }: { app: LifeAppKi
   const cells = calendarCells(year, month);
   const cycleEstimate = useMemo(() => ({ ...cycle, ...estimateCycle(cycle, recordedPeriods, now) }), [cycle, recordedPeriods, now]);
   const trainingSource = useLifeTraining(year, !loading && !syncing && Boolean(current)
-    && (kind === 'training' || draft?.kind === 'training' || cycleSettings), onExpired);
+    && (kind === 'training' || draft?.kind === 'training' || cycleSettings), onExpired, calendarApp);
+  const { loadSnapshot } = trainingSource;
   const library = useMemo(() => trainingLibrary(trainingSource.current?.tasks ?? [], trainingSource.current?.settings), [trainingSource.current]);
   const hasTrainingSource = Boolean(trainingSource.current && (trainingSource.current.tasks.length || trainingSource.current.settings?.projects.length));
   const rolling = useMemo(() => hasTrainingSource ? rollingTrainingPlan(year, month, now, trainingSource.current!,
@@ -123,7 +126,7 @@ export default function LifeCalendar({ app, owner, onExpired }: { app: LifeAppKi
     return { phase: cycleDay(now, cycle, periods), training };
   }, [now, trainingSource.current, current, hasTrainingSource, cycle, recordedPeriods]);
   const todayAdvice = todayOverview.phase ? CYCLE_GUIDANCE[todayOverview.phase.phase] : null;
-  const todayLoading = loading || syncing || trainingSource.busy;
+  const todayLoading = loading || (!trainingSource.current && (syncing || trainingSource.busy));
 
   useEffect(() => {
     const updateDay = () => setNow(today());
@@ -157,10 +160,13 @@ export default function LifeCalendar({ app, owner, onExpired }: { app: LifeAppKi
     const controller = new AbortController();
     activeSync.current?.abort();
     setLoading(true); setError(''); setPeriodError(''); setSyncing(false); setSaved(false);
-    void lifeRequest<LifeYear>('GET', { year }, controller.signal).then((result) => {
+    const query = calendarApp === 'fit' ? { view: 'fit', year } : { year };
+    void lifeRequest<LifeYear & { training?: TrainingSource }>('GET', query, controller.signal).then(({ training, ...result }) => {
       if (token !== generation.current || controller.signal.aborted) return;
+      const needsPeriods = needsPeriodSync(calendarApp, result);
+      if (training) loadSnapshot(training, needsPeriods);
       setData(result); setLoading(false);
-      if (result.connected && app !== 'done') void syncPeriods(year, token);
+      if (needsPeriods) void syncPeriods(year, token);
     }).catch((cause) => {
       if (controller.signal.aborted || token !== generation.current) return;
       setLoading(false);
@@ -168,7 +174,7 @@ export default function LifeCalendar({ app, owner, onExpired }: { app: LifeAppKi
       else setError(cause instanceof Error ? cause.message : '读取失败，请重试');
     });
     return () => { controller.abort(); activeSync.current?.abort(); };
-  }, [app, loadCalendar, year, retry, onExpired, syncPeriods]);
+  }, [calendarApp, loadCalendar, year, retry, onExpired, syncPeriods, loadSnapshot]);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -231,7 +237,7 @@ export default function LifeCalendar({ app, owner, onExpired }: { app: LifeAppKi
       setWellEditing({ date, section });
     }} />}
     {kind === 'training' && <div className="life-training-heading"><div><h2>{month} 月运动计划</h2>
-      <p role="status">{loading || trainingSource.busy ? '安排中…' : rolling ? `近 7 天 · 已完成 ${rolling.coverage.filter((item) => item.completed).length} / ${rolling.coverage.length} 项` : !hasCycle ? '待设置经期' : futurePlanCount ? `后续 ${futurePlanCount} 天已安排 · 按体感调整` : '历史运动'}</p></div>
+      <p role="status">{todayLoading ? '安排中…' : rolling ? `近 7 天 · 已完成 ${rolling.coverage.filter((item) => item.completed).length} / ${rolling.coverage.length} 项` : !hasCycle ? '待设置经期' : futurePlanCount ? `后续 ${futurePlanCount} 天已安排 · 按体感调整` : '历史运动'}</p></div>
       <div className="life-training-actions"><button onClick={() => { setSelection((previous) => ({ ...previous, kind: 'body' })); setSaved(false); }}>身体数据 <span aria-hidden="true">›</span></button></div>
     </div>}
     {kind === 'body' && <div className="life-training-heading"><h2>身体数据</h2>
@@ -240,7 +246,7 @@ export default function LifeCalendar({ app, owner, onExpired }: { app: LifeAppKi
     {kind === 'training' && <section className="life-training-source" aria-label="TickTick 运动计划" aria-busy={trainingSource.busy}>
       <div className="life-done-toolbar"><span role="status">{trainingSource.busy ? '读取运动计划…' : trainingSource.current?.syncedAt ? 'TickTick · 已同步' : 'TickTick · 尚未同步'}</span>
         <div className="life-training-actions"><button disabled={trainingSource.busy || !trainingSource.current} onClick={() => setTrainingSettingsOpen(true)}>管理项目</button>
-          <button disabled={trainingSource.busy} onClick={() => void trainingSource.refresh(true)}>同步运动</button></div></div>
+          <button disabled={loading || syncing || trainingSource.busy} onClick={() => void trainingSource.refresh(true)}>同步运动</button></div></div>
       {app === 'fit' && <LifeAssistantBind />}
       {rolling && <details className="life-training-details"><summary>运动项目</summary><p className="life-training-schedule">{rolling.coverage.map(({ task, completed, lastCompleted }) => <span key={task.id}>{task.name}{task.tags?.length ? <small className="life-training-tags">{task.tags.join(' · ')}</small> : null} · {completed ? '已完成' : '待完成'}{lastCompleted ? ` · 上次 ${lastCompleted.slice(5).replace('-', '.')}` : ''}</span>)}</p></details>}
       {trainingSource.error && <p className="life-error" role="alert">{trainingSource.error}</p>}

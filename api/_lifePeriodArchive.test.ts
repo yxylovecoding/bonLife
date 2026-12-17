@@ -9,6 +9,7 @@ const { data, auth, write, lock } = vi.hoisted(() => ({ data: new Map<string, an
 vi.mock('./_auth.js', () => ({ authOk: auth }));
 vi.mock('./_ticktickLock.js', () => ({ acquireTickTickLock: lock }));
 vi.mock('@vercel/kv', () => ({ kv: {
+  mget: async (...keys: string[]) => keys.map(key => structuredClone(data.get(key) ?? null)),
   get: async (key: string) => structuredClone(data.get(key) ?? null), eval: write,
   set: async (key: string, value: unknown) => { data.set(key, structuredClone(value)); return 'OK'; },
 } }));

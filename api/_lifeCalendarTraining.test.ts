@@ -9,6 +9,7 @@ import type { OutlookDayEvent } from '../src/utils/outlookCalendar';
 
 const { data } = vi.hoisted(() => ({ data: new Map<string, any>() }));
 vi.mock('./_accountKv.js', () => ({ kv: {
+  mget: async (...keys: string[]) => keys.map(key => structuredClone(data.get(key) ?? null)),
   get: async (key: string) => structuredClone(data.get(key) ?? null),
   hgetall: async (key: string) => structuredClone(data.get(key) ?? null),
   eval: async (_script: string, keys: string[], args: any[]) => {

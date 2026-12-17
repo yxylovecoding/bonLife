@@ -10,6 +10,9 @@ import { estimateCycle } from '../src/utils/lifeCycle';
 import { encryptOutlookConnection } from './_outlookCalendar';
 import { DEFAULT_OUTLOOK_RULES } from '../src/utils/outlookCalendar';
 import { encryptTickTickToken, TICKTICK_CONNECTION_KEY } from './_ticktickTrips';
+import { TRAINING_SOURCE_KEY } from './_lifeTraining';
+import { CALENDAR_TRAINING_KEY } from './_lifeCalendarTraining';
+import { createHash } from 'node:crypto';
 
 const { data, auth, origin, evalMock, getHash, set } = vi.hoisted(() => ({
   data: new Map<string, unknown>(), auth: vi.fn(), origin: vi.fn(), evalMock: vi.fn(), getHash: vi.fn(), set: vi.fn(),
@@ -28,12 +31,12 @@ const url = 'https://outlook.live.com/owa/calendar/private/published/calendar.ic
 function connection() {
   return { id: 'connection-1', encrypted: encryptOutlookConnection({ playUrl: url, classUrl: '', policy: 'manual', rules: DEFAULT_OUTLOOK_RULES }, 'secret') };
 }
-async function call(method: string, body?: unknown, year = '2026') {
+async function call(method: string, body?: unknown, year = '2026', view?: string) {
   const result = { status: 200, body: {} as Record<string, any>, headers: {} as Record<string, string> };
   const res = { setHeader: (key: string, value: string) => { result.headers[key] = value; },
     status: (status: number) => { result.status = status; return res; },
     json: (value: Record<string, unknown>) => { result.body = value; return res; } };
-  await handler({ method, body, query: { year, app: 'bonlife' }, headers: {} } as VercelRequest, res as unknown as VercelResponse);
+  await handler({ method, body, query: { year, app: 'bonlife', view }, headers: {} } as VercelRequest, res as unknown as VercelResponse);
   return result;
 }
 beforeEach(() => {
@@ -44,6 +47,48 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(calendar([event('period', '月经')]))));
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+describe('BonFit 首屏', () => {
+  it('一次读取已保存日历、跨年训练、身体记录与完成来源，不访问外部服务', async () => {
+    const syncedAt = '2026-09-01T01:00:00Z';
+    const encryptedToken = encryptTickTickToken('test-token', 'secret');
+    data.set(TICKTICK_CONNECTION_KEY, { encryptedToken });
+    data.set(TRAINING_SOURCE_KEY, { syncedAt, tasks: [], completions: [{ project: '瑜伽', date: '2026-08-30' }],
+      connectionId: createHash('sha256').update(encryptedToken.data).digest('hex') });
+    data.set(CALENDAR_TRAINING_KEY, { completions: [{ project: '游泳', date: '2026-08-31' }] });
+    data.set(LIFE_CONNECTION_KEY, connection());
+    data.set(periodsKey(2026), { syncedAt, connectionId: 'connection-1',
+      events: [{ uid: 'a', startDate: '2026-08-01', endDate: '2026-08-03' }] });
+    const training = { text: '运动', revision: 'a' }, body = { text: '体重', revision: 'b' };
+    data.set(entriesKey(2026), { 'body:2026-08-03': body, 'training:2026-08-03': training, 'skin:2026-08-03': { text: '护理' } });
+    data.set(LIFE_TRAINING_ENTRIES_KEY, { 'training:2025-12-31': training });
+    getHash.mockImplementation(async key => data.get(key) ?? null);
+    const result = await call('GET', undefined, '2026', 'fit');
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({ year: 2026, connected: true, syncedAt, periodDays: ['2026-08-01', '2026-08-02'],
+      training: { connected: true, syncedAt, completions: [{ project: '瑜伽' }, { project: '游泳' }] } });
+    expect(result.body.entries).toEqual({ 'body:2026-08-03': body, 'training:2026-08-03': training });
+    expect(result.body.training.entries).toEqual({ 'training:2025-12-31': training });
+    expect(result.headers['Cache-Control']).toContain('private');
+    expect(result.headers['Vary']).toContain('X-BonBills-Account');
+    expect(getHash.mock.calls.filter(([key]) => key === entriesKey(2026))).toHaveLength(1);
+    expect(getHash).not.toHaveBeenCalledWith(LIFE_SYMPTOM_ENTRIES_KEY);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(evalMock).not.toHaveBeenCalled();
+  });
+  it('更换连接后旧来源不算已同步，未登录时拒绝读取', async () => {
+    data.set(LIFE_CONNECTION_KEY, connection());
+    data.set(TICKTICK_CONNECTION_KEY, { encryptedToken: encryptTickTickToken('new-token', 'secret') });
+    const previous = { syncedAt: '2026-09-01T01:00:00Z', connectionId: 'previous' };
+    data.set(periodsKey(2026), { ...previous, events: [] });
+    data.set(TRAINING_SOURCE_KEY, { ...previous, tasks: [] });
+    expect((await call('GET', undefined, '2026', 'fit')).body).toMatchObject({
+      connected: true, syncedAt: null, training: { connected: true, syncedAt: null },
+    });
+    auth.mockResolvedValue(false);
+    expect((await call('GET', undefined, '2026', 'fit')).status).toBe(401);
+  });
+});
 
 describe('BonWell 接口', () => {
   it('批量保存返回四类最新内容，所有键通过同一事务写入', async () => {

@@ -16,7 +16,7 @@ import { DEFAULT_CYCLE, lifeYear, parseCycleSettings, parseLifeEdit, type CycleS
 import { LIFE_CONNECTION_KEY, SAVE_LIFE_ENTRY, entriesKey, periodsKey, readPeriodCalendar, syncLifePeriods,
   LIFE_SETTINGS_KEY, LIFE_TRAINING_ENTRIES_KEY, LIFE_SYMPTOM_ENTRIES_KEY, readPeriodDays, type LifeConnection, type PeriodSnapshot } from './_bonLife.js';
 import { doneQuery, readDoneMonth, syncDoneMonth } from './_lifeDone.js';
-import { readTrainingSource, syncTrainingSource } from './_lifeTraining.js';
+import { readBonFitYear, readTrainingSource, syncTrainingSource } from './_lifeTraining.js';
 import { swimmingSyncWarning } from './_lifeSwimming.js';
 import { parseTrainingSettings, type TrainingSettings } from '../src/utils/lifeTraining.js';
 
@@ -52,6 +52,7 @@ async function handler(req: VercelRequest, res: VercelResponse) {
         return privateJson(req, res, { items: (stored?.items ?? []).filter((item) => item.kind === 'consumable')
           .map(({ id, name, status, category, categoryOverride }) => ({ id, name, status, category: categoryOverride || category || '' })) });
       }
+      if (req.query.view === 'fit') return privateJson(req, res, await readBonFitYear(year));
       if (req.query.view === 'training') return privateJson(req, res, await readTrainingSource(year));
       if (req.query.view === 'done') {
         let query;

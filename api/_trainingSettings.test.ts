@@ -7,6 +7,7 @@ import { DEFAULT_TRAINING_SETTINGS } from '../src/utils/lifeTraining';
 const { auth, origin, evalMock, data } = vi.hoisted(() => ({ auth: vi.fn(), origin: vi.fn(), evalMock: vi.fn(), data: new Map<string, unknown>() }));
 vi.mock('./_auth.js', () => ({ authOk: auth, sameOrigin: origin }));
 vi.mock('@vercel/kv', () => ({ kv: { get: async (key: string) => data.get(key) ?? null,
+  mget: async (...keys: string[]) => keys.map(key => data.get(key) ?? null),
   hgetall: async (key: string) => data.get(key) ?? null, eval: evalMock } }));
 const settings = { revision: '', projects: [{ key: '爬坡', name: '爬坡', notes: '30 分钟', rotation: true, tags: ['有氧'] }] };
 const input = { year: 2026, action: 'save-training-settings', settings, mutationId: 'training-123456789' };

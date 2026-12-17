@@ -5,10 +5,10 @@ import { decryptTickTickToken, readAllTickTickTasks, routineRecurrence, TICKTICK
   type TickTickApi, type TickTickConnection, type TickTickTask } from './_ticktickTrips.js';
 import { isCalendarDate } from '../src/utils/outlookCalendar.js';
 import { DEFAULT_TRAINING_SETTINGS, isTrainingTitle, swimmingTrainingDates, trainingName, trainingProjectKey, trainingLibrary, type TrainingCompletion, type TrainingPlan, type TrainingSettings, type TrainingSource, type TrainingTask } from '../src/utils/lifeTraining.js';
-import type { LifeEntries } from '../src/utils/bonLife.js';
-import { readHairWashSchedule, readSwimmingCycle, syncSwimmingSchedule } from './_lifeSwimming.js';
+import { DEFAULT_CYCLE, type CycleSettings, type LifeEntries, type LifeYear } from '../src/utils/bonLife.js';
+import { readHairWashSchedule, syncSwimmingSchedule } from './_lifeSwimming.js';
 import { isHairWashTitle, type HairWashSchedule } from '../src/utils/lifeSwimming.js';
-import { entriesKey, LIFE_SETTINGS_KEY, LIFE_TRAINING_ENTRIES_KEY } from './_bonLife.js';
+import { entriesKey, LIFE_CONNECTION_KEY, LIFE_SETTINGS_KEY, LIFE_TRAINING_ENTRIES_KEY, readPeriodWindow, type LifeConnection } from './_bonLife.js';
 import { collectCompleted, shanghaiDay } from './_lifeDone.js';
 import { DAILY_PLAN_KEY, type DailyPlanState } from './_ticktickDailyPlan.js';
 import { readCalendarTrainingCompletions } from './_lifeCalendarTraining.js';
@@ -113,15 +113,17 @@ export async function readTrainingProjectSources(settings: TrainingSettings): Pr
   return (await readTrainingProjectSourcesWithCompletions(settings)).tasks;
 }
 
-export async function readTrainingSource(year: number, proposed?: TrainingSnapshot): Promise<TrainingSource> {
+async function readTrainingData(year: number, proposed?: TrainingSnapshot) {
   const today = shanghaiDay();
   const currentYear = Number(today.slice(0, 4));
   const years = [...new Set([currentYear - 1, currentYear, year])].filter((value) => value >= 1900);
-  const [{ current, completions, calendarCompletions, connected }, { cycle, periods }, indexed, oldEntries, settings] = await Promise.all([
-    readTrainingSync(proposed), readSwimmingCycle([year, currentYear]),
+  // The period window already includes both the selected and current years.
+  const [{ current, completions, calendarCompletions, connected }, { days: periods, snapshot }, indexed, oldEntries, settings] = await Promise.all([
+    readTrainingSync(proposed), readPeriodWindow(year),
     kv.hgetall<LifeEntries>(LIFE_TRAINING_ENTRIES_KEY), Promise.all(years.map((value) => kv.hgetall<LifeEntries>(entriesKey(value)))),
-    kv.hgetall<{ trainingProjects?: TrainingSettings; trainingPlan?: TrainingPlan }>(LIFE_SETTINGS_KEY),
+    kv.hgetall<{ cycle?: CycleSettings; trainingProjects?: TrainingSettings; trainingPlan?: TrainingPlan }>(LIFE_SETTINGS_KEY),
   ]);
+  const cycle = settings?.cycle ?? DEFAULT_CYCLE;
   const entries = Object.fromEntries(Object.entries(Object.assign({}, ...oldEntries, indexed)).filter(([key]) => key.startsWith('training:'))) as LifeEntries;
   const tasks = (current?.tasks ?? []).map((task) => {
     const result = trainingTask(task, year);
@@ -130,10 +132,31 @@ export async function readTrainingSource(year: number, proposed?: TrainingSnapsh
     return result;
   });
   const projects = settings?.trainingProjects ?? DEFAULT_TRAINING_SETTINGS;
-  return { year, tasks: includeCalendarProjects(tasks, calendarCompletions, projects), hairWash: current?.hairWash ?? null,
-    completions, calendarCompletions, entries, periodDays: periods, settings: settings?.trainingProjects ?? DEFAULT_TRAINING_SETTINGS,
+  const source: TrainingSource = { year, tasks: includeCalendarProjects(tasks, calendarCompletions, projects), hairWash: current?.hairWash ?? null,
+    completions, calendarCompletions, entries, periodDays: periods, settings: projects,
     plan: settings?.trainingPlan,
     connected, syncedAt: current?.syncedAt ?? null };
+  return { source, cycle, snapshot, yearEntries: oldEntries[years.indexOf(year)] };
+}
+
+export async function readTrainingSource(year: number, proposed?: TrainingSnapshot): Promise<TrainingSource> {
+  return (await readTrainingData(year, proposed)).source;
+}
+
+export async function readBonFitYear(year: number): Promise<LifeYear & { training: TrainingSource }> {
+  const [{ source, cycle, snapshot, yearEntries }, connection] = await Promise.all([
+    readTrainingData(year), kv.get<LifeConnection>(LIFE_CONNECTION_KEY),
+  ]);
+  const entries = Object.fromEntries(Object.entries(yearEntries ?? {}).filter(([key]) => key.startsWith('body:')));
+  const history: LifeEntries = {};
+  for (const [key, entry] of Object.entries(source.entries ?? {})) {
+    if (key.startsWith(`training:${year}-`)) entries[key] = entry;
+    else history[key] = entry;
+  }
+  const { periodDays = [], ...training } = source;
+  return { year, entries, cycle, periodDays, connected: Boolean(connection),
+    syncedAt: connection && snapshot?.connectionId !== connection.id ? null : snapshot?.syncedAt ?? null,
+    training: { ...training, entries: history } };
 }
 
 export function trainingCompletions(tasks: TickTickTask[], today: string): TrainingCompletion[] {

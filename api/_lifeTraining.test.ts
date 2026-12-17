@@ -9,6 +9,7 @@ import { CALENDAR_TRAINING_KEY } from './_lifeCalendarTraining';
 
 const { data, evalMock } = vi.hoisted(() => ({ data: new Map<string, any>(), evalMock: vi.fn() }));
 vi.mock('@vercel/kv', () => ({ kv: {
+  mget: async (...keys: string[]) => keys.map(key => data.get(key) ?? null),
   get: async (key: string) => data.get(key) ?? null, hgetall: async (key: string) => data.get(key) ?? null, eval: evalMock,
   set: async (key: string, value: unknown, options?: { nx?: boolean }) => {
     if (options?.nx && data.has(key)) return null;
