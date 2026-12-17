@@ -1,7 +1,7 @@
 import { sameCity } from '../boncal/daily.js';
 import { cityLabel } from '../utils/sceneCities.js';
 import { categoryLabel, type CATEGORIES } from './types.js';
-import { estimateWarmth } from './warmth.js';
+import { estimateWarmth, hasThickness } from './warmth.js';
 import type { ClothesItem, ClothesLocation, WearLayer, WearRecord } from './types.js';
 
 export const itemLabel = (item: ClothesItem) => item.nickname?.trim() || item.name;
@@ -42,7 +42,7 @@ export function itemLayer(item: ClothesItem): WearLayer {
   return { name: item.subtype || categoryLabel(item.category), category: categoryLabel(item.category), thickness: item.thickness };
 }
 export function layerKey(layer: WearLayer) {
-  return [categoryLabel(layer.category), layer.name.trim().toLowerCase(), layer.thickness].join(':');
+  return [categoryLabel(layer.category), layer.name.trim().toLowerCase(), hasThickness(layer.name) ? layer.thickness : 2].join(':');
 }
 export function defaultItemWarmth(item: ClothesItem, values: Record<string, number>) {
   return (item.subtype ? values[layerKey(itemLayer(item))] : undefined) ?? estimateWarmth(item);
@@ -67,13 +67,14 @@ const common: Record<typeof CATEGORIES[number], string[]> = {
   文胸: ['文胸', '运动文胸'], 内衣: ['保暖内衣', '秋裤'],
   上衣: ['吊带', '背心', '短袖', '长袖', '衬衫', '卫衣', '毛衣'],
   下装: ['瑜伽裤', '牛仔裤', '运动裤', '短裤', '半身裙'],
-  外套: ['防晒外套', '针织开衫', '风衣', '冲锋衣', '羽绒服'],
+  外套: ['防晒外套', '针织开衫', '风衣', '绒内胆', '外壳', '羽绒内胆', '羽绒服'],
   连衣裙: ['吊带裙', '短袖裙', '长袖裙'], 鞋: ['凉鞋', '运动鞋', '靴子'],
   配饰: ['帽子', '围巾', '袜子', '手套'],
 };
 export function layerChoices(category: WearLayer['category'], recent: WearLayer[]): WearLayer[] {
   const group = categoryLabel(category);
-  const choices = recent.filter(layer => layer.category === group);
+  const choices = recent.filter(layer => layer.category === group && layer.name !== '冲锋衣').map(layer =>
+    hasThickness(layer.name) ? layer : { ...layer, thickness: layer.name === '防晒外套' ? 1 as const : 2 as const });
   for (const name of common[group]) if (!choices.some(layer => layer.name === name)) {
     const thickness = ['吊带', '背心', '短袖', '短裤', '防晒外套', '吊带裙', '凉鞋'].includes(name) ? 1
       : ['羽绒服', '毛衣'].includes(name) ? 3 : 2;

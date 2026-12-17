@@ -57,7 +57,7 @@ describe('分类与单品保暖', () => {
     expect(once.items.map(itemWarmth)).toEqual([3, 3]);
     const more = [record('c'), record('d')];
     const after = calibrateWardrobe([pants, other, { ...other, id: 'three', thickness: 1 }, { ...other, id: 'four', warmth: 7 }], [first, mixed, ...more], date);
-    expect(after.items.map(itemWarmth)).toEqual([3, 5, 1.5, 7]);
+    expect(after.items.map(itemWarmth)).toEqual([3, 5, 5, 7]);
     expect(calibrateWardrobe([pants], [first, ...more], date).items.map(itemWarmth)).toEqual([6]);
     expect(mixed.items[0].warmth).toBe(4);
   });

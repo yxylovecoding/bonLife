@@ -6,7 +6,7 @@ import { cityChoices, cityId, itemLabel, layerChoices, defaultItemWarmth } from 
 import type { ClothesLocation, WearLayer } from './types';
 import { BODY_REGIONS, REGION_LABELS, CATEGORIES, COLORS, categoryLabel, hasBraRequirement, type ClothesItem } from './types';
 import { itemCategories } from './pairing';
-import { itemRegions, normalizeItem } from './warmth';
+import { hasThickness, itemRegions, normalizeItem } from './warmth';
 import { ClothesError, clothesRequest, compressPhoto, photoUrl, readLocal, writeLocal } from './client';
 
 export function newItem(): ClothesItem {
@@ -92,7 +92,7 @@ export default function ItemEditor({ recent, temperatures, currentCity, wardrobe
           }} /><datalist id="clothes-subtypes">{choices.map(layer => <option key={layer.name} value={layer.name} />)}</datalist></label>
           {['上衣', '外套'].includes(categoryLabel(item.category)) && <label className="clothes-check"><input type="checkbox" checked={itemCategories(item).length > 1} onChange={(e) => change({ wearAs: e.target.checked ? ['上衣', '外套'] : [] })} />{categoryLabel(item.category) === '外套' ? '也可作上衣' : '也可作外套'}</label>}
           <label>颜色<select aria-label="颜色" value={item.color} onChange={(e) => change({ color: e.target.value as ClothesItem['color'] })}>{COLORS.map((v) => <option key={v} value={v}>{v === '多色' ? v : `${v}色`}</option>)}</select></label>
-          <label>厚薄<select aria-label="厚薄" value={item.thickness} onChange={(e) => change({ thickness: Number(e.target.value) as 1 | 2 | 3 })}><option value={1}>薄</option><option value={2}>适中</option><option value={3}>厚</option></select></label>
+          {hasThickness(item.subtype || item.name) && <label>厚薄<select aria-label="厚薄" value={item.thickness} onChange={(e) => change({ thickness: Number(e.target.value) as 1 | 2 | 3 })}><option value={1}>薄</option><option value={2}>适中</option><option value={3}>厚</option></select></label>}
           <label>状态<select aria-label="状态" value={item.status} onChange={(e) => change({ status: e.target.value as ClothesItem['status'] })}>{['可穿', '收起', '已丢弃'].map((v) => <option key={v}>{v}</option>)}</select></label>
           <label className="clothes-check clothes-full"><input type="checkbox" checked={item.sleepwear ?? false} onChange={(e) => change({ sleepwear: e.target.checked })} />睡衣</label>
           {categoryLabel(item.category) === '配饰' && <div className="clothes-full"><span className="clothes-label">保暖部位</span><div className="clothes-checks" role="group" aria-label="保暖部位">{BODY_REGIONS.map((region) => <label key={region}><input type="checkbox" checked={itemRegions(item).includes(region)} onChange={(e) => change({ warmthRegions: e.target.checked ? [...itemRegions(item), region] : itemRegions(item).filter((value) => value !== region) })} />{REGION_LABELS[region]}</label>)}</div></div>}

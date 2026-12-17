@@ -24,6 +24,10 @@ export function accessoriesOverlap(a: ClothesItem, b: ClothesItem) {
   return (!first.length && !second.length) || first.some((region) => second.includes(region));
 }
 
+export function hasThickness(name: string) {
+  return !['防晒外套', '瑜伽裤', '牛仔裤', '外壳', '绒内胆', '羽绒内胆'].includes(name.trim());
+}
+
 // Initial personal estimates. An explicit wardrobe value always takes precedence.
 export function estimateWarmth(item: WarmthPiece): number {
   const category = categoryLabel(item.category), name = item.subtype && item.subtype !== category ? item.subtype : item.name;
@@ -38,12 +42,17 @@ export function estimateWarmth(item: WarmthPiece): number {
     return (regions.some((region) => region === 'head' || region === 'neck') ? [.5, 1.5, 3] : [.5, 1, 2])[item.thickness - 1];
   }
   if (category === '下装') {
+    if (['瑜伽裤', '牛仔裤'].includes(name.trim())) return 3;
     if (/短裤|短裙|运动裙/.test(name)) return 1;
     if (/牛仔|工装/.test(name)) return item.thickness === 3 ? 6 : 3;
     return [1.5, 3, 6][item.thickness - 1];
   }
   if (category === '连衣裙') return [1.5, 3, 5][item.thickness - 1];
   if (category === '外套') {
+    if (name.trim() === '防晒外套') return 2;
+    if (name.trim() === '绒内胆') return 5;
+    if (name.trim() === '羽绒内胆') return 7;
+    if (name.trim() === '羽绒服') return [4, 6, 8][item.thickness - 1];
     if (item.sleepwear && /披肩/.test(name)) return 2;
     if (/长款.*(?:棉服|羽绒)/.test(name)) return 10;
     if (/棉服|羽绒|斯凯奇立领短/.test(name)) return 8;
