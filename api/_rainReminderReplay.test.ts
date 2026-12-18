@@ -89,6 +89,21 @@ it('预报无雨不重读待办，不覆盖较新的显隐记录', async () => {
   expect(m.data.get(key)).toBe(date); expect(m.data.get(RULE_RUN_KEY)).toEqual({ generatedAt: 'newer' });
 });
 
+it('关窗成功后，日期暂缓仍保留且不要求再补跑', async () => {
+  const stamp = failedMorning();
+  const plan = m.data.get(PLAN_RUN_KEY);
+  plan.results.push({ id: 'sprays', status: 'success', deferred: 2, reason: '暂无可确认的适用日期，保留原安排' });
+  m.data.set(PLAN_RUN_KEY, plan);
+  m.weather.mockResolvedValue({ stale: false, days: { [date]: { code: 0, precipitation: 0 } } });
+  const result = await retryMorningRain(stamp);
+  expect(result).toMatchObject({ partial: true, rulesComplete: false });
+  expect(result).not.toHaveProperty('rainRetry');
+  expect(m.data.get(PLAN_RUN_KEY).results).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: 'rain-reminder', status: 'success' }),
+    expect.objectContaining({ id: 'sprays', deferred: 2 }),
+  ]));
+});
+
 it('自动补跑拒绝过期快照、午后和连接变更', async () => {
   const stamp = failedMorning();
   await retryMorningRain('stale');

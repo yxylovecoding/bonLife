@@ -572,7 +572,8 @@ describe('城市待办日期', () => {
     if (failure === 'location-read') m.locationFailure = true;
     if (failure === 'missing-wash') m.tasks.pop();
     const result = await runRuleReplan({ scope: 'full' });
-    expect(status(result, 'scene-date').status).toBe(failure === 'location-read' ? 'skipped' : 'failed');
+    expect(status(result, 'scene-date').status).toBe(failure === 'location-read' ? 'skipped' : failure === 'no-common-date' ? 'success' : 'failed');
+    if (failure === 'no-common-date') expect(status(result, 'scene-date').deferred).toBe(1);
     expect(m.tasks[0].startDate).toBe(`${day}T21:00:00+0800`);
     expect(m.write.mock.calls.filter(([id]) => id === 'prep')).toHaveLength(0);
   });
@@ -690,9 +691,36 @@ describe('城市待办日期', () => {
     m.data.set('calendar-tags', { tagMap: { [day]: 'home', [arrival]: 'school' } });
     m.tasks = [task('a', { title: '香香喷雾', tags: ['北京', '居', 'hidden'] }), task('b', { title: '除螨喷雾', tags: ['北京', '居', 'hidden'] })];
     const result = await runRuleReplan({ scope: 'full' });
-    expect(status(result, 'sprays').status).toBe('failed'); expect(m.write).not.toHaveBeenCalled();
+    expect(status(result, 'sprays')).toMatchObject({ status: 'success', deferred: 2 });
+    expect(result.reconcile).toBe(false);
+    expect(m.write).not.toHaveBeenCalled();
     m.locationFailure = true;
     await runRuleReplan({ scope: 'full' }); expect(m.write).not.toHaveBeenCalled();
+  });
+  it('返京日期取消后只暂缓喷雾和游泳，保留原日期，补回北京日期后正常安排', async () => {
+    m.data.set('calendar-tags', { tagMap: { [day]: 'home', [arrival]: 'home', '2027-02-13': 'home', '2027-02-14': 'home' } });
+    const tags = ['北京', '居', '寄', 'hidden', 'always-today', 'at-least'];
+    m.tasks = [
+      task('a', { title: '香香喷雾', tags, dueDate: `${arrival}T00:00:00+0800`, repeatFlag: 'RRULE:FREQ=WEEKLY' }),
+      task('b', { title: '除螨喷雾', tags, dueDate: '2027-02-13T00:00:00+0800', repeatFlag: 'RRULE:FREQ=WEEKLY' }),
+      { ...swimmingPrep(), tags: [...swimmingPrep().tags!, '游泳'] }, washing(),
+    ];
+    const original = structuredClone(m.tasks);
+    const first = await runRuleReplan({ scope: 'full' });
+    expect(status(first, 'sprays')).toMatchObject({ status: 'success', deferred: 2 });
+    expect(status(first, 'scene-date')).toMatchObject({ status: 'success', deferred: 1 });
+    expect(status(first, 'swimming')).toMatchObject({ status: 'success', deferred: 1 });
+    expect(status(first, 'outlook-swimming')).toMatchObject({ status: 'skipped', reason: '前序等待适用日期，保留原安排' });
+    expect(first).toMatchObject({ partial: true, rulesComplete: false, reconcile: false });
+    expect(m.data.get('ticktick:daily-special-success:v1')).toEqual({ date: day, connectionId: hash });
+    expect(m.tasks.slice(0, 3).map(t => t.dueDate)).toEqual(original.slice(0, 3).map(t => t.dueDate));
+    m.data.set('calendar-tags', { tagMap: { [day]: 'home', [arrival]: 'school', '2027-02-13': 'school', '2027-02-14': 'school' } });
+    const next = await runRuleReplan({ scope: 'full' });
+    expect(status(next, 'sprays')).toMatchObject({ status: 'success' });
+    expect(status(next, 'sprays').deferred).toBeUndefined();
+    expect(status(next, 'scene-date').deferred).toBeUndefined();
+    expect(m.tasks[0].dueDate).not.toBe(m.tasks[1].dueDate);
+    expect(m.tasks[2].dueDate).toContain('2027-02-');
   });
   it.each(['full', 'hourly'] as const)('%s 将已隐藏的过期北京待办跨年顺延并保持重复、提醒和时刻，重试幂等', async scope => {
     const original = task('beijing', { tags: ['hidden', '北京市', '玩'], dueDate: '2026-11-01T15:30:00+0800',

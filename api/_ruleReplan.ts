@@ -7,7 +7,7 @@ import { kv } from './_accountKv.js';
 import { automaticRestWindow } from '../src/utils/schedulerTime.js';
 import { resolveCalendarState } from '../src/utils/internship.js';
 import { SCHEDULING_RULES, type SchedulingRuleId, type SchedulingRuleResult, type SchedulingRuleConfig, type SchedulingRun } from '../src/utils/schedulingRules.js';
-import { readSchedulingRules, executeRuleGraph, schedulingRuleFailureReason, RULE_RUN_KEY, PLAN_RUN_KEY, RuleDeferredError, type RuleHandler } from './_schedulingRules.js';
+import { readSchedulingRules, executeRuleGraph, schedulingRuleFailureReason, RULE_RUN_KEY, PLAN_RUN_KEY, RuleDeferredError, WAITING_FOR_DATE, WAITING_FOR_DATE_DEPENDENCY, waitsForDate, type RuleHandler } from './_schedulingRules.js';
 import { RuleTaskDraft, ruleTaskFailureReason } from './_ruleTaskDraft.js';
 import { precedes, withRulePolicy, withActiveRule } from './_rulePolicy.js';
 import { acquireTickTickLock, releaseTickTickLock } from './_ticktickLock.js';
@@ -39,7 +39,7 @@ import { OUTLOOK_WRITE_KEY } from './_outlookWrite.js';
 import { TickTickOpenApiClient, decryptTickTickToken, readAllTickTickTasks, readConnectedTickTickTemplate,
   syncTickTickAlwaysToday, isAlwaysTodayTask, isPastEyeDrop, routineTaskDate, routineTaskPayload, routineScenes, routineRecurrence, fixedRepeatWeekdays, followsHairWash,
   calendarDateInTimeZone, matchCompletedOccurrences,
-  nextRoutineSceneDate, separateTickTickSprays, sprayKind, buildTripSourcesFromSyncState, reconcileTickTickTrips, reconcileTickTickWishPreparations,
+  nextRoutineSceneDate, separateTickTickSprays, SprayDatesUnavailable, sprayKind, buildTripSourcesFromSyncState, reconcileTickTickTrips, reconcileTickTickWishPreparations,
   getTickTickRoutineExcludedTaskIds, getTickTickRoutineTargetDates, type TickTickTask, type TickTickTemplate, type TickTickConnection, type TickTickTripSyncState } from './_ticktickTrips.js';
 
 import { isPendingTickTickTask as pending } from './_ticktickTaskState.js';
@@ -178,6 +178,8 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
       const trips = buildTripSourcesFromSyncState(calendarState, tripState);
       console.info('[scheduling-ready]', JSON.stringify({ scope: options.scope, phase: 'template' }));
       const draft = new RuleTaskDraft(api, tasks, abandonedToday);
+      const heldLocationDates = new Set<string>();
+      const heldDates = new Set<string>();
       const visibility = await visibilityInputs(connection.projectId, today, calendarState);
       if (locationError) visibility.locations = null;
       const locationUnavailable = () => !visibility.locations;
@@ -373,7 +375,8 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
                 draft.protect('daily-plan', [task.id]);
                 sceneTodayOverBudget.add(task.id);
               }
-              if (date && date !== routineTaskDate(task)) await branch.api.updateTask(task.id, routineTaskPayload(task, date));
+              if (!date) heldLocationDates.add(task.id);
+              else if (date !== routineTaskDate(task)) await branch.api.updateTask(task.id, routineTaskPayload(task, date));
               continue;
             }
             if (original && original > today && taskLocationAllowed(task, calendarState, original)) continue;
@@ -389,6 +392,7 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
               sceneTodayOverBudget.add(task.id);
             }
             if (date) await branch.api.updateTask(task.id, routineTaskPayload(task, date));
+            else heldLocationDates.add(task.id);
           }
         }, { history: true, location: true });
       }
@@ -547,10 +551,20 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
       const propagate = () => {
         for (const id of config.order) {
           const result = run.results.find(r => r.id === id)!;
-          if ((config.predecessors[id] ?? []).some(parent => { const previous = run.results.find(r => r.id === parent); return previous?.status !== 'success' || previous.deferred; }) && result.status === 'success') {
-            result.status = 'skipped'; result.reason = '前序执行或写入未完成';
+          const blockers = (config.predecessors[id] ?? []).map(parent => run.results.find(r => r.id === parent)!)
+            .filter(previous => previous.status !== 'success' || previous.deferred);
+          if (blockers.length && (result.status === 'success' || result.reason === WAITING_FOR_DATE_DEPENDENCY)) {
+            result.status = 'skipped';
+            result.reason = blockers.every(waitsForDate) ? WAITING_FOR_DATE_DEPENDENCY : '前序执行或写入未完成';
           }
         }
+      };
+      const deferDates = (result: SchedulingRuleResult, ids: ReadonlySet<string>) => {
+        if (!ids.size) return;
+        for (const id of ids) heldDates.add(id);
+        draft.preserveFields(ids, 'date');
+        result.deferred = (result.deferred ?? 0) + ids.size;
+        result.reason = WAITING_FOR_DATE;
       };
       const allowed = (id: SchedulingRuleId) => run.results.find(r => r.id === id)?.status === 'success';
       propagate();
@@ -585,7 +599,11 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
               const original = tasks.find(t => t.id === task.id);
               const from = [today, routineTaskDate(task), original && routineTaskDate(original)].filter((d): d is string => Boolean(d)).sort().at(-1)!;
               const date = hairWashLocationDate(task, schedule, from, calendarState, avoidsSwimmingPeriod(task) ? swimming : undefined);
-              if (!date) throw new Error('洗头与地点没有可确认的共同日期');
+              if (!date) {
+                if (!schedule?.scheduledDate) throw new Error('洗头来源日期未确认');
+                heldLocationDates.add(task.id);
+                continue;
+              }
               await branch.api.updateTask(task.id, routineTaskPayload(task, date));
             }
             const changes = branch.accept();
@@ -596,6 +614,7 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
           }
         }
       }
+      if (locationResult?.status === 'success') deferDates(locationResult, heldLocationDates);
       const sprayResult = run.results.find(r => r.id === 'sprays');
       if (sprayResult && handlers.sprays && !config.removed?.includes('sprays')) {
         const values = draft.values(), sprays = values.filter(t => pending(t) && sprayKind(t) && !excluded.has(t.id));
@@ -621,7 +640,9 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
             const changes = branch.accept();
             Object.assign(sprayResult, changes, { matched: resolved.size });
           } catch (error) {
-            branch.reject(); sprayResult.status = 'failed'; sprayResult.reason = schedulingRuleFailureReason(error);
+            branch.reject();
+            if (error instanceof SprayDatesUnavailable) deferDates(sprayResult, new Set(sprays.map(t => t.id)));
+            else { sprayResult.status = 'failed'; sprayResult.reason = schedulingRuleFailureReason(error); }
             propagate();
           }
         }
@@ -670,9 +691,7 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
             swimResult.matched += ids.size;
             swimResult.conflicts = [...swimResult.conflicts ?? [], ...changes.conflicts];
             if (deferred.size) {
-              draft.preserveFields(deferred, 'date');
-              swimResult.deferred = deferred.size;
-              swimResult.reason = '游泳可用日期未确认，保留原安排';
+              deferDates(swimResult, deferred);
               propagate();
             }
           } catch (error) {
@@ -680,6 +699,8 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
           }
         }
       }
+      draft.preserveFields(heldDates, 'date');
+      propagate();
       const refreshedVisibility = new Set(visibilityRules.filter(id => run.results.find(r => r.id === id)?.status === 'success'));
       draft.releaseVisibilityOwners(refreshedVisibility);
       for (const id of refreshedVisibility) {
@@ -888,10 +909,11 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
       const complete = incomplete.length === 0;
       // The next hourly job already includes the morning weather check. A missing
       // forecast alone must not invalidate the rest of today's full sync.
-      const rainOnly = !uncertainWrite && !sleeping && incomplete.length === 1 && incomplete[0].id === 'rain-reminder'
-        && incomplete[0].status === 'failed' && incomplete[0].reason === '当天降雨预报未确认';
+      const retryable = incomplete.filter(result => !waitsForDate(result));
+      const rainOnly = !uncertainWrite && !sleeping && retryable.length === 1 && retryable[0].id === 'rain-reminder'
+        && retryable[0].status === 'failed' && retryable[0].reason === '当天降雨预报未确认';
       if (options.scope === 'full' && !sleeping) await kv.set('ticktick:daily-special-success:v1',
-        complete || rainOnly ? { date: today, connectionId } : null);
+        retryable.length === 0 || rainOnly ? { date: today, connectionId } : null);
       const aggregate = (id: SchedulingRuleId) => {
         const result = run.results.find(r => r.id === id)!;
         return { matched: result.matched, updated: result.updated };
@@ -899,7 +921,7 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
       return { busy: false, connected: true, updated, alwaysToday: aggregate('always-today'), timedTasks: aggregate('visibility-timed'), dailyPlan: state.summary, details: state.briefing, rules: run,
         ...(sleeping ? { skipped: 'sleep-window' } : {}),
         rulesComplete: complete, partial: !complete && run.results.some(result => result.status === 'success'),
-        reconcile: !complete && !rainOnly && !uncertainWrite && !sleeping,
+        reconcile: retryable.length > 0 && !rainOnly && !uncertainWrite && !sleeping,
         ...(rainOnly ? { rainRetry: run.generatedAt } : {}),
         ...(!complete ? { error: '部分规则未完成，请查看规则状态' } : {}) };
     });

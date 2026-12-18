@@ -8,7 +8,7 @@ import { sleepWindow } from './_ticktickSleepTags.js';
 import { TickTickOpenApiClient, decryptTickTickToken, readAllTickTickTasks, type TickTickConnection, type TickTickTask } from './_ticktickTrips.js';
 import { DAILY_PLAN_KEY, refreshDailyHistory, type DailyPlanState } from './_ticktickDailyPlan.js';
 import { readAbandonedTaskRecords, abandonedTodayTaskIds } from './_ticktickAbandoned.js';
-import { PLAN_RUN_KEY, RULE_RUN_KEY, readSchedulingRules, executeRuleGraph, schedulingRuleFailureReason } from './_schedulingRules.js';
+import { PLAN_RUN_KEY, RULE_RUN_KEY, readSchedulingRules, executeRuleGraph, schedulingRuleFailureReason, waitsForDate } from './_schedulingRules.js';
 import { RuleTaskDraft, ruleTaskFailureReason } from './_ruleTaskDraft.js';
 import { planRainReminder, readRainReminderForecast, isRainReminderOnDay, rainReminderKey } from './_ticktickRainReminder.js';
 
@@ -180,6 +180,6 @@ export async function retryMorningRain(generatedAt: unknown) {
       saved.briefing.rules = plan;
       await kv.set(DAILY_PLAN_KEY, saved);
     }
-    return success ? { ok: true, busy: false, rulesComplete: true } : partial;
+    return success && !plan.results.some(waitsForDate) ? { ok: true, busy: false, rulesComplete: true } : partial;
   } finally { await releaseTickTickLock(lock); }
 }

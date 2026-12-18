@@ -7,6 +7,12 @@ import { withActiveRule, withRulePolicy } from './_rulePolicy.js';
 export const RULE_CONFIG_KEY = 'ticktick:rules:v1';
 export const RULE_RUN_KEY = 'ticktick:rules:last-run:v1';
 export const PLAN_RUN_KEY = 'ticktick:rules:last-plan-run:v1';
+export const WAITING_FOR_DATE = '暂无可确认的适用日期，保留原安排';
+export const WAITING_FOR_DATE_DEPENDENCY = '前序等待适用日期，保留原安排';
+export function waitsForDate(result: SchedulingRuleResult) {
+  return result.status === 'success' && Boolean(result.deferred) && result.reason === WAITING_FOR_DATE
+    || result.status === 'skipped' && result.reason === WAITING_FOR_DATE_DEPENDENCY;
+}
 export class RuleDeferredError extends Error {
   constructor(reason = '日程订阅不可用，保留原安排') { super(reason); }
 }

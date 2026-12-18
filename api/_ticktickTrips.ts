@@ -759,6 +759,8 @@ export function sprayKind(task: TickTickTask): 'fragrance' | 'mite' | null {
 
 // Apply the user's exclusion to final dates, including future deferrals,
 // important/timed tasks and actual completions. This is not a completion.
+export class SprayDatesUnavailable extends Error {}
+
 export function separateTickTickSprays(options: {
   tasks: TickTickTask[]; dates: Map<string, string>; history: TickTickTask[];
   calendarState: unknown; today: string; now?: Date; excludedTaskIds?: ReadonlySet<string>;
@@ -814,11 +816,11 @@ export function separateTickTickSprays(options: {
     if (!original) continue;
     const kind = sprayKind(task)!, effective = original < today ? today : original;
     let target = options.nextEligibleDate ? nextDate(task, effective) : effective;
-    if (!target) throw new Error('喷雾需要后续适用场景日才能错开，未更新本轮安排');
+    if (!target) throw new SprayDatesUnavailable('喷雾需要后续适用场景日才能错开，未更新本轮安排');
     for (let attempt = 0; conflict(target, kind); attempt++) {
-      if (attempt >= 730) throw new Error('喷雾暂时找不到可错开的日期，未更新本轮安排');
+      if (attempt >= 730) throw new SprayDatesUnavailable('喷雾暂时找不到可错开的日期，未更新本轮安排');
       const next = nextDate(task, addCalendarDays(target, 1));
-      if (!next) throw new Error('喷雾需要后续适用场景日才能错开，未更新本轮安排');
+      if (!next) throw new SprayDatesUnavailable('喷雾需要后续适用场景日才能错开，未更新本轮安排');
       target = next;
     }
     if (target !== effective) dates.set(task.id, target);
