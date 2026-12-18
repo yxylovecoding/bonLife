@@ -65,6 +65,7 @@ export type WearFeelings = Partial<Record<DayPeriod, PeriodFeeling>>;
 export type WearKind = 'worn' | 'styled';
 export const wearId = (record: WearRecord) => record.id ?? record.date;
 export interface WearRecord {
+  notes?: string;
   layers?: WearLayer[];
   feelings?: WearFeelings;
   indoorTemperature?: number | null;

@@ -11,6 +11,7 @@ export default function WearDetails({ record, dayWeather = null }: { record: Wea
   const weather = record.weather ?? (matchesDay(context, dayWeather) ? dayWeather : null);
   const actualWeather = context.manualWeather;
   return <div className="clothes-record-details">
+    {record.notes && <p className="clothes-muted" style={{ whiteSpace: 'pre-wrap' }}>{record.notes}</p>}
     <p className="clothes-muted" aria-label="当天地点与天气">{[cityLabel(context.location),
       actualWeather ? `${actualWeather.rain ? '🌧️ 有雨' : '无雨'} · ${actualWeather.temperature}℃` : weather ? `${record.weather ? '' : '当日 '}${weatherSymbol(weather.code)?.icon ?? ''} ${dailyWeatherLabel(weather)}`.trim() : '天气未记录'].filter(Boolean).join(' · ')}</p>
     <p className="clothes-muted" aria-label="当天场景">{[context.scene ?? '场景未记录', context.active ? '运动／多走路' : context.active === false ? '日常活动' : null].filter(Boolean).join(' · ')}</p>

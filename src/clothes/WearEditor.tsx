@@ -15,6 +15,7 @@ import BodySelector, { changeCut, currentCut, type CutState } from './BodySelect
 import { replacementChoices, replaceSelectedItem } from './outfitSelection';
 
 export interface WearDraft extends CutState {
+  notes?: string;
   adopted?: boolean;
   layers?: WearLayer[];
   kind: WearKind; feelings: WearFeelings;
@@ -32,7 +33,7 @@ export function readWearDraftAt(key: string) {
   return draft?.id && draft.context?.date && Array.isArray(draft.items) ? { ...draft, feelings: draft.feelings ?? recordFeelings({ ...draft, purpose: draft.purpose || undefined, date: draft.context.date, confirmedAt: '' }), kind: draft.kind ?? 'worn', indoorCoat: draft.indoorCoat ?? false } : null;
 }
 export function createWearDraft(context: ClothesDayContext, weather: WeatherSnapshot | null, items: ClothesItem[] = [], record?: WearRecord): WearDraft {
-  return { indoorTemperature: record?.indoorTemperature !== undefined ? record.indoorTemperature : (record ? record.context.indoorTemperature : context.indoorTemperature) ?? null, feelings: record ? recordFeelings(record) : {}, kind: record ? record.kind ?? 'worn' : context.date > deviceDate(new Date(), context.timezone) ? 'styled' : 'worn', id: record ? wearId(record) : crypto.randomUUID(), revision: record?.revision ?? '', items: record?.items ?? items, layers: record?.layers ?? [],
+  return { notes: record?.notes ?? '', indoorTemperature: record?.indoorTemperature !== undefined ? record.indoorTemperature : (record ? record.context.indoorTemperature : context.indoorTemperature) ?? null, feelings: record ? recordFeelings(record) : {}, kind: record ? record.kind ?? 'worn' : context.date > deviceDate(new Date(), context.timezone) ? 'styled' : 'worn', id: record ? wearId(record) : crypto.randomUUID(), revision: record?.revision ?? '', items: record?.items ?? items, layers: record?.layers ?? [],
     purpose: record?.purpose ?? context.purpose ?? '', indoor: record?.indoor ?? null, outdoor: record?.outdoor ?? null, indoorCoat: record?.indoorCoat ?? false,
     time: record?.time ?? new Date().toTimeString().slice(0, 5), context: record?.context ?? context,
     weather: record ? record.weather : weather, mutationId: crypto.randomUUID() };
@@ -116,7 +117,7 @@ export default function WearEditor({ recent, temperatures, initial, storageKey, 
     setBusy(true); setError('');
     try {
       const { value } = await clothesRequest<{ value: WearRecord }>('POST', { action: 'confirm', recordId: draft.id, revision: draft.revision,
-        mutationId: draft.mutationId, indoorTemperature: draft.indoorTemperature === undefined ? draft.context.indoorTemperature ?? null : draft.indoorTemperature, feelings: styled ? {} : draft.feelings, kind: draft.kind, purpose: draft.purpose, indoor: styled ? null : draft.indoor, outdoor: styled ? null : draft.outdoor, time: draft.time, indoorCoat: draft.indoorCoat,
+        mutationId: draft.mutationId, notes: draft.notes ?? '', indoorTemperature: draft.indoorTemperature === undefined ? draft.context.indoorTemperature ?? null : draft.indoorTemperature, feelings: styled ? {} : draft.feelings, kind: draft.kind, purpose: draft.purpose, indoor: styled ? null : draft.indoor, outdoor: styled ? null : draft.outdoor, time: draft.time, indoorCoat: draft.indoorCoat,
         context: draft.context, weather: draft.weather, layers: layers.map(layer => ({ name: layer.name, category: layer.category, thickness: layer.thickness, indoor: wornIndoors(layer, draft.indoorCoat) })), items: draft.items.map(item => ({ id: item.id, revision: item.revision, category: item.category, indoor: wornIndoors(item, draft.indoorCoat) })) });
       writeLocal(key, null); onSaved(value);
     } catch (cause) {
@@ -198,6 +199,7 @@ export default function WearEditor({ recent, temperatures, initial, storageKey, 
             </div>
           </div>
         </section>}
+        <label className="clothes-full">备注<textarea maxLength={2000} value={draft.notes ?? ''} onChange={e => change({ notes: e.target.value })} /></label>
       </fieldset>
       {count > MAX_OUTFIT_ITEMS && <p className="life-error" role="alert">每套最多 {MAX_OUTFIT_ITEMS} 件</p>}
       {error && <p className="life-error" role="alert">{error}</p>}

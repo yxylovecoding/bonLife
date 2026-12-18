@@ -471,6 +471,19 @@ describe('衣柜与实际穿搭接口', () => {
       expect((await call('POST', {}, { ...body, mutationId: uid('invalid-layer-indoor'), layers: [{ ...body.layers[0], indoor: invalid }] })).status).toBe(400);
     }
   });
+  it('穿搭备注保存原话，旧客户端更新时保留，明确清空及长度验证', async () => {
+    hashes.set(ITEMS_KEY, { [item.id]: item });
+    const body = { action: 'confirm', recordId: uid('notes'), context, revision: '', mutationId: uid('notes-first'),
+      items: [{ id: item.id, revision: item.revision }], weather: null, purpose: '休闲', time: '10:00', indoor: null, outdoor: null,
+      notes: '上身骑自行车偏冷，室内舒适；下身偏冷' };
+    const first = await call('POST', {}, body);
+    expect(first.status).toBe(200); expect(first.body.value.notes).toBe(body.notes);
+    const old = await call('POST', {}, { ...body, notes: undefined, revision: first.body.value.revision, mutationId: uid('notes-old') });
+    expect(old.body.value.notes).toBe(body.notes);
+    const cleared = await call('POST', {}, { ...body, notes: '', revision: old.body.value.revision, mutationId: uid('notes-clear') });
+    expect(cleared.body.value.notes).toBe('');
+    for (const notes of [null, 1, '长'.repeat(2001)]) expect((await call('POST', {}, { ...body, notes, mutationId: uid('notes-invalid') })).status).toBe(400);
+  });
   it('用途必须选择，体感及时间必须有效，不接受非法保暖值', async () => {
     const body = { action: 'confirm', recordId: uid('wear'), context, revision: '', mutationId: uid('wear-save'),
       items: [{ id: item.id, revision: item.revision }], weather: null, purpose: '休闲', time: '10:00', indoor: null, outdoor: null };

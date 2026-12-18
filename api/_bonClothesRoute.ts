@@ -189,6 +189,8 @@ async function handler(req: VercelRequest, res: VercelResponse) {
       const previous = await kv.hget<WearRecord>(WEAR_KEY, field);
       requireInput(!previous || previous.date === context.date, '穿搭日期不一致');
       requireInput(body.kind === undefined || ['worn', 'styled'].includes(body.kind), '穿搭状态无效');
+      requireInput(body.notes === undefined || (typeof body.notes === 'string' && body.notes.length <= 2000), '备注最多 2000 字');
+      const notes = body.notes === undefined ? previous?.notes : body.notes.trim();
       const kind = body.kind ?? previous?.kind ?? 'worn';
       requireInput(['worn', 'styled'].includes(kind) && (manual || kind === 'worn'), '穿搭状态无效');
       if (manual) {
@@ -252,7 +254,7 @@ async function handler(req: VercelRequest, res: VercelResponse) {
       }
       const indoorTemperature = body.indoorTemperature === undefined ? previous?.indoorTemperature : body.indoorTemperature === null ? null : numberInput(body.indoorTemperature, -60, 60);
       const feelings = body.feelings === undefined ? previous?.feelings : feelingsInput(body.feelings);
-      value = { ...(indoorTemperature !== undefined ? { indoorTemperature: kind === 'styled' ? null : indoorTemperature } : {}), ...(feelings ? { feelings: kind === 'styled' ? {} : Object.fromEntries(Object.entries(feelings).map(([period, entry]) => [period,
+      value = { ...(notes !== undefined ? { notes } : {}), ...(indoorTemperature !== undefined ? { indoorTemperature: kind === 'styled' ? null : indoorTemperature } : {}), ...(feelings ? { feelings: kind === 'styled' ? {} : Object.fromEntries(Object.entries(feelings).map(([period, entry]) => [period,
         body.purpose === '睡觉' ? { ...entry, ...(entry.cycling !== undefined ? { cycling: null } : {}), outdoor: null, outdoorTemperature: null } : entry])) } : {}), kind, ...(manual ? { id: field, purpose: body.purpose, indoor: kind === 'styled' ? null : body.indoor, outdoor: kind === 'styled' || body.purpose === '睡觉' ? null : body.outdoor, time: body.time,
         ...(body.indoorCoat !== undefined || previous?.indoorCoat !== undefined ? { indoorCoat: body.indoorCoat ?? previous?.indoorCoat } : {}) } : {}), date: context.date, revision: mutationId, confirmedAt: previous?.confirmedAt ?? new Date().toISOString(), items, ...(layers.length ? { layers } : {}), context, weather };
     } else throw new ClothesInputError('操作无效');
