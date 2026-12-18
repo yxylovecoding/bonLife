@@ -5,6 +5,7 @@ import ts from 'typescript';
 import { initializeTursoSchema } from './_tursoSchema.js';
 import { createTursoKv } from './_tursoKv.js';
 import { STORAGE_SCRIPT_IDS, storageOperation } from './_storageScriptIds.js';
+import { MOVE_CLOTHES } from './_clothesMove.js';
 import { SAVE_CLOTHES } from './_bonClothes.js';
 import { SAVE_LIFE_ENTRY } from './_bonLife.js';
 import { READ_PHOTO, READ_WEAR_PAGE } from './_clothesReads.js';
@@ -190,6 +191,40 @@ describe('Turso storage contract', () => {
     await kv.set('bad-counter', 'no');
     await expect(kv.incr('bad-counter')).rejects.toThrow('integer');
     expect(await kv.get('bad-counter')).toBe('no');
+  });
+  it('moves clothing cities atomically, preserves all other fields, and safely replays receipts', async () => {
+    const one = { id: 'one', revision: 'a', name: '衬衫', photoId: 'photo', status: '可穿', warmth: 3, extra: { note: '保留' } };
+    const two = { id: 'two', revision: 'b', name: '长裤', status: '收起', storageCity: { name: '广州' } };
+    await kv.hset('items', { one, two, other: { revision: 'untouched' } });
+    await kv.hset('history', { old: { items: [one, two] } });
+    const city = { name: '北京', latitude: 39.9, longitude: 116.4, source: 'manual' };
+    const checks = [{ id: 'one', revision: 'a' }, { id: 'two', revision: 'b' }];
+    const args = [JSON.stringify(checks), JSON.stringify(city), 'moved', 'signature'];
+    const result = await kv.eval(MOVE_CLOTHES, ['items', 'move-receipt'], args);
+    expect(result).toEqual([1, { items: [{ ...one, revision: 'moved', storageCity: city }, { ...two, revision: 'moved', storageCity: city }] }]);
+    expect(await kv.hget('items', 'other')).toEqual({ revision: 'untouched' });
+    expect(await kv.hget('history', 'old')).toEqual({ items: [one, two] });
+    const later = { ...one, revision: 'later', name: '新名称' };
+    await kv.hset('items', { one: later });
+    expect(await kv.eval(MOVE_CLOTHES, ['items', 'move-receipt'], args)).toEqual(result);
+    expect(await kv.hget('items', 'one')).toEqual(later);
+    expect(await kv.eval(MOVE_CLOTHES, ['items', 'move-receipt'], [...args.slice(0, 3), 'different'])).toEqual([-3, '']);
+    expect(await kv.eval(MOVE_CLOTHES, ['items', 'clear-receipt'], [JSON.stringify([{ id: 'two', revision: 'moved' }]), 'null', 'cleared', 'clear'])).toEqual([1, { items: [{ id: 'two', revision: 'cleared', name: '长裤', status: '收起' }] }]);
+  });
+  it('rejects an entire move when any item changed, disappeared, or was discarded', async () => {
+    const one = { id: 'one', revision: 'a', status: '可穿', photoId: 'photo' };
+    const two = { id: 'two', revision: 'b', status: '可穿' };
+    const checks = JSON.stringify([{ id: 'one', revision: 'a' }, { id: 'two', revision: 'b' }]);
+    for (const bad of [undefined, { ...two, revision: 'changed' }, { ...two, status: '已丢弃' }, { ...two, deleted: true }]) {
+      await kv.del('items'); await kv.hset('items', { one, ...(bad ? { two: bad } : {}) });
+      expect(await kv.eval(MOVE_CLOTHES, ['items', 'conflict-receipt'], [checks, 'null', 'next', 'sig'])).toEqual([0, '']);
+      expect(await kv.hget('items', 'one')).toEqual(one);
+      expect(await kv.get('conflict-receipt')).toBeNull();
+    }
+    await kv.hset('items', { one, two });
+    const outcomes = await Promise.all(['first', 'second'].map(id => kv.eval(MOVE_CLOTHES, ['items', id], [checks, 'null', id, id])));
+    expect(outcomes.map(value => (value as unknown[])[0])).toEqual([1, 0]);
+    expect((await kv.hget<{ revision: string }>('items', 'two'))?.revision).toBe('first');
   });
   it('merges shared makeup, preserves omitted fields and checks revisions atomically', async () => {
     await kv.hset('life', { day: { revision: 'v0', text: 'old', body: { weight: 50 } } });

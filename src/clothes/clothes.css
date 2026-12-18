@@ -301,3 +301,12 @@
 .clothes-body svg:has([data-garment-region="dress"][data-photo-ready="true"]) [data-avatar-body="arms"],
 .clothes-body svg:has([data-garment-region="upper"][data-photo-ready="true"]) [data-avatar-body="torso"],
 .clothes-body svg:has([data-garment-region="dress"][data-photo-ready="true"]) [data-avatar-body="torso"] { display: none; }
+
+.clothes-move-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+.clothes-move-select { margin: 12px 0 20px; }
+.clothes-move-grid .clothes-card { position: relative; }
+.clothes-move-grid .clothes-card[aria-pressed="true"] img { outline: 2px solid var(--life-accent); outline-offset: 2px; }
+.clothes-move-check { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 25px; height: 25px; border-radius: 50%; background: var(--life-accent); color: white; }
+.clothes-move-actions { position: sticky; bottom: 0; z-index: 2; margin-top: 20px; padding: 12px; border: 1px solid var(--life-line); border-radius: 12px; background: var(--clothes-field); }
+.clothes-move-actions > .life-primary { margin-top: 8px; }
+.clothes-move-actions p { margin: 8px 0 0; }

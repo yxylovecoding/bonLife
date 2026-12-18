@@ -1,3 +1,4 @@
+import { MOVE_CLOTHES } from './_clothesMove.js';
 import { READ_PHOTO, READ_WEAR_PAGE } from './_clothesReads.js';
 import { READ_PHOTO_SIZES, COMPRESS_PHOTO, MIGRATE_PHOTO } from './_clothesPhotoStorage.js';
 import { r2Enabled, r2Photo, readR2Photo, storeR2Photo } from './_clothesR2.js';
@@ -146,6 +147,21 @@ async function handler(req: VercelRequest, res: VercelResponse) {
     if (receipt) {
       requireInput(receipt.signature === sig, '请重新提交本次修改');
       return res.status(200).json({ value: receipt.value });
+    }
+    if (body.action === 'move-items') {
+      requireInput(Array.isArray(body.items) && body.items.length > 0, '请选择衣物');
+      const checks = body.items.map((item: { id: unknown; revision: unknown } | null) => {
+        requireInput(item && typeof item === 'object', '衣物信息无效');
+        return { id: id(item.id), revision: id(item.revision) };
+      });
+      requireInput(new Set(checks.map((item: { id: string }) => item.id)).size === checks.length, '衣物重复');
+      requireInput(body.storageCity !== undefined, '请选择目标城市');
+      const city = body.storageCity === null ? null : locationInput(body.storageCity);
+      const [ok, raw] = await kv.eval<string[], [number, string | unknown]>(MOVE_CLOTHES,
+        [ITEMS_KEY, receiptKey(mutationId)], [JSON.stringify(checks), JSON.stringify(city), mutationId, sig]);
+      if (ok === -3) throw new ClothesInputError('请重新提交本次修改');
+      if (!ok) return res.status(409).json({ error: '衣柜已更新，请刷新后重新选择衣物', wardrobeChanged: true });
+      return res.status(200).json({ value: typeof raw === 'string' ? JSON.parse(raw) : raw });
     }
     let key: string, field: string, expected: string, value: unknown, photo = '', photoStorage = '';
     let checks: { id: string; revision: string }[] = [];

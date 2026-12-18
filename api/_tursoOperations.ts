@@ -64,6 +64,36 @@ export async function runStorageOperation(tx: StorageTransaction, operation: Sto
         ON CONFLICT(key,member) DO UPDATE SET score=excluded.score`, [key, args[1], Number(args[0])]);
       await tx.expire(key, 2_764_800); return 1;
     }
+    case 'move-clothes': {
+      const receipt = await tx.get(second);
+      if (receipt) {
+        const previous = json(receipt);
+        return previous.signature !== args[3] ? [-3, ''] : [1, JSON.stringify(previous.value)];
+      }
+      const entry = await tx.key(key);
+      if (!entry) return [0, ''];
+      if (entry.kind !== 'hash') throw new Error('Storage type mismatch');
+      const checks: { id: string; revision: string }[] = json(args[0]);
+      const found = new Map<string, string>();
+      for (let offset = 0; offset < checks.length; offset += 500) {
+        const ids = checks.slice(offset, offset + 500).map(item => item.id);
+        const rows = await tx.query(`SELECT field,value FROM storage_hash WHERE key=? AND field IN (${ids.map(() => '?').join(',')})`, [key, ...ids]);
+        for (const row of rows.rows) found.set(String(row.field), String(row.value));
+      }
+      const items = [];
+      const city = json(args[1]);
+      for (const check of checks) {
+        const raw = found.get(check.id), item = raw ? json(raw) : null;
+        if (!item || item.deleted || item.status === '已丢弃' || item.revision !== check.revision) return [0, ''];
+        item.revision = args[2];
+        if (city === null) delete item.storageCity; else item.storageCity = city;
+        items.push(item);
+      }
+      const value = { items };
+      await tx.hset(key, Object.fromEntries(items.map(item => [item.id, JSON.stringify(item)])));
+      await tx.set(second, JSON.stringify({ signature: args[3], value }), { ex: 2_592_000 });
+      return [1, JSON.stringify(value)];
+    }
     case 'save-clothes': {
       const receipt = await tx.get(second);
       if (receipt) {

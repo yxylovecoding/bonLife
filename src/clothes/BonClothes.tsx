@@ -1,3 +1,4 @@
+import WardrobeMove from './WardrobeMove';
 import { linkedClothesContext } from './calendarContext';
 import { isCalendarDate } from '../utils/outlookCalendar';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -10,7 +11,7 @@ import { addTripDays } from './tripRules';
 import { ClothesError, clothesRequest, photoUrl, readLocal, writeLocal } from './client';
 import ItemEditor, { newItem, readItemDraft, type ItemDraft } from './ItemEditor';
 import { itemCategories, outfitPairCounts, updatePairCounts } from './pairing';
-import { itemWarmth } from './warmth';
+import { itemWarmth, normalizeItem } from './warmth';
 import { useWardrobe } from './WardrobeFilter';
 import { itemLabel, matchesItem } from './wardrobe';
 import { cityLabel } from '../utils/sceneCities';
@@ -64,12 +65,12 @@ function ClothesApp({ owner, onExpired }: { owner: string; onExpired: () => void
   const [size, setSize] = useState(() => readLocal<'small' | 'medium' | 'large'>(`bonclothes:view:${owner}`, 'medium'));
   const [category, setCategory] = useState('全部'), [status, setStatus] = useState('全部状态');
   const [query, setQuery] = useState('');
-  const [discarded, setDiscarded] = useState(false);
+  const [discarded, setDiscarded] = useState(false), [moving, setMoving] = useState(false);
   const [data, setData] = useState<ClothesData | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(false);
   const [refresh, setRefresh] = useState(0), [editor, setEditor] = useState<ItemDraft | null>(null);
   const refreshData = () => { invalidateAccountRequests(); setRefresh((value) => value + 1); };
   const [todayCity, setTodayCity] = useState<{ date: string; city: ClothesDayContext['location'] } | null>(null);
-  const needTodayCity = !!editor && date !== today && todayCity?.date !== today;
+  const needTodayCity = (!!editor || moving) && date !== today && todayCity?.date !== today;
   useEffect(() => {
     if (!needTodayCity) return;
     const controller = new AbortController();
@@ -151,7 +152,13 @@ function ClothesApp({ owner, onExpired }: { owner: string; onExpired: () => void
       : tab === 'today' ? <Today key={`${date}:${timezone}`} owner={owner} items={data.items} initial={context} calendarLocation={data.calendarLocation} records={data.records} outfits={data.outfits ?? []} wearCounts={data.wearCounts} pairCounts={data.pairCounts}
         tomorrow={tomorrow} past={past} onReviewDay={setSelectedDate} onToggleDay={() => { setSelectedDate(date === today ? addTripDays(today, 1) : null); }} onContext={onContext} onOpenWear={openWear} hasWearDraft={hasWearDraft} onExpired={onExpired} onRefresh={() => refreshData()} onWardrobe={() => { setTab('wardrobe'); setEditor(readItemDraft(owner) ?? { item: newItem(), photo: '', mutationId: crypto.randomUUID() }); }} />
         : tab === 'outfits' ? <SavedOutfits outfits={data.outfits ?? []} items={data.items} context={context.date === today ? context : { ...emptyContext(today, timezone), location: context.location }} onOpenWear={openWear} hasWearDraft={hasWearDraft} />
-        : <section aria-label={discarded ? '已丢弃衣物' : '衣柜'}><div className="clothes-wardrobe-toolbar"><div>{discarded && <><button type="button" className="clothes-icon-button" aria-label="返回衣柜" title="返回衣柜" onClick={() => setDiscarded(false)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14" /></svg></button><span className="clothes-archive-label">已丢弃{discardedCount > 0 ? ` · ${discardedCount}` : ''}</span></>}<select aria-label="衣物分类" value={category} onChange={(e) => setCategory(e.target.value)}>{['全部', ...CATEGORIES, '睡衣'].map((value) => <option key={value}>{value}</option>)}</select>{!discarded && <select aria-label="衣物状态" value={status} onChange={(e) => setStatus(e.target.value)}>{['全部状态', '可穿', '收起'].map((value) => <option key={value}>{value}</option>)}</select>}</div>{!discarded && <div><button type="button" className="clothes-icon-button" aria-label={`查看已丢弃衣物（${discardedCount} 件）`} title={`已丢弃（${discardedCount} 件）`} onClick={() => setDiscarded(true)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6" /></svg></button><button className="life-primary" onClick={() => {
+        : moving ? <WardrobeMove wardrobe={wardrobe} city={date === today ? context.location : todayCity?.date === today ? todayCity.city : null} date={today} size={size} refreshing={loading}
+          onClose={() => setMoving(false)} onRefresh={refreshData} onExpired={onExpired} onMoved={updated => {
+            const changes = new Map(updated.map(item => [item.id, item]));
+            setData(current => current && ({ ...current, items: current.items.map(item => {
+              const next = changes.get(item.id); return next ? { ...item, ...normalizeItem(next), storageCity: next.storageCity } : item;
+            }) })); refreshData();
+          }} /> : <section aria-label={discarded ? '已丢弃衣物' : '衣柜'}><div className="clothes-wardrobe-toolbar"><div>{discarded && <><button type="button" className="clothes-icon-button" aria-label="返回衣柜" title="返回衣柜" onClick={() => setDiscarded(false)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14" /></svg></button><span className="clothes-archive-label">已丢弃{discardedCount > 0 ? ` · ${discardedCount}` : ''}</span></>}<select aria-label="衣物分类" value={category} onChange={(e) => setCategory(e.target.value)}>{['全部', ...CATEGORIES, '睡衣'].map((value) => <option key={value}>{value}</option>)}</select>{!discarded && <select aria-label="衣物状态" value={status} onChange={(e) => setStatus(e.target.value)}>{['全部状态', '可穿', '收起'].map((value) => <option key={value}>{value}</option>)}</select>}</div>{!discarded && <div><button type="button" className="clothes-icon-button" aria-label="搬家模式" title="搬家模式" onClick={() => setMoving(true)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m3 7 9-4 9 4-9 4-9-4v10l9 4 9-4V7M12 11v10M7 5l10 4" /></svg></button><button type="button" className="clothes-icon-button" aria-label={`查看已丢弃衣物（${discardedCount} 件）`} title={`已丢弃（${discardedCount} 件）`} onClick={() => setDiscarded(true)}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6" /></svg></button><button className="life-primary" onClick={() => {
           const draft = readItemDraft(owner); setEditor(draft ?? { item: newItem(), photo: '', mutationId: crypto.randomUUID() });
         }}>{hasDraft ? '继续编辑' : '新增衣物'}</button></div>}</div>
           {!discarded && <div className="clothes-wardrobe-search">{control}<input type="search" aria-label="搜索衣柜" placeholder="名称、昵称或分类" value={query} onChange={e => setQuery(e.target.value)} /></div>}

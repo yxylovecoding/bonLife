@@ -1,6 +1,7 @@
 import { kv as rawKv } from '@vercel/kv';
 import { createHash } from 'node:crypto';
 import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { MOVE_CLOTHES } from './_clothesMove';
 import { READ_PHOTO, READ_WEAR_PAGE } from './_clothesReads';
 import { COMPRESS_PHOTO, READ_PHOTO_SIZES, MIGRATE_PHOTO } from './_clothesPhotoStorage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -470,6 +471,27 @@ describe('衣柜与实际穿搭接口', () => {
       expect((await call('POST', {}, { ...body, mutationId: uid('invalid-indoor'), items: [{ id: item.id, revision: item.revision, indoor: invalid }] })).status).toBe(400);
       expect((await call('POST', {}, { ...body, mutationId: uid('invalid-layer-indoor'), layers: [{ ...body.layers[0], indoor: invalid }] })).status).toBe(400);
     }
+  });
+  it('搬家接口验证地点与衣物，复用回执，并保留整批冲突保护', async () => {
+    const city = { name: '北京', latitude: 39.9, longitude: 116.4, source: 'manual' };
+    const body = { action: 'move-items', mutationId: uid('move'), items: [{ id: item.id, revision: item.revision }], storageCity: city };
+    const value = { items: [{ ...item, storageCity: city, revision: body.mutationId }] };
+    evalMock.mockResolvedValueOnce([1, JSON.stringify(value)]);
+    expect((await call('POST', {}, body)).body).toEqual({ value });
+    expect(evalMock).toHaveBeenLastCalledWith(MOVE_CLOTHES, [ITEMS_KEY, receiptKey(body.mutationId)], [JSON.stringify(body.items), JSON.stringify(city), body.mutationId, expect.any(String)]);
+    data.set(receiptKey(body.mutationId), { signature: createHash('sha256').update(JSON.stringify(body)).digest('hex'), value });
+    evalMock.mockClear();
+    expect((await call('POST', {}, body)).body).toEqual({ value }); expect(evalMock).not.toHaveBeenCalled();
+    expect((await call('POST', {}, { ...body, storageCity: null })).status).toBe(400);
+    data.clear();
+    for (const patch of [{ items: [] }, { items: [null] }, { items: [body.items[0], body.items[0]] }, { storageCity: undefined }, { storageCity: { ...city, latitude: 200 } }]) {
+      expect((await call('POST', {}, { ...body, ...patch })).status).toBe(400);
+    }
+    expect(evalMock).not.toHaveBeenCalled();
+    evalMock.mockResolvedValueOnce([0, '']);
+    expect((await call('POST', {}, { ...body, storageCity: null })).status).toBe(409);
+    auth.mockResolvedValue(false); evalMock.mockClear();
+    expect((await call('POST', {}, body)).status).toBe(401); expect(evalMock).not.toHaveBeenCalled();
   });
   it('穿搭备注保存原话，旧客户端更新时保留，明确清空及长度验证', async () => {
     hashes.set(ITEMS_KEY, { [item.id]: item });
