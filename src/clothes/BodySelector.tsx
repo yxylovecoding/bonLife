@@ -38,9 +38,9 @@ export default function BodySelector({ items, layers, cut, active, onCut, onPick
     if (!piece) return active === role ? '#f7cfdf' : '#faf4f6';
     return (piece as ClothesItem).color ? colors[(piece as ClothesItem).color] : selected;
   }
-  const name = (role: Category) => { const piece = photoItems.filter(item => categoryLabel(item.category) === role).at(-1) ?? pieces(role).sort((a, b) => Number(/衬衫|长袖|毛衣|卫衣/.test(a.name)) - Number(/衬衫|长袖|毛衣|卫衣/.test(b.name))).at(-1); return piece ? ((piece as ClothesItem).subtype || piece.name) : ''; };
+  const name = (role: Category) => { const piece = photoItems.filter(item => categoryLabel(item.category) === role).at(-1) ?? pieces(role).sort((a, b) => Number(/衬衫|长袖|毛衣|卫衣/.test(a.name)) - Number(/衬衫|长袖|毛衣|卫衣/.test(b.name))).at(-1); return piece ? [(piece as ClothesItem).subtype, piece.name].filter(Boolean).join(' ') : ''; };
   const skirt = /裙/.test(name('下装')), shortBottom = /短裤|短裙/.test(name('下装'));
-  const longSleeves = /长袖|衬衫|毛衣|卫衣/.test(name(core));
+  const longSleeves = /长袖|衬衫|毛衣|卫衣|内胆|夹克|外套|冲锋衣|开衫|风衣/.test(name(core)) && !/无袖|吊带|背心|马甲|短袖/.test(name(core));
   const vest = /马甲|背心/.test(name('外套'));
   const puffer = /羽绒|棉服|内胆|马甲|冲锋衣|外壳/.test(name('外套'));
   const longCoat = /长款|长风衣/.test(name('外套'));
@@ -91,14 +91,14 @@ export default function BodySelector({ items, layers, cut, active, onCut, onPick
           </g>}
         </g>
         </GarmentPhoto>
-        <GarmentPhoto coverArms={longSleeves} region={dress ? "dress" : "upper"} item={photo(core)} box={dress ? [104, 55, 92, 178] : longSleeves ? [96, 55, 108, 108] : [111, 55, 78, 66]}><g {...hit(core)} fill={top}>
+        <GarmentPhoto region={dress ? "dress" : "upper"} item={photo(core)} box={dress ? [104, 55, 92, 178] : longSleeves ? [96, 55, 108, 108] : [111, 55, 78, 66]}><g {...hit(core)} fill={top}>
           <path d={strappy ? 'M135 57L139 55Q150 83 161 55L165 57 173 85Q167 105 171 119Q150 123 129 119Q133 105 127 85Z'
             : longSleeves ? 'M139 55Q150 70 161 55L178 62 205 158 194 162 172 91 171 119Q150 123 129 119L128 91 106 162 95 158 122 62Z'
             : 'M139 55Q150 70 161 55L177 62Q184 64 189 90L176 94 172 84Q167 106 171 119Q150 123 129 119Q133 106 128 84L124 94 111 90Q116 64 123 62Z'}/>
           {!strappy && <path d="M136 57Q150 76 164 57M134 114Q150 117 166 114" opacity=".65"/>}
         </g>
         </GarmentPhoto>
-        <GarmentPhoto coverArms={!vest} region="upper" item={photo('外套')} box={vest ? [123, 55, 54, 91] : [94, 55, 112, longCoat ? 180 : 109]}><g {...hit('外套')} fill={hasCoat ? fill('外套', '#d7d2db') : 'transparent'} stroke={hasCoat ? ink : 'none'}>
+        <GarmentPhoto region="upper" item={photo('外套')} box={vest ? [123, 55, 54, 91] : [94, 55, 112, longCoat ? 180 : 109]}><g {...hit('外套')} fill={hasCoat ? fill('外套', '#d7d2db') : 'transparent'} stroke={hasCoat ? ink : 'none'}>
           {puffer ? <>
             <path d={vest ? 'M137 55Q150 67 163 55L174 62 170 88 177 145Q150 151 123 145L130 88 126 62Z' : 'M137 55Q150 67 163 55L179 62 206 157 194 161 174 98 179 152Q150 160 121 152L126 98 106 161 94 157 121 62Z'} />
             <path d="M150 64V146M129 88H171M126 105H174M125 123H175M124 140H176" opacity=".55"/>
