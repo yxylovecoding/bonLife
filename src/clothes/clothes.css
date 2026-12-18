@@ -283,3 +283,12 @@
 }
 .clothes-storage-cities .clothes-link { color: var(--life-accent); }
 .clothes-storage-cities button[aria-pressed="true"] { color: var(--life-accent); background: var(--clothes-soft); }
+
+.clothes-outfit-preview { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 18px; align-items: center; margin: 14px 0; }
+.clothes-body-preview { width: 110px; margin: 0; }
+.clothes-outfit-garments { min-width: 0; }
+.clothes-outfit-preview .clothes-history-pieces { margin: 8px 0; }
+@media (max-width: 380px) {
+  .clothes-outfit-preview { grid-template-columns: 82px minmax(0, 1fr); gap: 10px; }
+  .clothes-body-preview { width: 82px; }
+}

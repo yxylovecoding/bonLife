@@ -1,6 +1,6 @@
 import { useWardrobe } from './WardrobeFilter';
-import { RecordedLayers } from './LayerPicker';
-import { itemLabel } from './wardrobe';
+import BodySelector, { currentCut } from './BodySelector';
+import OutfitPreview from './OutfitPreview';
 import { linkedClothesContext } from './calendarContext';
 import type { CalendarLocationDay } from '../utils/calendarWeather';
 import { dailyWeatherLabel, weatherSymbol } from '../utils/weather';
@@ -9,7 +9,6 @@ import type { ClothesCalendar, ClothesDayContext, ClothesItem, ClothesLocation, 
 import { SCENES, PURPOSES, PURPOSE_LABELS, wearId, type Purpose, type Category, categoryLabel } from './types';
 import { calendarDestinations, deviceDate, effectiveContext, eligibleItems, recommend, replacements, weatherFor } from './rules';
 import { ClothesError, clothesRequest } from './client';
-import ItemPhoto from './ItemPhoto';
 import CityPicker from './CityPicker';
 import { createWearDraft, type WearDraft } from './WearEditor';
 import OutfitWarmth from './OutfitWarmth';
@@ -175,7 +174,7 @@ export default function Today({ calendarLocation, owner, items, initial, records
       {todayRecords.length ? todayRecords.map((record, i) => <article className="clothes-daily-record" key={wearId(record)}>
         <div className="clothes-row"><strong>{`第 ${i + 1} 套`}{record.purpose ? ` · ${record.purpose}` : ''} · {record.kind === 'styled' ? '搭了' : '穿了'}</strong><button className="clothes-link" onClick={() => openWear([], record)}>编辑穿搭</button></div>
         <WearDetails record={record} dayWeather={weather} />
-        <RecordedLayers record={record} /><div className="clothes-history-pieces">{record.items.map((item) => <figure key={item.id}><ItemPhoto item={item} current={items.find((piece) => piece.id === item.id)} /><figcaption>{itemLabel(items.find(piece => piece.id === item.id) ?? item)}</figcaption></figure>)}</div>
+        <OutfitPreview record={record} wardrobe={items} />
       </article>) : <p className="clothes-muted">{past ? '这天还没有穿搭记录' : future ? '这天还没有搭配' : '今天还没有记录穿搭'}</p>}
     </section>
     <section className="clothes-context" aria-label="当天条件">
@@ -205,7 +204,7 @@ export default function Today({ calendarLocation, owner, items, initial, records
     {!past && <section className="clothes-outfit" aria-label="穿搭推荐">
       <div className="clothes-row clothes-section-heading"><h2>{tomorrow ? '明日穿搭推荐' : future ? `${initial.date.slice(5).replace('-', '.')} 穿搭推荐` : '穿搭推荐'}</h2><button className="clothes-link" disabled={candidates.length < 2 || busy} onClick={() => { setIndex((v) => v + 1); setReplace(null); }}>换一套</button></div>
       <div className="clothes-fields clothes-picker-controls"><label>用途<select aria-label="推荐用途" value={effective.purpose ?? ''} onChange={(e) => changeContext({ purpose: e.target.value as Purpose || null })}><option value="">请选择</option>{PURPOSES.filter((purpose) => purpose !== '睡觉').map((purpose) => <option key={purpose} value={purpose}>{PURPOSE_LABELS[purpose]}</option>)}</select></label>{control}</div>
-      {outfit?.items.length ? <><OutfitPieces items={outfit.items} fixed={fixed} onReplace={(item) => setReplace(item.id)} onUnpin={(item) => { setFixed((value) => value.filter((piece) => piece.id !== item.id)); setIndex(0); setReplace(null); }} />
+      {outfit?.items.length ? <><div className="clothes-outfit-preview"><BodySelector items={outfit.items} layers={[]} cut={currentCut({ items: outfit.items, layers: [] })} readOnly photoItems={outfit.items} /><OutfitPieces items={outfit.items} fixed={fixed} onReplace={(item) => setReplace(item.id)} onUnpin={(item) => { setFixed((value) => value.filter((piece) => piece.id !== item.id)); setIndex(0); setReplace(null); }} /></div>
           <div className="clothes-row clothes-add-layers">
             <button type="button" className="clothes-link" onClick={() => setAdding('上衣')}>＋ 叠穿上衣</button>
             <button type="button" className="clothes-link" onClick={() => setAdding('外套')}>＋ 加件外套</button>
@@ -235,7 +234,7 @@ export default function Today({ calendarLocation, owner, items, initial, records
       {history && <div>{historyRecords.length ? historyRecords.map((record) => <article key={wearId(record)}>
         <div className="clothes-row"><strong>{record.date} {record.purpose} · 穿了</strong><button className="clothes-link" onClick={() => onReviewDay(record.date)}>回顾这天</button></div>
         <WearDetails record={record} dayWeather={weather} />
-        <RecordedLayers record={record} /><div className="clothes-history-pieces">{record.items.map((item) => <figure key={item.id}><ItemPhoto item={item} current={items.find((piece) => piece.id === item.id)} /><figcaption>{itemLabel(items.find(piece => piece.id === item.id) ?? item)}</figcaption></figure>)}</div>
+        <OutfitPreview record={record} wardrobe={items} />
         <button className="clothes-link" onClick={() => openWear([], record)}>补记体感／编辑穿搭</button>
       </article>) : <p className="clothes-muted">暂无记录</p>}{moreHistory && historyRecords.length >= 30 && <button disabled={busy} onClick={() => void loadHistory()}>更早记录</button>}</div>}
     </section>
