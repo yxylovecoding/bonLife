@@ -292,3 +292,11 @@
   .clothes-outfit-preview { grid-template-columns: 82px minmax(0, 1fr); gap: 10px; }
   .clothes-body-preview { width: 82px; }
 }
+
+.clothes-body svg:has([data-garment-region="lower"][data-photo-ready="true"]) [data-avatar-body="legs"],
+.clothes-body svg:has([data-garment-region="dress"][data-photo-ready="true"]) [data-avatar-body="legs"],
+.clothes-body svg:has([data-garment-region="lower"][data-photo-ready="true"]) [data-avatar-placeholder-feet="true"],
+.clothes-body svg:has([data-garment-region="dress"][data-photo-ready="true"]) [data-avatar-placeholder-feet="true"],
+.clothes-body svg:has([data-photo-cover-arms="true"]) [data-avatar-body="arms"],
+.clothes-body svg:has([data-garment-region="upper"][data-photo-ready="true"]) [data-avatar-body="torso"],
+.clothes-body svg:has([data-garment-region="dress"][data-photo-ready="true"]) [data-avatar-body="torso"] { display: none; }

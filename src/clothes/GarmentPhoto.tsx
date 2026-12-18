@@ -4,7 +4,7 @@ import { itemLabel } from './wardrobe';
 import { prepareGarment } from './garmentImage';
 import type { ClothesItem } from './types';
 
-export default function GarmentPhoto({ item, box, children }: { item?: ClothesItem; box: [number, number, number, number]; children: ReactNode }) {
+export default function GarmentPhoto({ item, box, children, region, coverArms = false }: { coverArms?: boolean; region?: 'upper' | 'lower' | 'dress' | 'feet'; item?: ClothesItem; box: [number, number, number, number]; children: ReactNode }) {
   const [ready, setReady] = useState<{ key: string; url: string } | null>(null);
   const ref = useRef<SVGGElement>(null);
   const source = item?.photoId ? photoUrl(item.photoId) : '';
@@ -40,7 +40,8 @@ export default function GarmentPhoto({ item, box, children }: { item?: ClothesIt
     if (observer && ref.current) observer.observe(ref.current); else load();
     return () => { cancelled = true; observer?.disconnect(); image.onload = null; image.removeAttribute('src'); };
   }, [source]);
-  return <g ref={ref}>{ready?.key === source && item
-    ? <image data-photo-id={item.photoId} href={ready.url} x={box[0]} y={box[1]} width={box[2]} height={box[3]} preserveAspectRatio="none" aria-label={itemLabel(item) + '实物拼贴'} />
+  const showingPhoto = Boolean(source && ready?.key === source && item);
+  return <g ref={ref} data-garment-region={region} data-photo-ready={showingPhoto} data-photo-cover-arms={showingPhoto && coverArms}>{showingPhoto && item && ready
+    ? <image data-photo-id={item.photoId} href={ready.url} x={box[0]} y={box[1]} width={box[2]} height={box[3]} preserveAspectRatio="xMidYMin meet" aria-label={itemLabel(item) + '实物拼贴'} />
     : children}</g>;
 }

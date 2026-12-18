@@ -66,17 +66,22 @@ export default function BodySelector({ items, layers, cut, active, onCut, onPick
         <ellipse cx="150" cy="314" rx="48" ry="5" fill="#f6e7ee" stroke="none" />
         <g {...hit('配饰')}>
           <path fill="#70525f" stroke="#70525f" d="M135 30Q131 15 143 12C143 -1 164 1 160 14Q171 21 165 36L157 44H142Z"/>
-          <path fill={skin} d="M143 41L142 54 130 60 150 82 170 60 158 54 157 41Z"/>
+          <path fill={skin} d="M143 41L142 55H158L157 41Z"/>
+          <path data-avatar-body="torso" fill={skin} d="M142 54L130 60 150 82 170 60 158 54Z"/>
           <path fill={skin} d="M136 29Q142 29 146 20Q151 29 164 29C164 39 158 49 150 49S136 39 136 29Z"/>
           <path d="M144 34h1m10 0h1m-8 8q2 1 4 0" stroke="#986d78" />
           {pieces('配饰').some(p => /帽/.test(p.name)) && <path d="M132 25Q133 7 150 7T168 25L171 30H129Z" fill={fill('配饰', '#cf94a9')}/>}
         </g>
-        <g fill={skin} {...hit('外套')}>
-          <path d="M130 61Q119 59 116 81L107 122 97 161Q91 170 95 181L100 183 102 170 106 174 105 163 120 125 134 86Z"/>
-          <path d="M170 61Q181 59 184 81L193 122 203 161Q209 170 205 181L200 183 198 170 194 174 195 163 180 125 166 86Z"/>
+        <g data-avatar-body="arms" fill={skin} {...hit('外套')}>
+          <path d="M130 61Q119 59 116 81L107 122 97 161 105 163 120 125 134 86Z"/>
+          <path d="M170 61Q181 59 184 81L193 122 203 161 195 163 180 125 166 86Z"/>
         </g>
-        <path fill={skin} d="M122 142L126 212Q124 237 134 300H144L150 166 156 300H166Q176 237 174 212L178 142Z"/>
-        <GarmentPhoto item={dress ? undefined : photo('下装')} box={skirt ? [112, 119, 76, shortBottom ? 65 : 145] : [122, 120, 56, shortBottom ? 66 : 176]}><g {...hit(dress ? core : '下装')}>
+        <g fill={skin}>
+          <path d="M97 161Q91 170 95 181L100 183 102 170 106 174 105 163Z"/>
+          <path d="M203 161Q209 170 205 181L200 183 198 170 194 174 195 163Z"/>
+        </g>
+        <path data-avatar-body="legs" fill={skin} d="M122 142L126 212Q124 237 134 300H144L150 166 156 300H166Q176 237 174 212L178 142Z"/>
+        <GarmentPhoto region="lower" item={dress ? undefined : photo('下装')} box={skirt ? [112, 119, 76, shortBottom ? 65 : 145] : [102, 120, 96, shortBottom ? 66 : 176]}><g {...hit(dress ? core : '下装')}>
           {dress ? <g fill={top}>
             <path d="M130 116Q113 151 104 230Q150 240 196 230Q187 151 170 116Z"/>
             <path opacity=".6" d="M142 139L132 226M158 139L168 226M150 145V220"/>
@@ -86,14 +91,14 @@ export default function BodySelector({ items, layers, cut, active, onCut, onPick
           </g>}
         </g>
         </GarmentPhoto>
-        <GarmentPhoto item={photo(core)} box={dress ? [104, 55, 92, 178] : longSleeves ? [96, 55, 108, 108] : [111, 55, 78, 66]}><g {...hit(core)} fill={top}>
+        <GarmentPhoto coverArms={longSleeves} region={dress ? "dress" : "upper"} item={photo(core)} box={dress ? [104, 55, 92, 178] : longSleeves ? [96, 55, 108, 108] : [111, 55, 78, 66]}><g {...hit(core)} fill={top}>
           <path d={strappy ? 'M135 57L139 55Q150 83 161 55L165 57 173 85Q167 105 171 119Q150 123 129 119Q133 105 127 85Z'
             : longSleeves ? 'M139 55Q150 70 161 55L178 62 205 158 194 162 172 91 171 119Q150 123 129 119L128 91 106 162 95 158 122 62Z'
             : 'M139 55Q150 70 161 55L177 62Q184 64 189 90L176 94 172 84Q167 106 171 119Q150 123 129 119Q133 106 128 84L124 94 111 90Q116 64 123 62Z'}/>
           {!strappy && <path d="M136 57Q150 76 164 57M134 114Q150 117 166 114" opacity=".65"/>}
         </g>
         </GarmentPhoto>
-        <GarmentPhoto item={photo('外套')} box={vest ? [123, 55, 54, 91] : [94, 55, 112, longCoat ? 180 : 109]}><g {...hit('外套')} fill={hasCoat ? fill('外套', '#d7d2db') : 'transparent'} stroke={hasCoat ? ink : 'none'}>
+        <GarmentPhoto coverArms={!vest} region="upper" item={photo('外套')} box={vest ? [123, 55, 54, 91] : [94, 55, 112, longCoat ? 180 : 109]}><g {...hit('外套')} fill={hasCoat ? fill('外套', '#d7d2db') : 'transparent'} stroke={hasCoat ? ink : 'none'}>
           {puffer ? <>
             <path d={vest ? 'M137 55Q150 67 163 55L174 62 170 88 177 145Q150 151 123 145L130 88 126 62Z' : 'M137 55Q150 67 163 55L179 62 206 157 194 161 174 98 179 152Q150 160 121 152L126 98 106 161 94 157 121 62Z'} />
             <path d="M150 64V146M129 88H171M126 105H174M125 123H175M124 140H176" opacity=".55"/>
@@ -104,7 +109,7 @@ export default function BodySelector({ items, layers, cut, active, onCut, onPick
           {hasCoat && !puffer && <path d="M137 55L127 72 135 75 131 80 141 99M163 55L173 72 165 75 169 80 159 99M124 127L135 130M176 127L165 130"/>}
         </g>
         </GarmentPhoto>
-        <GarmentPhoto item={photo('鞋')} box={[119, 295, 62, 19]}><g fill={fill('鞋', '#d7b5c5')} {...hit('鞋')}>
+        <GarmentPhoto region="feet" item={photo('鞋')} box={[119, 295, 62, 19]}><g data-avatar-placeholder-feet={!pieces('鞋').length} fill={fill('鞋', '#d7b5c5')} {...hit('鞋')}>
           <path d="M133 296Q138 299 145 297L146 313H119Q117 309 124 306Z"/>
           <path d="M167 296Q162 299 155 297L154 313H181Q183 309 176 306Z"/>
           <path d="M121 310H145M155 310H179"/>
