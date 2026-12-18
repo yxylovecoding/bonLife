@@ -1,6 +1,7 @@
 import { privateJson } from './_privateCache.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authOk } from './_auth.js';
+import { notionFetch } from './_notionApi.js';
 
 interface NotionBody {
   title?: string;
@@ -11,25 +12,7 @@ interface NotionBody {
   databaseId?: string;
 }
 
-const NOTION_VERSION = '2022-06-28';
 const DB_NAME_PATTERNS = ['reading list', '阅读清单', '阅读列表', '书影音'];
-
-async function notionFetch(path: string, token: string, init?: RequestInit) {
-  const res = await fetch(`https://api.notion.com${path}`, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Notion-Version': NOTION_VERSION,
-      'Content-Type': 'application/json',
-      ...(init?.headers || {}),
-    },
-    signal: AbortSignal.timeout(15_000),
-  });
-  const text = await res.text();
-  let json: any = null;
-  try { json = text ? JSON.parse(text) : null; } catch { /* keep text */ }
-  return { ok: res.ok, status: res.status, json, text };
-}
 
 async function findReadingListDb(token: string): Promise<any | null> {
   // 1) search databases
@@ -162,6 +145,17 @@ function toCommentValue(propDef: any, comment: string | undefined): any {
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Cache-Control', 'private, no-store');
+  if (req.method === 'GET' && req.query.month !== undefined) {
+    if (!await authOk(req, { ownerOnly: true })) return res.status(401).json({ error: 'unauthorized' });
+    const month = req.query.month;
+    if (typeof month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month))
+      return res.status(400).json({ error: '月份无效' });
+    const { readReadingRecap } = await import('./_readingRecap.js');
+    const recap = await readReadingRecap(month);
+    if (recap === null) return res.status(404).json({ error: '月报尚未生成' });
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    return res.status(200).send(recap);
+  }
   if (!(await authOk(req))) return res.status(401).json({ error: 'unauthorized' });
 
   const token = (process.env.NOTION_TOKEN || '').trim();

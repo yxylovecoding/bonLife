@@ -91,18 +91,30 @@ async function handler(req: VercelRequest, res: VercelResponse) {
   const date = getShanghaiDate();
   const createdAt = new Date().toISOString();
   const key = `${MONTHLY_BACKUP_PREFIX}${date}`;
-  const values = await Promise.all(SYNC_STORE_KEYS.map((storeKey) => kv.get(storeKey)));
-  const data = Object.fromEntries(
-    SYNC_STORE_KEYS.map((storeKey, index) => [storeKey, values[index]]),
-  ) as SyncPayload;
-  const entry: MonthlyBackupIndexEntry = { date, createdAt, key };
-  const result = await saveBackup(data, entry, MONTHLY_BACKUP_INDEX_KEY, mergeMonthlyBackupIndex);
+  const backup = async () => {
+    const values = await Promise.all(SYNC_STORE_KEYS.map((storeKey) => kv.get(storeKey)));
+    const data = Object.fromEntries(
+      SYNC_STORE_KEYS.map((storeKey, index) => [storeKey, values[index]]),
+    ) as SyncPayload;
+    return saveBackup(data, { date, createdAt, key }, MONTHLY_BACKUP_INDEX_KEY, mergeMonthlyBackupIndex);
+  };
+  const [result, recap] = await Promise.allSettled([
+    backup(),
+    date.endsWith('-01') ? import('./_readingRecap.js').then(({ sendReadingRecap }) => sendReadingRecap(date)) : 'skipped',
+  ]);
+  const knownReadingErrors = ['notion-unavailable', 'notion-source-unconfirmed', 'notion-schema-changed',
+    'notion-invalid-response', 'notion-invalid-cursor'];
+  const readingRecap = recap.status === 'fulfilled' ? recap.value
+    : knownReadingErrors.includes(recap.reason?.message) ? recap.reason.message : 'unconfirmed';
+  if (readingRecap !== 'skipped') console.info('[reading-recap]', date, readingRecap);
+  if (result.status === 'rejected') throw result.reason;
 
   return res.status(200).json({
     ok: true,
     date,
     storedKeys: SYNC_STORE_KEYS.length,
-    ...result,
+    ...result.value,
+    readingRecap,
   });
 }
 
