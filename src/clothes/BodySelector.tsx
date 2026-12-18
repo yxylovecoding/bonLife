@@ -45,6 +45,8 @@ export default function BodySelector({ items, layers, cut, active, onCut, onPick
   const puffer = /羽绒|棉服|内胆|马甲|冲锋衣|外壳/.test(name('外套'));
   const longCoat = /长款|长风衣/.test(name('外套'));
   const photo = (role: Category) => photoItems.filter(item => categoryLabel(item.category) === role).at(-1);
+  const shoePhoto = photo('鞋');
+  const previewHeight = shoePhoto ? 340 : 324;
   const positions: Position[] = [
     ['配饰', 'left', 32, 135, 29], ['外套', 'right', 56, 178, 73],
     [core, 'left', 96, 133, 88], ['文胸', 'right', 122, 162, 90],
@@ -62,8 +64,8 @@ export default function BodySelector({ items, layers, cut, active, onCut, onPick
       {(['连衣', '分体'] as const).map(value => <button type="button" key={value} aria-pressed={cut === value} onClick={() => value !== cut && onCut?.(value)}>{value}</button>)}
     </div>}
     <div className={readOnly ? "clothes-body clothes-body-preview" : "clothes-body"}>
-      <svg viewBox={readOnly ? "90 0 120 324" : "0 0 300 324"} role={readOnly ? "img" : undefined} aria-label={readOnly ? "穿搭小人示意" : undefined} aria-hidden={readOnly ? undefined : true} fill="none" stroke={ink} strokeWidth="1.15" strokeLinejoin="round" strokeLinecap="round">
-        <ellipse cx="150" cy="314" rx="48" ry="5" fill="#f6e7ee" stroke="none" />
+      <svg viewBox={readOnly ? `90 0 120 ${previewHeight}` : `0 0 300 ${previewHeight}`} role={readOnly ? "img" : undefined} aria-label={readOnly ? "穿搭小人示意" : undefined} aria-hidden={readOnly ? undefined : true} fill="none" stroke={ink} strokeWidth="1.15" strokeLinejoin="round" strokeLinecap="round">
+        <ellipse cx="150" cy={shoePhoto ? 333 : 314} rx="48" ry="5" fill="#f6e7ee" stroke="none" />
         <g {...hit('配饰')}>
           <path fill="#70525f" stroke="#70525f" d="M135 30Q131 15 143 12C143 -1 164 1 160 14Q171 21 165 36L157 44H142Z"/>
           <path fill={skin} d="M143 41L142 55H158L157 41Z"/>
@@ -109,7 +111,7 @@ export default function BodySelector({ items, layers, cut, active, onCut, onPick
           {hasCoat && !puffer && <path d="M137 55L127 72 135 75 131 80 141 99M163 55L173 72 165 75 169 80 159 99M124 127L135 130M176 127L165 130"/>}
         </g>
         </GarmentPhoto>
-        <GarmentPhoto region="feet" item={photo('鞋')} box={[119, 295, 62, 19]}><g data-avatar-placeholder-feet={!pieces('鞋').length} fill={fill('鞋', '#d7b5c5')} {...hit('鞋')}>
+        <GarmentPhoto region="feet" item={shoePhoto} box={[112, 294, 76, 36]}><g data-avatar-placeholder-feet={!pieces('鞋').length} fill={fill('鞋', '#d7b5c5')} {...hit('鞋')}>
           <path d="M133 296Q138 299 145 297L146 313H119Q117 309 124 306Z"/>
           <path d="M167 296Q162 299 155 297L154 313H181Q183 309 176 306Z"/>
           <path d="M121 310H145M155 310H179"/>
