@@ -97,7 +97,8 @@ it('reads the full previous month across the new year and confirms a single deli
     { property: 'Completed', date: { before: '2027-01-01T00:00:00+08:00' } },
   ] } });
   expect(create).toHaveBeenCalledWith(expect.objectContaining({
-    title: '2026 年 12 月书影剧月报', reminders: ['TRIGGER:PT0S'], startDate: '2027-01-01T00:12:00.000+0000',
+    title: '🧾 2026 年 12 月书影剧月报', isAllDay: true, priority: 5, reminders: [],
+    startDate: '2027-01-01T00:00:00.000+0800', dueDate: '2027-01-01T00:00:00.000+0800',
   }));
   expect(read).toHaveBeenCalledOnce();
   expect(await readReadingRecap('2026-12')).toContain('《第二页的电影》');
@@ -111,4 +112,23 @@ it('reconciles a creation with a lost response without sending the same report a
   expect(await sendReadingRecap('2027-01-01')).toBe('sent');
   expect(create).toHaveBeenCalledOnce();
   expect(read).toHaveBeenCalledOnce();
+});
+
+it('confirms an older timed delivery from its saved receipt without creating another task', async () => {
+  const title = '2026 年 12 月书影剧月报';
+  const text = `${title}\n\n书 0 本 · 影 1 部 · 剧 0 部`;
+  const reminder = '2027-01-01T00:12:00.000+0000';
+  m.storage.set('notion:reading-recap:v1:2026-12', {
+    text, summary: '书 0 本 · 影 1 部 · 剧 0 部', reminder, projectId: 'books', taskId: 'old-id',
+  });
+  const fetcher = vi.fn(async () => Response.json({
+    id: 'old-id', projectId: 'books', title, content: text,
+    startDate: reminder, dueDate: reminder, isAllDay: false, reminders: ['TRIGGER:PT0S'],
+  }));
+  vi.stubGlobal('fetch', fetcher);
+  expect(await sendReadingRecap('2027-01-01')).toBe('sent');
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(fetcher.mock.calls[0]).toEqual([
+    'https://ticktick.test/project/books/task/old-id', expect.objectContaining({ headers: expect.any(Object) }),
+  ]);
 });

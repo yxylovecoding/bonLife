@@ -37,6 +37,7 @@ interface Receipt {
   summary: string;
   projectId: string;
   reminder: string;
+  isAllDay?: boolean;
   taskId?: string;
   confirmed?: boolean;
 }
@@ -143,7 +144,7 @@ export async function sendReadingRecap(date: string) {
   const saved = await kv.get<Receipt>(key);
   if (saved?.confirmed) return 'sent';
   const [year, number] = month.split('-');
-  const title = `${year} 年 ${Number(number)} 月书影剧月报`;
+  const title = saved?.text.split('\n')[0] ?? `🧾 ${year} 年 ${Number(number)} 月书影剧月报`;
   const taskContent = (receipt: Receipt) => receipt.text.length <= 7_500 ? receipt.text
     : `${title}\n\n${receipt.summary}\n\n完整评分和评价\nhttps://www.bonbills.cn/api/notion-readinglist?month=${month}`;
   const connection = await kv.get<TickTickConnection>(TICKTICK_CONNECTION_KEY);
@@ -164,13 +165,13 @@ export async function sendReadingRecap(date: string) {
     if (!notionToken) return 'notion-disconnected';
     const { summary, text } = formatReadingRecap(month, await loadCompleted(notionToken, month, date.slice(0, 7)));
     if (getShanghaiDate() !== date) return 'skipped';
-    const reminder = new Date(Math.ceil((Date.now() + 120_000) / 60_000) * 60_000).toISOString().replace('Z', '+0000');
-    receipt = { text: `${title}\n\n${text}`, summary, projectId: connection.projectId, reminder };
+    const reminder = `${date}T00:00:00.000+0800`;
+    receipt = { text: `${title}\n\n${text}`, summary, projectId: connection.projectId, reminder, isAllDay: true };
     // Reserve before sending. A lost write response is reconciled without creating another task.
     if (!await kv.set(key, receipt, { nx: true })) return 'pending';
     const created = await api.createTask({
-      projectId: receipt.projectId, title, content: taskContent(receipt), timeZone: 'Asia/Shanghai', isAllDay: false,
-      startDate: reminder, dueDate: reminder, reminders: ['TRIGGER:PT0S'],
+      projectId: receipt.projectId, title, content: taskContent(receipt), timeZone: 'Asia/Shanghai', isAllDay: true,
+      startDate: reminder, dueDate: reminder, priority: 5, reminders: [],
     });
     if (!created?.id || created.projectId !== receipt.projectId) return 'unconfirmed';
     receipt.taskId = created.id;
@@ -180,7 +181,10 @@ export async function sendReadingRecap(date: string) {
   if (!task?.id || task.projectId !== receipt.projectId || task.title !== title
       || task.content?.replace(/\r\n/g, '\n') !== taskContent(receipt)
       || Date.parse(task.startDate ?? '') !== Date.parse(receipt.reminder)
-      || !task.reminders?.includes('TRIGGER:PT0S')) return 'unconfirmed';
+      || (receipt.isAllDay
+        ? task.isAllDay !== true || task.priority !== 5 || Boolean(task.reminders?.length)
+          || Date.parse(task.dueDate ?? '') !== Date.parse(receipt.reminder)
+        : !task.reminders?.includes('TRIGGER:PT0S'))) return 'unconfirmed';
   await kv.set(key, { ...receipt, taskId: task.id, confirmed: true });
   return 'sent';
 }
