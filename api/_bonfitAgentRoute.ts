@@ -1,8 +1,9 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authenticateBonfitAgent } from './_bonfitAgentAuth.js';
+import { MINITOOL_WRITE_SCOPE, miniToolWriteDecision } from './_bonfitWriteGrant.js';
 import { bindingSubject, canonicalWxUin, consumeBindCode, revokeSelfBinding } from './_bonfitBind.js';
 import { adoptBindCode, connectHosted, connectLogin, connectionStatus } from './_bonfitConnect.js';
-import { cancelBonfitPreview, commitBonfitDay, listBonfitLibrary, previewBonfitDay, previewBonfitGender, previewBonfitPlan, previewBonfitProject, previewBonfitRecord, queryBonfit, type BonfitProjectChange, type BonfitResult } from './_bonfitTraining.js';
+import { cancelBonfitPreview, cancelMiniToolPreview, commitBonfitDay, commitMiniToolDay, listBonfitLibrary, previewBonfitDay, previewBonfitGender, previewBonfitPlan, previewBonfitProject, previewBonfitRecord, previewMiniToolDay, queryBonfit, type BonfitProjectChange, type BonfitResult } from './_bonfitTraining.js';
 
 function jsonBody(req: VercelRequest): Record<string, unknown> | null {
   if (!req.headers['content-type']?.toLowerCase().startsWith('application/json')) return null;
@@ -142,7 +143,8 @@ function validChanges(value: unknown): value is BonfitProjectChange[] {
   });
 }
 
-// 仅允许使用网页专用码首次绑定，不能替换现有绑定、创建游客或写运动记录。
+// 默认只读；仅显式写授权且已绑定的当前工具/用户可预览、取消运动日记录。
+// 原子保存事务未验证前关闭提交。不能替换现有绑定、创建游客或回退到仅微信号身份。
 async function handleMiniTool(req: VercelRequest, res: VercelResponse, wxUin: string, scoped = false) {
   const body = jsonBody(req);
   if (!body) return res.status(400).json({ error: '请求格式无效' });
@@ -154,11 +156,21 @@ async function handleMiniTool(req: VercelRequest, res: VercelResponse, wxUin: st
     if (!subject) return res.status(403).json({ error: '小工具身份无效' });
     uin = subject;
   }
-  const fields = Object.keys(body).filter(k => !scoped || k !== 'appuin').sort().join(',');
+  const fieldList = Object.keys(body).filter(k => !scoped || k !== 'appuin').sort();
+  const fields = fieldList.join(',');
+  const denied = (decision: 'unbound' | 'readonly') => decision === 'unbound'
+    ? res.status(403).json({ error: '当前微信还没有绑定 Bon 账号', code: 'UNBOUND' })
+    : res.status(403).json({ error: '当前小工具未获编辑授权', code: 'READ_ONLY' });
   try {
     if (fields === 'action' && body.action === 'connection-status') {
       const { connected } = await connectionStatus(uin);
       return res.status(200).json({ connected, canBind: !connected });
+    }
+    if (fields === 'action,capability' && body.action === 'connection-status' && typeof body.capability === 'string') {
+      if (body.capability !== MINITOOL_WRITE_SCOPE) return res.status(400).json({ error: '请求无效', code: 'INVALID' });
+      const { connected } = await connectionStatus(uin);
+      const decision = connected && scoped ? await miniToolWriteDecision(uin) : { status: 'readonly' as const };
+      return res.status(200).json({ connected, canBind: !connected, writable: decision.status === 'ok' });
     }
     if (fields === 'action,code' && body.action === 'bind-minitool' && typeof body.code === 'string') {
       const result = await consumeBindCode(uin, body.code, Date.now(), scoped ? 'approved-tool' : 'minitool');
@@ -176,9 +188,44 @@ async function handleMiniTool(req: VercelRequest, res: VercelResponse, wxUin: st
       const result = await queryBonfit(uin, { startDate: body.start_date, endDate: body.end_date }, true);
       return res.status(result.status).json(result.body);
     }
+    if (body.action === 'preview-bonfit-day') {
+      if (!scoped) return res.status(403).json({ error: '该服务仅允许查询', code: 'READ_ONLY' });
+      const decision = await miniToolWriteDecision(uin);
+      if (decision.status !== 'ok') return denied(decision.status);
+      if (typeof body.date !== 'string' || typeof body.op !== 'string' || typeof body.project !== 'string'
+          || !sameFields(fieldList, body.op === 'replace'
+            ? ['action', 'date', 'op', 'project', 'replacement']
+            : ['action', 'date', 'op', 'project'])
+          || (body.replacement !== undefined && typeof body.replacement !== 'string')) {
+        return res.status(400).json({ error: '请求无效', code: 'INVALID' });
+      }
+      const result = await previewMiniToolDay(decision.auth, {
+        date: body.date, op: body.op, project: body.project,
+        replacement: typeof body.replacement === 'string' ? body.replacement : undefined,
+      }, Date.now());
+      return res.status(result.status).json(result.body);
+    }
+    if (body.action === 'commit-bonfit-day') {
+      if (!scoped) return res.status(403).json({ error: '该服务仅允许查询', code: 'READ_ONLY' });
+      const decision = await miniToolWriteDecision(uin);
+      if (decision.status !== 'ok') return denied(decision.status);
+      if (!sameFields(fieldList, ['action', 'preview_id']) || typeof body.preview_id !== 'string') {
+        return res.status(400).json({ error: '请求无效', code: 'INVALID' });
+      }
+      const result = await commitMiniToolDay(decision.auth, body.preview_id, Date.now());
+      return res.status(result.status).json(result.body);
+    }
+    if (body.action === 'cancel-bonfit-preview') {
+      if (!scoped) return res.status(403).json({ error: '该服务仅允许查询', code: 'READ_ONLY' });
+      if (!sameFields(fieldList, ['action', 'preview_id']) || typeof body.preview_id !== 'string') {
+        return res.status(400).json({ error: '请求无效', code: 'INVALID' });
+      }
+      const result = await cancelMiniToolPreview(uin, body.preview_id, Date.now());
+      return res.status(result.status).json(result.body);
+    }
     return res.status(403).json({ error: '该服务仅允许查询' });
   } catch {
-    return res.status(503).json({ error: '查询服务暂不可用' });
+    return res.status(503).json({ error: '服务暂不可用，请稍后重试', code: 'UPSTREAM' });
   }
 }
 

@@ -12,7 +12,7 @@ const bytes = (value: string) => Buffer.byteLength(value, 'utf8');
 // Ports of the project's finite set of Redis scripts. The caller provides one
 // primary transaction, so checks and writes cannot race another request.
 export async function runStorageOperation(tx: StorageTransaction, operation: StorageOperation, keys: string[], args: string[]): Promise<unknown> {
-  const [key, second, third, fourth] = keys;
+  const [key, second, third, fourth, fifth, sixth] = keys;
   switch (operation) {
     case 'release-lock':
       return await tx.get(key) === args[0] ? tx.remove(key) : 0;
@@ -260,9 +260,162 @@ export async function runStorageOperation(tx: StorageTransaction, operation: Sto
       } else return [-1, ''];
       current.status = 'revoked';
       current.revokedAt = args[3];
+      current.authVersion = Number(current.authVersion || 1) + 1;
       const encoded = JSON.stringify(current);
       await tx.set(key, encoded);
       return [1, encoded];
+    }
+    case 'consume-site-bind': {
+      const mode = args[5];
+      if (mode === 'code') {
+        const raw = await tx.get(key);
+        if (!raw) return [0, ''];
+        const code = json(raw);
+        if (Number(code.expiresAt) <= Number(args[0])) {
+          await tx.remove(key);
+          return [-1, ''];
+        }
+        if (code.bonAccountId !== args[1]) return [-2, ''];
+      } else if (mode === 'reuse') {
+        const legacyRaw = fourth ? await tx.get(fourth) : null;
+        if (!legacyRaw) return [-3, ''];
+        const legacy = json(legacyRaw);
+        if (legacy.status !== 'active' || legacy.bonAccountId !== args[1] || legacy.bindingId !== args[6]) return [-3, ''];
+      } else return [-4, ''];
+      const currentRaw = await tx.get(second);
+      if (currentRaw) {
+        const current = json(currentRaw);
+        if (current.status === 'active') return [2, ''];
+      }
+      const next = json(args[2]);
+      if (next.bonAccountId !== args[1] || next.status !== 'active' || next.bindingId !== args[4]) return [-2, ''];
+      await tx.set(second, args[2]);
+      await tx.hset(third, { [args[3]]: args[4] });
+      if (mode === 'code') await tx.remove(key);
+      return [1, args[2]];
+    }
+    case 'update-bonlife-preview': {
+      const raw = await tx.get(key);
+      if (!raw) return [0, ''];
+      const rec = json(raw);
+      const mode = args[0];
+      if (mode === 'claim') {
+        if (rec.status !== 'pending') return [2, raw];
+        if (Number(rec.expiresAt) <= Number(args[1])) {
+          rec.status = 'expired';
+          rec.updatedAt = args[2];
+          const encoded = JSON.stringify(rec);
+          await tx.set(key, encoded);
+          return [3, encoded];
+        }
+        const bindingRaw = second ? await tx.get(second) : null;
+        if (!bindingRaw) return [4, raw];
+        const binding = json(bindingRaw);
+        if (binding.status !== 'active' || binding.bindingId !== args[3]
+          || Number(binding.authVersion || 1) !== Number(args[4])) return [4, raw];
+        if (rec.bindingId !== args[3]) return [4, raw];
+        rec.status = 'committing';
+        rec.updatedAt = args[2];
+        const encoded = JSON.stringify(rec);
+        await tx.set(key, encoded);
+        return [1, encoded];
+      }
+      if (mode === 'finish') {
+        if (rec.status !== 'committing') return [2, raw];
+        rec.status = args[5];
+        rec.updatedAt = args[2];
+        if (args[6]) rec.result = json(args[6]);
+        const encoded = JSON.stringify(rec);
+        await tx.set(key, encoded);
+        return [1, encoded];
+      }
+      if (mode === 'cancel') {
+        if (rec.status === 'cancelled') return [1, raw];
+        if (rec.status !== 'pending') return [2, raw];
+        rec.status = 'cancelled';
+        rec.updatedAt = args[2];
+        const encoded = JSON.stringify(rec);
+        await tx.set(key, encoded);
+        return [1, encoded];
+      }
+      return [-1, ''];
+    }
+    case 'commit-minitool-day': {
+      const previewRaw = await tx.get(key);
+      if (!previewRaw) return [-1, ''];
+      const preview = json(previewRaw);
+      if (preview.kind !== 'minitool-day' || preview.subject !== args[0] || preview.accountId !== args[2] || preview.date !== args[10]) {
+        return [-1, ''];
+      }
+      if (Number(preview.expiresAt) <= Number(args[3])) {
+        await tx.remove(key);
+        return [-2, ''];
+      }
+      const bindingRaw = await tx.get(fourth);
+      if (!bindingRaw) {
+        await tx.remove(key);
+        return [-3, ''];
+      }
+      const binding = json(bindingRaw);
+      if (binding.status !== 'active' || binding.bindingId !== args[1] || binding.bonAccountId !== args[2] || preview.bindingId !== args[1]) {
+        await tx.remove(key);
+        return [-3, ''];
+      }
+      const grantRaw = await tx.get(fifth);
+      if (grantRaw) {
+        const grant = json(grantRaw);
+        if (grant.subject !== args[0] || grant.bindingId !== args[1] || grant.accountId !== args[2]
+            || grant.scope !== 'day-edit-v1' || grant.revokedAt !== null || grant.version !== args[4]
+            || preview.grantVersion !== args[4]) {
+          await tx.remove(key);
+          return [-4, ''];
+        }
+      } else if (args[5] !== '1' || args[4] !== 'env' || preview.grantVersion !== 'env') {
+        await tx.remove(key);
+        return [-4, ''];
+      }
+      const settingsRaw = await tx.hget(sixth, 'trainingProjects');
+      let libraryRevision = '';
+      if (settingsRaw) {
+        const settings = json(settingsRaw);
+        if (settings && typeof settings.revision === 'string') libraryRevision = settings.revision;
+      }
+      if (libraryRevision !== args[6] || preview.libraryRevision !== args[6]) {
+        await tx.remove(key);
+        return [-5, ''];
+      }
+      const currentRaw = await tx.hget(second, args[7]);
+      let currentRevision = '';
+      let current: Record<string, unknown> | null = null;
+      if (currentRaw) {
+        current = json(currentRaw);
+        if (current && typeof current.revision === 'string') currentRevision = current.revision;
+      }
+      if (currentRevision !== args[8] || preview.baseRevision !== args[8]) {
+        await tx.remove(key);
+        return [-6, currentRaw ?? ''];
+      }
+      const nextEntry: Record<string, unknown> = { ...(current ?? {}) };
+      nextEntry.text = preview.text ?? '';
+      nextEntry.revision = args[9];
+      nextEntry.training = preview.record;
+      const encoded = JSON.stringify(nextEntry);
+      await tx.hset(second, { [args[7]]: encoded });
+      await tx.hset(third, { [args[7]]: encoded });
+      await tx.remove(key);
+      return [1, encoded];
+    }
+    case 'cancel-minitool-preview': {
+      const previewRaw = await tx.get(key);
+      if (!previewRaw) return [-1, ''];
+      const preview = json(previewRaw);
+      if (preview.kind !== 'minitool-day' || preview.subject !== args[0] || preview.accountId !== args[1]) return [-1, ''];
+      if (Number(preview.expiresAt) <= Number(args[2])) {
+        await tx.remove(key);
+        return [-2, ''];
+      }
+      await tx.remove(key);
+      return [1, ''];
     }
   }
 }

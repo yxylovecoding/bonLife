@@ -24,7 +24,11 @@ export const STORAGE_SCRIPT_IDS = {
   'ef500d4710651811d9614a5d119851752921a384c58b2f1419ae9b73950307c9': 'reserve-make', // _outlookWrite.ts:125
   '5124013c1a67bc9e3c3192880260c6146dbe204d1abe591eba22fecce2f7e3fa': 'compare-set', // compareAndSet
   'ee777d2617f5ee956cad6e3207e68a18b46a3da6a7eaabe3126059476f700780': 'consume-bonfit-bind', // CONSUME_BONFIT_BIND
-  'c045622d128e3713509bf77a38eac9e576f00b6d4c1ab37e04b47cc0264a8f43': 'revoke-bonfit-bind', // REVOKE_BONFIT_BIND
+  '78be33d3b5604da58bcfd4b313e5567adbbaa889a2b93205034a55649ac8333d': 'revoke-bonfit-bind', // REVOKE_BONFIT_BIND
+  'eac5f28e7eae4d3858034247a72640fe53a44bc54d3bd0d2194d3fc27b7d531e': 'consume-site-bind', // CONSUME_SITE_BIND
+  '03ad4e4ef4245b8edcfc2c7c1eb94b59288c4fba43adc0bd803a4be1f27baeee': 'update-bonlife-preview', // UPDATE_BONLIFE_PREVIEW
+  'e838ef81df21b3fb56330bd0098714884b43433d8bdac23459287ea91c1f7f63': 'commit-minitool-day', // COMMIT_MINITOOL_DAY
+  '43afebbe6b0bac39e968829744bb543b914b7aa4a9b9bb7d0f1d9befb64b5e08': 'cancel-minitool-preview', // CANCEL_MINITOOL_PREVIEW
 } as const;
 export type StorageOperation = typeof STORAGE_SCRIPT_IDS[keyof typeof STORAGE_SCRIPT_IDS];
 export function storageOperation(script: string): StorageOperation {
