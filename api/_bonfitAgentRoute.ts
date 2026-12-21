@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authenticateBonfitAgent } from './_bonfitAgentAuth.js';
-import { canonicalWxUin, consumeBindCode, revokeSelfBinding } from './_bonfitBind.js';
+import { bindingSubject, canonicalWxUin, consumeBindCode, revokeSelfBinding } from './_bonfitBind.js';
 import { adoptBindCode, connectHosted, connectLogin, connectionStatus } from './_bonfitConnect.js';
 import { cancelBonfitPreview, commitBonfitDay, listBonfitLibrary, previewBonfitDay, previewBonfitGender, previewBonfitPlan, previewBonfitProject, previewBonfitRecord, queryBonfit, type BonfitProjectChange, type BonfitResult } from './_bonfitTraining.js';
 
@@ -143,17 +143,25 @@ function validChanges(value: unknown): value is BonfitProjectChange[] {
 }
 
 // 仅允许使用网页专用码首次绑定，不能替换现有绑定、创建游客或写运动记录。
-async function handleMiniTool(req: VercelRequest, res: VercelResponse, uin: string) {
+async function handleMiniTool(req: VercelRequest, res: VercelResponse, wxUin: string, scoped = false) {
   const body = jsonBody(req);
   if (!body) return res.status(400).json({ error: '请求格式无效' });
-  const fields = Object.keys(body).sort().join(',');
+  let uin = wxUin;
+  if (scoped) {
+    // appuin 已包含在微信服务签名正文内。只使用验签结果，不从查询参数或浏览器会话取身份。
+    if (typeof body.appuin !== 'string') return res.status(403).json({ error: '缺少小工具身份' });
+    const subject = bindingSubject(`mt:${body.appuin}:${wxUin}`);
+    if (!subject) return res.status(403).json({ error: '小工具身份无效' });
+    uin = subject;
+  }
+  const fields = Object.keys(body).filter(k => !scoped || k !== 'appuin').sort().join(',');
   try {
     if (fields === 'action' && body.action === 'connection-status') {
       const { connected } = await connectionStatus(uin);
       return res.status(200).json({ connected, canBind: !connected });
     }
     if (fields === 'action,code' && body.action === 'bind-minitool' && typeof body.code === 'string') {
-      const result = await consumeBindCode(uin, body.code, Date.now(), 'minitool');
+      const result = await consumeBindCode(uin, body.code, Date.now(), scoped ? 'approved-tool' : 'minitool');
       if (result === 'conflict') return res.status(409).json({ error: '当前微信已绑定，请刷新' });
       if (result !== 'bound') return res.status(400).json({ error: '请重新生成小工具绑定码' });
       return res.status(200).json({ bound: true });
@@ -183,6 +191,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const caller = await authenticateBonfitAgent(req);
   if (caller.status === 'unconfigured') return res.status(401).json({ error: '服务身份未配置' });
   if (caller.status !== 'ok') return res.status(401).json({ error: '服务身份无效' });
-  if (caller.readOnly) return handleMiniTool(req, res, caller.wxUin);
+  if (caller.readOnly) return handleMiniTool(req, res, caller.wxUin, caller.miniTool);
   return handleBonfitAgent(req, res, caller.wxUin);
 }

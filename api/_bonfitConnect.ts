@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { authenticateAccount, type BoundAccount } from './_auth.js';
-import { bindCodeAccount, canonicalWxUin, consumeBindCode, isBonAccountId, issueBindCode, revokeSelfBinding, wxBindKey, type WxBinding } from './_bonfitBind.js';
+import { bindCodeAccount, bindingSubject, canonicalWxUin, consumeBindCode, isBonAccountId, issueBindCode, revokeSelfBinding, wxBindKey, type WxBinding } from './_bonfitBind.js';
 import { kv } from './_storage.js';
 
 const USERNAME_PATTERN = /^[A-Za-z0-9._-]{3,32}$/;
@@ -41,7 +41,7 @@ async function bindAccount(wxUin: string, bonAccountId: string, label: string): 
 }
 
 export async function connectionStatus(wxUin: string): Promise<{ connected: false } | { connected: true; account: string }> {
-  const uin = canonicalWxUin(wxUin);
+  const uin = bindingSubject(wxUin);
   if (!uin) return { connected: false };
   const binding = await activeBinding(uin);
   if (!binding) return { connected: false };

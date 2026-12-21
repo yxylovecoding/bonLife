@@ -81,8 +81,19 @@ export function canonicalWxUin(value: string): string | null {
   return uin.toString();
 }
 
-// 小工具码与小助理码分开存放，目标微信由服务端确定，不能通过表单传入。
+// 仅用于已验证的小工具请求或账号端撤销。普通登录和小助理仍只接受数字微信号。
+export function bindingSubject(value: string): string | null {
+  const parts = /^mt:([1-9]\d{0,9}):([1-9]\d{0,19})$/.exec(value);
+  if (!parts) return canonicalWxUin(value);
+  return Number(parts[1]) <= 0xffffffff && canonicalWxUin(parts[2]) ? value : null;
+}
+
+// 单人旧码、通用小工具码和小助理码分别存放。通用码只在第一次兑换时绑定到已验证的工具和微信。
+
 export function bindCodeKey(code: string, miniToolUin?: string) {
+  if (miniToolUin === 'approved-tool') {
+    return 'auth:mt-bind-code:v2:' + createHash('sha256').update(code).digest('hex');
+  }
   if (miniToolUin !== undefined) {
     if (!canonicalWxUin(miniToolUin)) throw new Error('目标微信无效');
     return 'auth:mt-bind-code:v1:' + createHash('sha256').update(miniToolUin + ':' + code).digest('hex');
@@ -130,10 +141,11 @@ export async function bindCodeAccount(code: string, now = Date.now()): Promise<s
   return (await readCode(code, now))?.bonAccountId ?? null;
 }
 
-export async function consumeBindCode(wxUin: string, code: string, now = Date.now(), scope: 'agent' | 'minitool' = 'agent'): Promise<'bound' | 'invalid' | 'conflict'> {
-  const uin = canonicalWxUin(wxUin);
-  if (!uin) return 'invalid';
-  const miniToolUin = scope === 'minitool' ? uin : undefined;
+export async function consumeBindCode(wxUin: string, code: string, now = Date.now(), scope: 'agent' | 'minitool' | 'approved-tool' = 'agent'): Promise<'bound' | 'invalid' | 'conflict'> {
+  const scoped = scope === 'approved-tool';
+  const uin = scoped ? bindingSubject(wxUin) : canonicalWxUin(wxUin);
+  if (!uin || (scoped && !uin.startsWith('mt:'))) return 'invalid';
+  const miniToolUin = scoped ? 'approved-tool' : scope === 'minitool' ? uin : undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
     const record = await readCode(code, now, miniToolUin);
     if (!record) return 'invalid';
@@ -156,7 +168,7 @@ export async function consumeBindCode(wxUin: string, code: string, now = Date.no
 }
 
 async function revoke(wxUin: string, mode: 'self' | 'account', accountId: string, bindingId: string, revokedAt: string) {
-  const uin = canonicalWxUin(wxUin);
+  const uin = mode === 'account' ? bindingSubject(wxUin) : canonicalWxUin(wxUin);
   if (!uin) return 0;
   return resultCode(await kv.eval(REVOKE_BONFIT_BIND, [wxBindKey(uin)], [mode, accountId, bindingId, revokedAt]));
 }

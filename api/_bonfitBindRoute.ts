@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { miniToolSecret } from './_bonfitAgentAuth.js';
 import { readSession, sameOrigin } from './_auth.js';
 import { canonicalWxUin, issueBindCode, listBindings, revokeAccountBinding } from './_bonfitBind.js';
 
@@ -37,6 +38,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!body || typeof body.action !== 'string') return res.status(400).json({ error: '请求格式无效' });
     const fields = Object.keys(body).sort();
     if (body.action === 'issue-minitool' && fields.length === 1) {
+      if (miniToolSecret()) {
+        return res.status(200).json(await issueBindCode(accountId, Date.now(), 'approved-tool'));
+      }
       const target = canonicalWxUin(process.env.BONFIT_READONLY_WX_UIN?.trim() ?? '');
       if (!target || !/^bfro1_[a-f0-9]{64}$/.test(process.env.BONFIT_READONLY_SECRET?.trim() ?? '')) {
         return res.status(503).json({ error: '微信小工具暂时无法连接' });

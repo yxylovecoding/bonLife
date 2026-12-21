@@ -92,6 +92,7 @@ beforeEach(async () => {
   vi.stubEnv('BONFIT_AGENT_IDENTITY_SECRET', '');
   vi.stubEnv('BONFIT_READONLY_SECRET', '');
   vi.stubEnv('BONFIT_READONLY_WX_UIN', '');
+  vi.stubEnv('BONFIT_MINITOOL_SECRET', '');
   vi.stubEnv('RENDER', '');
 });
 
@@ -289,6 +290,56 @@ describe('BonFit 运动记录', () => {
     }
     return { readEntry, entriesKey, mirror: LIFE_TRAINING_ENTRIES_KEY, runAccountRequest, authorizeAccountScope, kv };
   }
+
+  it('授权按微信和工具隔离，不能继承另一个工具或小助理的权限', async () => {
+    const api = await load();
+    const { signBonfitIdentity } = await import('./_bonfitAgentAuth.js');
+    const key = 'bfmt1_' + randomBytes(32).toString('hex');
+    vi.stubEnv('BONFIT_MINITOOL_SECRET', key);
+    const a = await seed(api.kv);
+    const b = await seed(api.kv, account('another-user'));
+    const issue = async (cookie: string) => {
+      const issued = await call(api.bind, request('POST', { action: 'issue-minitool' }, { cookie }));
+      expect(issued.status).toBe(200);
+      return (issued.body as { code: string }).code;
+    };
+    const send = (uin: string, appuin: string, action = 'connection-status', extra = {}, change = {}) => {
+      const body = { action, appuin, ...extra };
+      const signature = signBonfitIdentity(key, uin, body, Math.floor(Date.now() / 1000))!;
+      return call(api.agent, request('POST', { ...body, ...change }, { 'x-bonfit-identity': signature }));
+    };
+    const code = await issue(a.cookie);
+    expect(await api.consumeBindCode(uinA, code)).toBe('invalid');
+    expect(await api.consumeBindCode(uinA, code, Date.now(), 'minitool')).toBe('invalid');
+    expect((await send(uinA, '201', 'bind-minitool', { code }, { appuin: '202' })).status).toBe(401);
+    expect((await send(uinA, '0')).status).toBe(403);
+    const range = { start_date: '2026-12-01', end_date: '2026-12-31' };
+    const read = (user: string, tool: string) => send(user, tool, 'query-bonfit', range);
+    const library = (user: string, tool: string) => send(user, tool, 'list-bonfit-library');
+    expect((await read(uinA, '201')).status).toBe(403);
+    expect((await library(uinA, '201')).status).toBe(403);
+    expect(await api.kv.get('auth:wx-guest:v1:mt:201:' + uinA)).toBeNull();
+    expect((await send(uinA, '201', 'bind-minitool', { code })).status).toBe(200);
+    expect((await send(uinB, '201', 'bind-minitool', { code })).status).toBe(400);
+    expect((await send(uinA, '201')).body).toEqual({ connected: true, canBind: false });
+    expect(await api.kv.get(api.wxBindKey(uinA))).toBeNull();
+    await writeTraining(a.user.accountId);
+    expect((await read(uinA, '201')).body).toMatchObject({ count: 1 });
+    expect((await library(uinA, '201')).status).toBe(200);
+    expect((await read(uinA, '202')).status).toBe(403);
+    expect((await read(uinB, '201')).status).toBe(403);
+    expect((await send(uinB, '201', 'bind-minitool', { code: await issue(b.cookie) })).status).toBe(200);
+    expect((await read(uinB, '201')).body).toMatchObject({ count: 0 });
+    expect((await send(uinA, '202', 'bind-minitool', { code: await issue(a.cookie) })).status).toBe(200);
+    expect((await read(uinA, '202')).body).toMatchObject({ count: 1 });
+    expect((await send(uinA, '201', 'commit-bonfit-day')).status).toBe(403);
+    const first = await api.kv.get<{ bindingId: string }>(api.wxBindKey('mt:201:' + uinA));
+    expect(await api.revokeAccountBinding(a.user.accountId, first!.bindingId)).toBe('revoked');
+    expect((await read(uinA, '201')).status).toBe(403);
+    expect((await library(uinA, '201')).status).toBe(403);
+    expect((await read(uinA, '202')).status).toBe(200);
+    expect((await read(uinB, '201')).status).toBe(200);
+  });
 
   it('小工具码限指定微信、用途和有效期，只绑定一次且不允许覆盖', async () => {
     const api = await load();

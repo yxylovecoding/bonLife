@@ -13,7 +13,7 @@ export function bindCodeMinutes(expiresAt: string, now = Date.now()): number {
 export function bindCodeStatus(code: string, expiresAt: string, now = Date.now()): string {
   const minutes = bindCodeMinutes(expiresAt, now);
   const timing = minutes > 0 ? `${minutes} 分钟内有效，只能使用一次` : '绑定码已过期，请重新生成';
-  return `${timing}。打开微信里的 BonFit 小工具，点「连接账号」，粘贴 ${code} 后确认绑定。请勿把码发到聊天里。`;
+  return `${timing}。打开你要授权的微信小工具，点「连接账号」，粘贴 ${code} 后确认绑定。请勿把码发到聊天里。`;
 }
 
 export async function requestBindCode(fetchImpl: typeof accountFetch = accountFetch): Promise<{ code: string; expiresAt: string }> {
@@ -63,7 +63,7 @@ export default function LifeAssistantBind() {
     <button type="button" disabled={busy} onClick={() => void issue()}>{busy ? '生成中…' : issued ? '重新生成绑定码' : '生成绑定码'}</button>
     {issued && codeAt >= 0
       ? <p role="status">{status.slice(0, codeAt)}<code>{issued.code}</code>{status.slice(codeAt + issued.code.length)}</p>
-      : <p>生成 10 分钟内有效的一次性绑定码，在微信 BonFit 小工具里使用。运动记录仅供查看。</p>}
+      : <p>生成 10 分钟内有效的一次性绑定码，只粘贴到你信任、已接入 BonFit 的微信小工具。每个小工具单独授权，只能查看运动记录。</p>}
     {issued && <button type="button" disabled={busy} onClick={() => void copyCode()}>{copyLabel}</button>}
     {error && <p role="alert" className="life-error">{error}</p>}
   </section>;

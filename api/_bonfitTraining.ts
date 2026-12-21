@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { kv as accountKv } from './_accountKv.js';
 import { authorizeAccountScope, runAccountRequest } from './_accountScope.js';
 import { entriesKey, LIFE_SETTINGS_KEY, LIFE_TRAINING_ENTRIES_KEY, SAVE_LIFE_ENTRY } from './_bonLife.js';
-import { canonicalWxUin, isBonAccountId, wxBindKey, type WxBinding } from './_bonfitBind.js';
+import { bindingSubject, canonicalWxUin, isBonAccountId, wxBindKey, type WxBinding } from './_bonfitBind.js';
 import { ensureGuestAccount } from './_bonfitConnect.js';
 import { kv as rawKv } from './_storage.js';
 import { readTrainingCompletions, readTrainingProjectSources, readTrainingProjectSourcesWithCompletions } from './_lifeTraining.js';
@@ -80,7 +80,7 @@ function previewKey(id: string) {
 }
 
 async function withBinding<T>(wxUin: string, work: (uin: string) => Promise<T>, existingOnly = false): Promise<T | BonfitResult> {
-  const uin = canonicalWxUin(wxUin);
+  const uin = existingOnly ? bindingSubject(wxUin) : canonicalWxUin(wxUin);
   if (!uin) return invalid('微信身份无效');
   let binding = await rawKv.get<WxBinding>(wxBindKey(uin));
   if (!binding || binding.status !== 'active' || !isBonAccountId(binding.bonAccountId)) {

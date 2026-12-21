@@ -7,7 +7,7 @@ export interface BonfitAgentCaller {
 }
 
 export type BonfitAgentAuth =
-  | { status: 'ok'; wxUin: string; readOnly?: true }
+  | { status: 'ok'; wxUin: string; readOnly?: true; miniTool?: true }
   | { status: 'unconfigured' }
   | { status: 'rejected' };
 
@@ -107,6 +107,12 @@ function verifyToken(secret: string, token: string, body: Buffer, nowSeconds: nu
   return uin === record.u ? uin : null;
 }
 
+// 仅微信 OpenAPI 持有通用小工具签名密钥，禁止复用个人读密钥或小助理的写密钥。
+export function miniToolSecret() {
+  const value = process.env.BONFIT_MINITOOL_SECRET?.trim() ?? '';
+  return /^bfmt1_[a-f0-9]{64}$/.test(value) && value !== identitySecret() ? value : '';
+}
+
 // wx_uin 只来自验票后签下的服务身份。请求体、查询参数和 Cookie 不参与。
 export async function authenticateBonfitAgent(req: VercelRequest, nowSeconds = Math.floor(Date.now() / 1000)): Promise<BonfitAgentAuth> {
   const secret = identitySecret();
@@ -114,10 +120,14 @@ export async function authenticateBonfitAgent(req: VercelRequest, nowSeconds = M
   const readerUin = canonicalWxUin(process.env.BONFIT_READONLY_WX_UIN?.trim() ?? '');
   const scoped = readerUin && /^bfro1_[a-f0-9]{64}$/.test(reader);
   if (secret && (secret === reader || secret.startsWith('bfro1_'))) return { status: 'unconfigured' };
-  if (!secret && !scoped) return { status: 'unconfigured' };
+  const tool = miniToolSecret();
+  if (secret.startsWith('bfmt1_')) return { status: 'unconfigured' };
+  if (!secret && !scoped && !tool) return { status: 'unconfigured' };
   const bytes = bodyBytes(req.body);
   const token = headerValue(req.headers[HEADER]);
   if (!bytes || !token) return { status: 'rejected' };
+  const toolUin = tool && verifyToken(tool, token, bytes, nowSeconds);
+  if (toolUin) return { status: 'ok', wxUin: toolUin, readOnly: true, miniTool: true };
   const wxUin = secret && verifyToken(secret, token, bytes, nowSeconds);
   if (wxUin) return { status: 'ok', wxUin };
   if (scoped && readerUin && verifyToken(reader, token, bytes, nowSeconds) === readerUin) {
