@@ -505,7 +505,7 @@ describe('城市待办日期', () => {
   const swimmingPrep = () => task('prep', { title: '下班准备游泳', priority: 5, tags: ['北京', '居', '洗头', 'routine', 'hidden'],
     isAllDay: false, startDate: `${day}T21:00:00+0800`, dueDate: `${day}T21:15:00+0800`,
     repeatFlag: 'RRULE:FREQ=DAILY;INTERVAL=2', repeatFrom: '0', reminders: ['TRIGGER:PT0S'] });
-  const washing = () => task('wash', { title: '洗头', priority: 5, tags: ['hidden'],
+  const washing = () => task('wash', { title: '洗头', priority: 5, tags: ['hidden', '洗头'],
     dueDate: '2026-11-04T22:00:00+0800', repeatFlag: 'RRULE:FREQ=DAILY;INTERVAL=2' });
   it.each(['hourly', 'full'] as const)('%s 游泳标签约束最终地点提案，跳过经期周五和异地周一，反复执行不拉回', async scope => {
     m.data.set('calendar-tags', { tagMap: { [day]: 'home', '2026-11-06': 'school', '2026-11-09': 'home', '2026-11-13': 'school' } });
@@ -545,7 +545,9 @@ describe('城市待办日期', () => {
     expect(m.tasks.map(t => t.dueDate?.slice(0, 10))).toEqual([day, day, '2026-11-05']);
   });
   it.each(['full', 'hourly'] as const)('%s 游泳准备同时符合北京、居、洗头周期，跨年且重复运行不拉回', async scope => {
-    const original = swimmingPrep(); m.tasks = [structuredClone(original), washing()];
+    const original = swimmingPrep();
+    const untagged = task('other-wash', { title: '洗头', priority: 5, tags: ['当天'], dueDate: `${day}T22:00:00+0800` });
+    m.tasks = [structuredClone(original), washing(), untagged];
     const result = await runRuleReplan({ scope });
     expect(status(result, 'scene-date').status).toBe('success');
     expect(m.tasks[0]).toEqual({ ...original, startDate: `${arrival}T21:00:00+0800`, dueDate: `${arrival}T21:15:00+0800` });

@@ -89,7 +89,7 @@ describe('喷雾错日约束', () => {
   });
   it('显式跟随洗头日期的喷雾先跟随，再错日，不被后面的跟随步骤改回同日', async () => {
     const stored = new Map([task('mite', { tags: ['居', '洗头'] }), task('fragrance', { tags: ['居', '洗头'] }),
-      task('hair', { title: '洗头', tags: [], startDate: '2026-10-06T00:00:00+0800', dueDate: '2026-10-06T00:00:00+0800' })].map(task => [task.id, task]));
+      task('hair', { title: '洗头', tags: ['洗头'], startDate: '2026-10-06T00:00:00+0800', dueDate: '2026-10-06T00:00:00+0800' })].map(task => [task.id, task]));
     const api = { listProjects: async () => [], filterTasks: async () => [...stored.values()],
       getProjectData: async () => ({ tasks: [...stored.values()] }), listCompletedTasks: async () => [],
       updateTask: vi.fn(async (id, payload) => { const next = { ...stored.get(id)!, ...payload }; stored.set(id, next); return next; }),

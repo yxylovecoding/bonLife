@@ -130,8 +130,9 @@ describe('TickTick 训练来源', () => {
   it('同步洗头日期和完成时间重复作为单独来源，不混入训练项目或丢失已洗头日期', async () => {
     const original = fetch;
     vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
-      if (url.endsWith('/play/data')) return new Response(JSON.stringify({ tasks: [task(), task({ id: 'wash', title: '洗头', repeatFlag: 'FREQ=DAILY;INTERVAL=2', repeatFrom: '1' })] }));
-      if (url.endsWith('/task/completed')) return new Response(JSON.stringify([task({ title: '洗头', status: 2, completedTime: '2026-10-03T17:00:00Z' })]));
+      if (url.endsWith('/play/data')) return new Response(JSON.stringify({ tasks: [task(), task({ id: 'wash', title: '洗头', tags: ['洗头'], repeatFlag: 'FREQ=DAILY;INTERVAL=2', repeatFrom: '1' })] }));
+      if (url.endsWith('/task/completed')) return new Response(JSON.stringify([task({ title: '洗头', tags: ['洗头'], status: 2, completedTime: '2026-10-03T17:00:00Z' }),
+        task({ id: 'untagged-wash', title: '洗头', tags: ['当天'], status: 2, completedTime: '2026-10-04T17:00:00Z' })]));
       return original(url, options);
     }));
     const result = await syncTrainingSource(2026, { lockHeld: true });

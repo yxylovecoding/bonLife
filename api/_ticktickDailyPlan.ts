@@ -173,7 +173,7 @@ export function planTickTickDay(options: {
     || isAlwaysTodayTask(task)
     || Boolean(options.movableTaskIds && !options.movableTaskIds.has(task.id))
     || !ordinary(task) || task.isAllDay === false || routineRecurrence(task.repeatFlag) === 'unknown'
-    || precedes('hair-follow', 'daily-plan') && (tags(task).includes('洗头') || task.title.normalize('NFKC').trim() === '洗头');
+    || precedes('hair-follow', 'daily-plan') && tags(task).includes('洗头');
   const candidates: Candidate[] = [];
   for (const task of open) {
     const members = [task];

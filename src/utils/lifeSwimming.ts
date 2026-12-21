@@ -12,6 +12,10 @@ export interface HairWashSchedule {
 
 export const isHairWashTitle = (title: string) => title.normalize('NFKC').trim() === '洗头';
 
+export function isHairWashSource(task: { title: string; tags?: string[] | null }): boolean {
+  return isHairWashTitle(task.title) && (task.tags ?? []).some(isHairWashTitle);
+}
+
 // TickTick's current pending occurrence is authoritative, including when a
 // completion-based recurrence or a manual edit has moved its starting date.
 export function hairWashDates(schedule: HairWashSchedule | null | undefined, from: string, through: string) {

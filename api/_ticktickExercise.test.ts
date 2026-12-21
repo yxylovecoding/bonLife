@@ -166,7 +166,7 @@ describe('与网页共用实际完成轮换', () => {
     const current = source();
     const calendarState = { tagMap: Object.fromEntries(Array.from({ length: 90 }, (_, i) => [new Date(Date.UTC(2026, 9, 5 + i)).toISOString().slice(0, 10), 'school'])) };  training.mockResolvedValue(current);
     const raw = current.tasks.map((task, i) => workout({ id: String(i), title: task.title, tags: ['居', '洗头'] }));
-    const fake = fakeApi(...raw, workout({ id: 'wash', title: '洗头', tags: [], repeatFlag: '', startDate: '2026-10-09T01:00:00.000+0000', dueDate: '2026-10-09T01:00:00.000+0000' }));
+    const fake = fakeApi(...raw, workout({ id: 'wash', title: '洗头', tags: ['洗头'], repeatFlag: '', startDate: '2026-10-09T01:00:00.000+0000', dueDate: '2026-10-09T01:00:00.000+0000' }));
     const result = await syncExerciseSchedule(fake.api, { rolling: true, connectionId: 'account', ...options('2026-10-05T05:00:00'), calendarState });
     expect(fake.stored.get('0')?.dueDate?.slice(0, 10)).toBe('2026-10-05');
     expect(fake.stored.get('1')?.dueDate?.slice(0, 10)).toBe('2026-10-06');
@@ -255,7 +255,7 @@ describe('与网页共用实际完成轮换', () => {
     training.mockResolvedValue(current);
     const raw = current.tasks.map((task, index) => workout({ id: index === 3 ? 'swim' : String(index), title: task.title,
       startDate: '2026-10-05T01:00:00.000+0000', dueDate: '2026-10-05T01:00:00.000+0000', tags: ['洗头'] }));
-    const wash = workout({ id: 'wash', title: '洗头', tags: [], startDate: '2026-10-05', dueDate: '2026-10-05', repeatFlag: 'FREQ=DAILY;INTERVAL=2' });
+    const wash = workout({ id: 'wash', title: '洗头', tags: ['洗头'], startDate: '2026-10-05', dueDate: '2026-10-05', repeatFlag: 'FREQ=DAILY;INTERVAL=2' });
     const fake = fakeApi(...raw, wash);
     const result = await syncExerciseSchedule(fake.api, { rolling: true, connectionId: 'account', ...options('2026-10-05T05:00:00') });
     expect([...result.fixedDates].filter(([id]) => id !== 'swim').every(([, date]) => date > '2026-10-05')).toBe(true);
@@ -338,7 +338,7 @@ describe('夜间运动收尾', () => {
   });
   it('后续场景或洗头跟随不能把跳过的游泳拉回原日', async () => {
     const swim = workout({ title: '游泳-运动💪🏻是生活的第一个锚点🪝', tags: ['居', '洗头'], repeatFlag: 'RRULE:FREQ=DAILY;INTERVAL=2' });
-    const wash = workout({ id: 'wash', title: '洗头', tags: [], repeatFlag: 'FREQ=DAILY;INTERVAL=2' });
+    const wash = workout({ id: 'wash', title: '洗头', tags: ['洗头'], repeatFlag: 'FREQ=DAILY;INTERVAL=2' });
     const fake = fakeApi(swim, wash);
     const calendarState = { tagMap: { '2026-10-04': 'school', '2026-10-05': 'school', '2026-10-06': 'school' } };
     const result = await syncExerciseSchedule(fake.api, { connectionId: 'account', now: now('2026-10-04T22:00:00'), calendarState });

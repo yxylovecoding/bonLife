@@ -306,7 +306,7 @@ function addWishPreparationTemplate(api: FakeTickTickApi) {
 const futureWish = { id: 'wish-tokyo', name: '东京', isActive: true, deadline: '2027-09-30', linkedTripStartDate: null };
 
 describe('洗头标签日期跟随', () => {
-  const source: TickTickTask = { id: 'wash', projectId: 'play', title: '洗头', status: 0,
+  const source: TickTickTask = { id: 'wash', projectId: 'play', title: '洗头', status: 0, tags: ['洗头'],
     startDate: '2026-09-08T09:00:00+0800', dueDate: '2026-09-08T09:00:00+0800', timeZone: 'Asia/Shanghai' };
   const follower: TickTickTask = { id: 'follow', projectId: 'life', title: '更换枕套', status: 0,
     tags: ['洗头'], dueDate: '2026-09-01T21:00:00+0800', timeZone: 'Asia/Shanghai', isAllDay: false };
@@ -322,11 +322,12 @@ describe('洗头标签日期跟随', () => {
     const other = { ...follower, id: 'other', tags: ['洗头用品'] };
     const child = { ...follower, id: 'child', parentId: follower.id, tags: [] };
     const done = { ...follower, id: 'done', status: 2, completedTime: '2026-09-01T12:00:00Z' };
-    const api = setup(follower, source, other, child, done);
+    const untagged = { ...source, id: 'untagged', tags: ['当天'], dueDate: '2026-09-07T00:00:00+0800' };
+    const api = setup(follower, untagged, source, other, child, done);
     expect(await sync(api)).toMatchObject({ updatedRoutineTasks: 1 });
     expect(api.tasks.get(follower.id)).toMatchObject({ ...follower, dueDate: '2026-09-08T21:00:00+0800' });
     expect(api.tasks.get(source.id)).toEqual(source);
-    for (const unchanged of [other, child, done]) expect(api.tasks.get(unchanged.id)).toEqual(unchanged);
+    for (const unchanged of [other, child, done, untagged]) expect(api.tasks.get(unchanged.id)).toEqual(unchanged);
     expect(await sync(api)).toMatchObject({ updatedRoutineTasks: 0 });
     expect(api.updateCalls).toBe(1);
   });
@@ -340,7 +341,7 @@ describe('洗头标签日期跟随', () => {
   });
 
   it('以来源本轮场景排期后的日期为准，无论来源在列表中的先后顺序', async () => {
-    const api = setup({ ...follower, tags: ['洗头', '寄'] }, { ...source, tags: ['居'],
+    const api = setup({ ...follower, tags: ['洗头', '寄'] }, { ...source, tags: ['居', '洗头'],
       startDate: '2026-09-01T09:00:00+0800', dueDate: '2026-09-01T09:00:00+0800' });
     const options = { api, calendarState: { tagMap: { '2026-09-05': 'school', '2026-09-09': 'home' } }, today: '2026-09-04' };
     expect(await syncTickTickRoutines(options)).toMatchObject({ updatedRoutineTasks: 2 });
@@ -361,7 +362,7 @@ describe('洗头标签日期跟随', () => {
     });
 
   it('来源的长周期保持原下一次日期，完成后跟随新生成的未完成来源', async () => {
-    const recurringSource = { ...source, tags: ['居'], repeatFlag: 'RRULE:FREQ=DAILY;INTERVAL=3' };
+    const recurringSource = { ...source, tags: ['居', '洗头'], repeatFlag: 'RRULE:FREQ=DAILY;INTERVAL=3' };
     const api = setup(recurringSource, follower);
     const options = { api, calendarState: { tagMap: { '2026-09-04': 'school' } }, today: '2026-09-04' };
     await syncTickTickRoutines(options);

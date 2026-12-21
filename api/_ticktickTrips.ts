@@ -1,5 +1,6 @@
 import { bonCalTrips } from '../src/boncal/trips.js';
 import { cleanTravelTitle } from '../src/boncal/events.js';
+import { isHairWashSource, isHairWashTitle } from '../src/utils/lifeSwimming.js';
 import { dateTimeFormatter } from './_dateTimeFormat.js';
 import { canAdvanceEyeDrop, eyeDropShanghaiDay, isEyeDrops } from './_ticktickEyeDrops.js';
 import { currentRule, precedes, ruleEnabled } from './_rulePolicy.js';
@@ -1012,12 +1013,8 @@ export async function syncTickTickAlwaysToday(api: TickTickApi, options: {
   return { matched, updated };
 }
 
-function isHairWashAnchor(task: TickTickTask): boolean {
-  return task.title.normalize('NFKC').trim() === '洗头';
-}
-
 export function followsHairWash(task: TickTickTask): boolean {
-  return !isHairWashAnchor(task) && (task.tags ?? []).some((tag) => tag.normalize('NFKC').trim() === '洗头');
+  return !isHairWashTitle(task.title) && (task.tags ?? []).some(isHairWashTitle);
 }
 
 export async function syncTickTickRoutines(options: {
@@ -1039,7 +1036,7 @@ export async function syncTickTickRoutines(options: {
   const tasksById = new Map(allTasks.map((task) => [task.id, task]));
   const pendingTasks = allTasks.filter((task) => (task.status ?? 0) === 0);
   const hairWashFollowers = pendingTasks.filter(task => followsHairWash(task) && !isAlwaysTodayTask(task) && !isEyeDrops(task));
-  const hairWashAnchors = pendingTasks.filter(isHairWashAnchor);
+  const hairWashAnchors = pendingTasks.filter(task => isHairWashSource(task) && !task.completedTime);
   if (hairWashFollowers.length > 0 && hairWashAnchors.length > 1) {
     throw new Error(`找到 ${hairWashAnchors.length} 个未完成的“洗头”待办，请保留一个同名待办作为日期来源`);
   }

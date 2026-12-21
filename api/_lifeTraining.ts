@@ -7,7 +7,7 @@ import { isCalendarDate } from '../src/utils/outlookCalendar.js';
 import { DEFAULT_TRAINING_SETTINGS, isTrainingTitle, swimmingTrainingDates, trainingName, trainingProjectKey, trainingLibrary, type TrainingCompletion, type TrainingPlan, type TrainingSettings, type TrainingSource, type TrainingTask } from '../src/utils/lifeTraining.js';
 import { DEFAULT_CYCLE, type CycleSettings, type LifeEntries, type LifeYear } from '../src/utils/bonLife.js';
 import { readHairWashSchedule, syncSwimmingSchedule } from './_lifeSwimming.js';
-import { isHairWashTitle, type HairWashSchedule } from '../src/utils/lifeSwimming.js';
+import { isHairWashSource, type HairWashSchedule } from '../src/utils/lifeSwimming.js';
 import { entriesKey, LIFE_CONNECTION_KEY, LIFE_SETTINGS_KEY, LIFE_TRAINING_ENTRIES_KEY, readPeriodWindow, type LifeConnection } from './_bonLife.js';
 import { collectCompleted, shanghaiDay } from './_lifeDone.js';
 import { DAILY_PLAN_KEY, type DailyPlanState } from './_ticktickDailyPlan.js';
@@ -198,12 +198,12 @@ export async function syncTrainingSource(year: number, options: {
     const now = new Date();
     const through = Math.max(previous?.completions ? Date.parse(previous.syncedAt) || 0 : 0, history?.historyThrough ? Date.parse(history.historyThrough) || 0 : 0);
     const from = Math.max(now.getTime() - 60 * 86_400_000, through - 86_400_000);
-    const historyProjects = [...new Set([...tasks, ...pending.filter(task => isHairWashTitle(task.title))].map(task => task.projectId))];
+    const historyProjects = [...new Set([...tasks, ...pending.filter(isHairWashSource)].map(task => task.projectId))];
     const rows = !options.confirmed && historyProjects.length ? await collectCompleted(api, historyProjects, from, now.getTime(), Date.now() + 25_000) : [];
     const completions = [...new Map([...(previous?.completions ?? []), ...trainingCompletions([...(history?.history ?? []), ...rows], shanghaiDay(now))]
       .map((completion) => [`${completion.project}:${completion.date}`, completion])).values()];
     const completedDates = [...new Set([...(previous?.hairWash?.completedDates ?? []), ...[...(history?.history ?? []), ...rows]
-      .filter(task => isHairWashTitle(task.title) && (task.status ?? 2) === 2 && task.completedTime
+      .filter(task => isHairWashSource(task) && (task.status ?? 2) === 2 && task.completedTime
         && Number.isFinite(Date.parse(task.completedTime)) && shanghaiDay(new Date(task.completedTime)) <= shanghaiDay(now))
       .map(task => shanghaiDay(new Date(task.completedTime!)))])].sort();
     const snapshot: TrainingSnapshot = { tasks, completions, hairWash: hairWash ? { ...hairWash, completedDates } : completedDates.length ? { completedDates } : null,

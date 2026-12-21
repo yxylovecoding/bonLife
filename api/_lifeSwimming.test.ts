@@ -62,7 +62,7 @@ describe('经期游泳顺延', () => {
     expect(swimmingTarget({ ...prep, tags: ['游泳', 'always-today'] }, today, cycle, [])).toBe('2026-10-12');
   });
   it('游泳及洗头标签准备项只排非经期洗头日，不移到经期结束的非洗头日', async () => {
-    const wash = task({ id: 'wash', title: ' 洗头 ', startDate: '2026-10-05T14:10:00.000+0000', dueDate: '2026-10-05T14:10:00.000+0000',
+    const wash = task({ id: 'wash', title: ' 洗头 ', tags: ['洗头'], startDate: '2026-10-05T14:10:00.000+0000', dueDate: '2026-10-05T14:10:00.000+0000',
       repeatFlag: 'FREQ=DAILY;INTERVAL=2', repeatFrom: '1' });
     const swim = task({ title: '游泳-运动💪🏻是生活的第一个锚点🪝', startDate: '2026-10-19T13:30:00.000+0000', dueDate: '2026-10-19T13:30:00.000+0000',
       repeatFlag: 'FREQ=DAILY;INTERVAL=2', repeatFrom: '0', tags: ['居', '洗头'] });
@@ -78,7 +78,7 @@ describe('经期游泳顺延', () => {
   });
   it('即便没有经期也对齐洗头，写入前尊重刚修改的洗头日期', async () => {
     const swim = task({ title: '游泳', repeatFrom: '0' });
-    const wash = task({ id: 'wash', title: '洗头', startDate: '2026-10-08', dueDate: '2026-10-08', repeatFlag: 'FREQ=DAILY;INTERVAL=2' });
+    const wash = task({ id: 'wash', title: '洗头', tags: ['洗头'], startDate: '2026-10-08', dueDate: '2026-10-08', repeatFlag: 'FREQ=DAILY;INTERVAL=2' });
     const latestWash = { ...wash, startDate: '2026-10-09', dueDate: '2026-10-09' };
     const { api, state } = apiFor([swim, latestWash]);
     expect(await postponeSwimmingTasks(api, [swim, wash], today, DEFAULT_CYCLE, [])).toBe(1);
@@ -86,8 +86,10 @@ describe('经期游泳顺延', () => {
     expect(swimmingTarget(swim, today, DEFAULT_CYCLE, [], null)).toBeNull();
   });
   it('精确识别洗头来源，排除完成项与准备项，重复来源不能静默选一个', () => {
-    const wash = task({ title: '洗头', repeatFrom: '1', repeatFlag: 'FREQ=DAILY;INTERVAL=2' });
-    expect(readHairWashSchedule([wash, task({ title: '准备洗头' }), task({ title: '洗头', status: 2 })]))
+    const wash = task({ title: '洗头', tags: [' 洗头 '], repeatFrom: '1', repeatFlag: 'FREQ=DAILY;INTERVAL=2' });
+    const untagged = task({ id: 'untagged', title: '洗头', tags: ['当天'] });
+    expect(readHairWashSchedule([untagged])).toBeNull();
+    expect(readHairWashSchedule([untagged, wash, task({ title: '准备洗头', tags: ['洗头'] }), { ...wash, status: 2 }]))
       .toEqual({ scheduledDate: '2026-10-07', repeatFrom: '1', repeatFlag: wash.repeatFlag });
     expect(() => readHairWashSchedule([wash, { ...wash, id: 'duplicate' }])).toThrow('多个洗头');
     expect(() => readHairWashSchedule([{ ...wash, repeatFlag: 'FREQ=HOURLY' }])).toThrow('暂不支持');

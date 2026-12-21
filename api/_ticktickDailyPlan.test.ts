@@ -86,7 +86,7 @@ describe('每日待办动态安排', () => {
     const p = run([task('folder', { tags: ['routine'] }), task('child', { parentId: 'folder' }),
       task('template'), task('stage', { parentId: 'template' }), task('leaf', { parentId: 'stage' }),
       task('ignored', { tags: ['不关我事'] }), task('timed', { isAllDay: false }),
-      task('wash', { title: '洗头' }), task('follow', { tags: ['洗头'] }),
+      task('wash', { title: '洗头', tags: ['洗头'] }), task('follow', { tags: ['洗头'] }),
       task('unknown', { repeatFlag: 'LUNAR:FREQ=YEARLY' })], { excludedTaskIds: new Set(['template']), budgetMinutes: 240 });
     expect([...p.dates.keys()]).toEqual(['child']);
   });

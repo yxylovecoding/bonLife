@@ -2,7 +2,7 @@ import { kv } from './_accountKv.js';
 import { DEFAULT_CYCLE, type CycleSettings } from '../src/utils/bonLife.js';
 import { afterMenstrualPeriod, cycleDay } from '../src/utils/lifeCycle.js';
 import { isCalendarDate } from '../src/utils/outlookCalendar.js';
-import { hairWashDates, isHairWashTitle, type HairWashSchedule } from '../src/utils/lifeSwimming.js';
+import { hairWashDates, isHairWashSource, isHairWashTitle, type HairWashSchedule } from '../src/utils/lifeSwimming.js';
 import { isTrainingTitle } from '../src/utils/lifeTraining.js';
 import { LIFE_CONNECTION_KEY, LIFE_SETTINGS_KEY, readPeriodDays, syncLifePeriods, type LifeConnection } from './_bonLife.js';
 import { fixedRepeatWeekdays, isAlwaysTodayTask, routineRecurrence, shiftTickTickDate, type TickTickApi, type TickTickTask } from './_ticktickTrips.js';
@@ -37,13 +37,17 @@ function pendingSwim(task: TickTickTask) {
 }
 
 export function readHairWashSchedule(tasks: TickTickTask[]): HairWashSchedule | null {
-  const anchors = tasks.filter(task => isHairWashTitle(task.title) && (task.status ?? 0) === 0 && !task.completedTime);
+  const anchors = tasks.filter(isPendingHairWashSource);
   if (anchors.length > 1) throw new Error('找到多个洗头待办，请保留一个日期来源');
   const task = anchors[0];
   if (!task) return null;
   if (routineRecurrence(task.repeatFlag) === 'unknown') throw new Error('洗头重复规则暂不支持');
   return { scheduledDate: swimmingTaskDate(task.startDate || task.dueDate, task.timeZone) ?? undefined,
     repeatFlag: task.repeatFlag, repeatFrom: task.repeatFrom };
+}
+
+function isPendingHairWashSource(task: TickTickTask) {
+  return isHairWashSource(task) && (task.status ?? 0) === 0 && !task.completedTime;
 }
 
 export function followsSwimmingHairWash(task: TickTickTask) {
@@ -112,7 +116,7 @@ export async function postponeSwimmingTasks(api: TickTickApi, tasks: TickTickTas
     if (!task || task.id !== candidate.id || task.projectId !== candidate.projectId) throw new Error('游泳待办读取失败');
     // Confirm the anchor again before writing: washing dates can move when the
     // completion-based recurring task is completed on another device.
-    const anchorTask = followsSwimmingHairWash(task) && tasks.find(task => isHairWashTitle(task.title) && (task.status ?? 0) === 0 && !task.completedTime);
+    const anchorTask = followsSwimmingHairWash(task) && tasks.find(isPendingHairWashSource);
     const latestWash = anchorTask ? await api.getTask(anchorTask.projectId, anchorTask.id) : null;
     if (anchorTask && (!latestWash || latestWash.id !== anchorTask.id || latestWash.projectId !== anchorTask.projectId)) throw new Error('洗头待办读取失败');
     const target = swimmingTarget(task, today, cycle, periods, latestWash ? readHairWashSchedule([latestWash]) : hairWash, options);

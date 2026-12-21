@@ -298,7 +298,7 @@ describe('always-today 截止日期', () => {
   it('完整同步先遵守场景，没有最短间隔的固定项仍优先于洗头跟随和普通轮换', async () => {
     const f = fixture([makeTask('fixed', { tags: ['always-today', '旅', '洗头'], content: '(30m)',
       repeatFlag: 'RRULE:FREQ=WEEKLY', dueDate: '2026-11-05T00:00:00+0800' }),
-    makeTask('wash', { title: '洗头', tags: [], dueDate: '2026-10-25T00:00:00+0800' }),
+    makeTask('wash', { title: '洗头', tags: ['洗头'], dueDate: '2026-10-25T00:00:00+0800' }),
     makeTask('ordinary', { tags: [], content: '(30m)', dueDate: `${day}T00:00:00+0800` })]);
     vi.setSystemTime(new Date(`${day}T21:30:00+08:00`));
     let fixedMinutes = 0;

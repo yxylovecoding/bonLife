@@ -204,7 +204,7 @@ describe('地点匹配与日期规则分离', () => {
   it.each([['洗头'], ['routine'], []].map(tags => ({ tags })))('$tags 旧版入口同样满足地点并保留其它字段', async ({ tags }) => {
     const original = task('city', { tags: [...tags, '北京'], isAllDay: false, dueDate: `${today}T20:00:00+0800`,
       reminders: ['TRIGGER:PT0S'], priority: 5, repeatFlag: 'RRULE:FREQ=DAILY' });
-    const f = fixture([original, task('wash', { title: '洗头', tags: [] })]);
+    const f = fixture([original, task('wash', { title: '洗头', tags: ['洗头'] })]);
     await syncTickTickRoutines({ api: f.api, calendarState, today });
     expect(f.stored.get('city')).toEqual({ ...original, dueDate: `${tomorrow}T20:00:00+0800` });
     await syncTickTickRoutines({ api: f.api, calendarState, today });

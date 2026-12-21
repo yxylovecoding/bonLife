@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { kv } from './_accountKv.js';
 import { automaticRestWindow } from '../src/utils/schedulerTime.js';
 import { resolveCalendarState } from '../src/utils/internship.js';
+import { isHairWashSource } from '../src/utils/lifeSwimming.js';
 import { SCHEDULING_RULES, type SchedulingRuleId, type SchedulingRuleResult, type SchedulingRuleConfig, type SchedulingRun } from '../src/utils/schedulingRules.js';
 import { readSchedulingRules, executeRuleGraph, schedulingRuleFailureReason, RULE_RUN_KEY, PLAN_RUN_KEY, RuleDeferredError, WAITING_FOR_DATE, WAITING_FOR_DATE_DEPENDENCY, waitsForDate, type RuleHandler } from './_schedulingRules.js';
 import { RuleTaskDraft, ruleTaskFailureReason } from './_ruleTaskDraft.js';
@@ -406,7 +407,7 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
         }, { history: true, location: true });
         plan('hair-follow', async branch => {
           const values = draft.values(), followers = values.filter(t => pending(t) && followsHairWash(t) && !isAlwaysTodayTask(t) && !isEyeDrops(t));
-          const anchors = values.filter(t => pending(t) && t.title.normalize('NFKC').trim() === '洗头');
+          const anchors = values.filter(t => pending(t) && isHairWashSource(t) && !t.completedTime);
           if (followers.length && anchors.length > 1) throw new Error('存在多个洗头来源');
           const held = new Set(followers.filter(task => locationUnavailable() && (needsLocation(task) || anchors.some(needsLocation))
             || periodError && avoidsSwimmingPeriod(task)).map(t => t.id));
@@ -890,7 +891,7 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
       const trainingResult = run.results.find(result => result.id === 'exercise');
       const confirmedTasks = draft.committedValues();
       if (options.scope === 'full' && allowed('exercise') && !historyError
-        && confirmedTasks.some(task => isExerciseTask(task) || task.title.trim() === '洗头')) {
+        && confirmedTasks.some(task => isExerciseTask(task) || isHairWashSource(task))) {
         try {
           const { syncTrainingSource } = await import('./_lifeTraining.js');
           await syncTrainingSource(Number(today.slice(0, 4)), { lockHeld: true, api,
