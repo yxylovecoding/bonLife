@@ -1,15 +1,37 @@
 import { ruleTitle } from '../utils/schedulingRules';
-import type { TickTickPlanDetails } from '../utils/tickTickPlanDetails';
+import type { TickTickPlanDetails, TickTickPlanReservation } from '../utils/tickTickPlanDetails';
 
 const minuteText = (value: number) => `${Number(value.toFixed(1))} 分钟`;
 const when = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 const time = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false });
+const taskKey = (task: { projectId: string; id: string }) => JSON.stringify([task.projectId, task.id]);
+
 export default function LifePlanDetails({ plan }: { plan: TickTickPlanDetails }) {
   const b = plan.breakdown;
   const calendarName = plan.rules?.calendar?.provider === 'google' ? 'Google 订阅副本' : 'Outlook 日程';
-  const plannedMinutes = plan.selected.reduce((sum, task) => sum + task.minutes, 0);
-  const importantTotalMinutes = b ? b.important.reduce((sum, task) => sum + task.minutes, 0) : 0;
-  const importantOccupiedMinutes = b?.importantOccupiedMinutes ?? importantTotalMinutes;
+  const reservations: TickTickPlanReservation[] = [...b?.taskReservations ?? (b?.important ?? []).map(task => ({ ...task, intervals: [] }))];
+  reservations.sort((a, b) => (a.intervals[0]?.start ?? '9999').localeCompare(b.intervals[0]?.start ?? '9999'));
+  const reservedIds = new Set(reservations.map(taskKey));
+  const otherTasks = plan.selected.filter(task => !reservedIds.has(taskKey(task)));
+  const total = reservations.length + otherTasks.length;
+  const todayTasks = <details className="life-plan-collapsible" open>
+    <summary><span>今日事 · 共 {total} 项</span></summary>
+    {b?.taskReservations ? <p className="life-plan-meta">定时占用 {minuteText(b.taskOccupiedMinutes ?? 0)} · 另需预留 {minuteText(b.taskAdditionalMinutes ?? 0)}</p>
+      : b && <p className="life-plan-meta">这份快照仅保存了部分待办明细。</p>}
+    {total ? <ul className="life-plan-tasks">
+      {reservations.map(task => {
+        const ranges = task.intervals.map(({ start, end }) => `${time.format(new Date(start))}–${time.format(new Date(end))}`);
+        const reservation = task.additionalMinutes > 0 ? `预留 ${minuteText(task.additionalMinutes)}`
+          : task.coveredByCalendar ? '日程已预留' : '';
+        return <li key={taskKey(task)}>
+          <div><span>{task.title}</span><span>{[...ranges, reservation].filter(Boolean).join(' · ')}</span></div>
+        </li>;
+      })}
+      {otherTasks.map(task => <li key={taskKey(task)}>
+        <div><span>{task.title}</span><span>{task.reasons.some(reason => reason.startsWith('保留原')) ? '原有安排' : '本轮安排'} · {minuteText(task.minutes)}</span></div>
+      </li>)}
+    </ul> : <p className="life-plan-meta">暂无待办。</p>}
+  </details>;
   return <div className="life-plan-details" id="life-plan-details" role="region" aria-label="排期详情">
     <p className="life-plan-meta">{when.format(new Date(plan.generatedAt))} 排期快照 · 北京时间</p>
     {plan.rules && <details className="life-plan-collapsible"><summary>规则执行 · 配置 v{plan.rules.version}</summary>
@@ -33,21 +55,11 @@ export default function LifePlanDetails({ plan }: { plan: TickTickPlanDetails })
         <dl className="life-plan-ledger">
           <div className="life-plan-time life-plan-time-after-calendar"><dt>扣除日程后剩余</dt><dd>{minuteText(b.freeMinutes)}</dd></div>
         </dl>
-        <details className="life-plan-collapsible">
-          <summary><span>今日重要之事 · 共 {b.important.length} 项 · {importantOccupiedMinutes === importantTotalMinutes ? '约' : '另需'} {minuteText(importantOccupiedMinutes)}</span></summary>
-          {b.important.length ? <ul className="life-plan-tasks">{b.important.map(task => <li key={`${task.projectId}:${task.id}`}>
-            <div><span>{task.title}</span><span>{minuteText(task.minutes)}</span></div>
-          </li>)}</ul> : <p className="life-plan-meta">本次没有未完成的重要事项。</p>}
-        </details>
+        {todayTasks}
         <dl className="life-plan-ledger">
-          <div className="life-plan-time life-plan-time-after-important"><dt>扣除今日重要之事后剩余</dt><dd>{b.freeAfterImportantMinutes === undefined ? '—' : minuteText(b.freeAfterImportantMinutes)}</dd></div>
+          <div className="life-plan-time life-plan-time-after-important"><dt>扣除今日事预留后剩余</dt><dd>{minuteText(b.afterReservationsMinutes)}</dd></div>
           <div className="life-plan-subtotal"><dt>本轮可新增安排</dt><dd>{minuteText(b.newTaskCapacityMinutes)}</dd></div>
         </dl>
-      </section> : <p className="life-plan-meta">暂无时间明细，Orchestrate 完成后可查看。</p>}
-    <section aria-label="排入今日事的任务"><h3>排入今日事 · {plan.selected.length} 项 · 约 {minuteText(plannedMinutes)}</h3>
-      {plan.selected.length ? <ul className="life-plan-tasks">{plan.selected.map(task => <li key={`${task.projectId}:${task.id}`}>
-        <div><span>{task.title}</span><span>{minuteText(task.minutes)}</span></div>
-      </li>)}</ul> : <p className="life-plan-meta">本次没有安排普通今日事。</p>}
-    </section>
+      </section> : <><p className="life-plan-meta">暂无时间明细，Orchestrate 完成后可查看。</p>{todayTasks}</>}
   </div>;
 }

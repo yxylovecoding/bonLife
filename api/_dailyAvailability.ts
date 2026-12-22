@@ -4,6 +4,7 @@ import { hasHiddenTag } from './_ticktickHiddenTag.js';
 import { wallTimeInstant } from './_calendarTimezone.js';
 import type { OutlookAvailability } from '../src/utils/outlookCalendar.js';
 import type { TickTickTask } from './_ticktickTrips.js';
+import type { TickTickPlanReservation } from '../src/utils/tickTickPlanDetails.js';
 
 export type AvailabilityProfile = 'day' | 'evening' | 'calendar';
 export const availabilityProfile = (value: unknown): AvailabilityProfile => value === 'evening' || value === 'calendar' ? value : 'day';
@@ -100,14 +101,14 @@ export function dayAvailability(options: {
     const unique = [...new Map(matching.map((event) => [`${event.start}/${event.end}`, event])).values()];
     return unique.length === 1 ? unique[0] : undefined;
   };
-  for (const task of new Set([...relevant, ...important, ...medium])) {
+  const timed = new Map<TickTickTask, TimeSlot>();
+  const addTimedTask = (task: TickTickTask) => {
     const interval = taskInterval(task, estimate);
-    if (interval && !matchingEvent(task)) busy.push(interval);
-  }
-  for (const task of completed) {
-    const interval = taskInterval(task, estimate);
-    if (interval && !matchingEvent(task)) busy.push(interval);
-  }
+    if (!interval || matchingEvent(task)) return;
+    busy.push(interval);
+    if (day === today) timed.set(task, interval);
+  };
+  for (const task of new Set([...relevant, ...important, ...medium, ...completed])) addTimedTask(task);
   const uncovered = (task: TickTickTask, from = at(0)) => {
     const event = matchingEvent(task);
     if (event && Date.parse(event.end) > from) return 0;
@@ -122,10 +123,12 @@ export function dayAvailability(options: {
   const importantReservations = important.map(task => ({ task, additionalMinutes: uncovered(task, now) }));
   const importantAdditionalMinutes = importantReservations.reduce((sum, item) => sum + item.additionalMinutes, 0);
   const fullDayImportantMinutes = important.reduce((sum, task) => sum + uncovered(task), 0);
-  const mediumAdditionalMinutes = medium.reduce((sum, task) => sum + uncovered(task, now), 0);
+  const mediumReservations = medium.map(task => ({ task, additionalMinutes: uncovered(task, now) }));
+  const mediumAdditionalMinutes = mediumReservations.reduce((sum, item) => sum + item.additionalMinutes, 0);
   const fullDayMediumMinutes = medium.reduce((sum, task) => sum + uncovered(task), 0);
   const fixedOrdinary = fixed.filter(task => (task.priority ?? 0) <= 1);
-  const reserved = fixedOrdinary.reduce((sum, task) => sum + uncovered(task, now), 0);
+  const fixedReservations = fixedOrdinary.map(task => ({ task, additionalMinutes: uncovered(task, now) }));
+  const reserved = fixedReservations.reduce((sum, item) => sum + item.additionalMinutes, 0);
   const fullDayReserved = fixedOrdinary.reduce((sum, task) => sum + uncovered(task), 0);
   const completedMinutes = completed.reduce((sum, task) => sum + uncovered(task), 0);
   const full = freeSlots(windows, busy);
@@ -150,7 +153,8 @@ export function dayAvailability(options: {
   // intervals via union over the already-clamped remaining windows.
   const calendarBusy: TimeSlot[] = events.filter((event) => Date.parse(event.end) > now)
     .map((event) => [Math.max(Date.parse(event.start), now), Date.parse(event.end)] as TimeSlot);
-  const calendarOccupiedMinutes = Math.max(0, windowMinutes - Math.floor(slotMinutes(freeSlots(remainingWindows, calendarBusy))));
+  const afterCalendar = freeSlots(remainingWindows, calendarBusy);
+  const calendarOccupiedMinutes = Math.max(0, windowMinutes - Math.floor(slotMinutes(afterCalendar)));
   const displayedFreeMinutes = Math.max(0, windowMinutes - calendarOccupiedMinutes);
   const importantBusy = important.flatMap((task): TimeSlot[] => {
     const interval = taskInterval(task, estimate);
@@ -159,11 +163,43 @@ export function dayAvailability(options: {
   const afterImportantIntervals = Math.floor(slotMinutes(freeSlots(remainingWindows, [...calendarBusy, ...importantBusy])));
   const importantOccupiedMinutes = displayedFreeMinutes - afterImportantIntervals + importantAdditionalMinutes;
   const freeAfterImportantMinutes = Math.max(0, displayedFreeMinutes - importantOccupiedMinutes);
+  const taskReservations = new Map<string, TickTickPlanReservation>();
+  if (day === today) {
+    const row = (task: TickTickTask) => {
+      const key = JSON.stringify([task.projectId, task.id]);
+      let item = taskReservations.get(key);
+      if (!item) {
+        item = { id: task.id, projectId: task.projectId, title: task.title, intervals: [], additionalMinutes: 0 };
+        taskReservations.set(key, item);
+      }
+      return item;
+    };
+    for (const [task, [start, end]] of timed) {
+      for (const [from, to] of afterCalendar) {
+        const left = Math.max(start, from), right = Math.min(end, to);
+        if (right > left) row(task).intervals.push({ start: new Date(left).toISOString(), end: new Date(right).toISOString() });
+      }
+    }
+    for (const { task, additionalMinutes } of [...importantReservations, ...mediumReservations, ...fixedReservations]) {
+      const event = matchingEvent(task);
+      const coveredByCalendar = Boolean(event && Date.parse(event.end) > now);
+      if (additionalMinutes > 0 || coveredByCalendar) {
+        const item = row(task);
+        item.additionalMinutes += additionalMinutes;
+        if (coveredByCalendar) item.coveredByCalendar = true;
+      }
+    }
+  }
   return { totalMinutes, remainingMinutes, completedMinutes, slots, unmatchedEventMinutes, breakdown: {
     clockRemainingMinutes: Math.max(0, Math.floor((at(24) - now) / minute)), remainingWindows, calendarEvents,
     windowMinutes, occupiedMinutes: calendarOccupiedMinutes, freeMinutes: displayedFreeMinutes,
     importantReservations, importantAdditionalMinutes, importantReservationEnabled: true,
     importantOccupiedMinutes, freeAfterImportantMinutes,
+    ...(day === today ? {
+      taskReservations: [...taskReservations.values()],
+      taskOccupiedMinutes: Math.max(0, slotMinutes(afterCalendar) - slotMinutes(freeSlots(afterCalendar, [...timed.values()]))),
+      taskAdditionalMinutes: importantAdditionalMinutes + mediumAdditionalMinutes + reserved,
+    } : {}),
     fixedAdditionalMinutes: reserved, afterReservationsMinutes: remainingMinutes, bufferMinutes: 0, allocationRatio: 1,
   } };
 }

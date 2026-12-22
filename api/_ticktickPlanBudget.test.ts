@@ -38,9 +38,9 @@ describe('后台排期与页面共用预算', () => {
     expect(s.briefing!.selected.reduce((sum, t) => sum + t.minutes, 0)).toBeLessThanOrEqual(capacity);
     if (!count) expect(result.dates.get('ordinary-short')).toBe('2026-10-12');
     const html = shown(s);
-    expect(html).toContain(`<dt>扣除今日重要之事后剩余</dt><dd>${capacity} 分钟</dd>`);
+    expect(html).toContain(`<dt>扣除今日事预留后剩余</dt><dd>${capacity} 分钟</dd>`);
     expect(html).toContain(`<dt>本轮可新增安排</dt><dd>${capacity} 分钟</dd>`);
-    expect(html).toContain(`排入今日事 · ${count} 项 · 约 ${capacity} 分钟`);
+    expect(html).toContain(`今日事 · 共 ${1 + count} 项`);
   });
   it('重要事项已有 Outlook 预约时不重复扣除，页面显示另需时间', () => {
     const s = state();
@@ -52,17 +52,39 @@ describe('后台排期与页面共用预算', () => {
     expect(s.briefing!.breakdown).toMatchObject({ freeMinutes: 60, importantAdditionalMinutes: 30,
       importantOccupiedMinutes: 30, freeAfterImportantMinutes: 30, newTaskCapacityMinutes: 30 });
     expect(s.briefing!.selected.map(t => t.id)).toEqual(['ordinary']);
-    expect(shown(s)).toContain('今日重要之事 · 共 2 项 · 另需 30 分钟');
+    expect(shown(s)).toContain('今日事 · 共 3 项');
+    expect(shown(s)).toContain('定时占用 0 分钟 · 另需预留 30 分钟');
+    expect(shown(s)).toContain('日程已预留');
     expect(shown(s)).toContain('<dt>本轮可新增安排</dt><dd>30 分钟</dd>');
   });
   it('旧快照直接显示后台额度，不在前端制造二次扣减', () => {
     const s = state();
     planTickTickDay({ state: s, today, now: new Date(`${today}T20:00:00+08:00`), calendarState: {},
       tasks: [task('ordinary', 30)], budgetMinutes: 60 });
-    delete s.briefing!.breakdown!.importantOccupiedMinutes;
-    delete s.briefing!.breakdown!.freeAfterImportantMinutes;
+    delete s.briefing!.breakdown!.taskReservations;
     s.briefing!.breakdown!.important = [{ ...task('important', 90, 5), minutes: 90, additionalMinutes: 0, durationBasis: '' }];
     expect(shown(s)).toContain('<dt>本轮可新增安排</dt><dd>60 分钟</dd>');
-    expect(shown(s)).toContain('<dt>扣除今日重要之事后剩余</dt><dd>—</dd>');
+    expect(shown(s)).toContain('这份快照仅保存了部分待办明细');
+  });
+  it('今日事列出重叠定时事项、已过时的中优先级任务和固定安排，额度按时间并集扣除', () => {
+    const s = state();
+    const timed = (id: string, start: string, minutes: number, priority: number, tags: string[] = []): TickTickTask => ({
+      ...task(id, minutes, priority), isAllDay: false, tags, startDate: `${today}T${start}:00+08:00`, dueDate: `${today}T${start}:00+08:00`,
+    });
+    planTickTickDay({ state: s, today, now: new Date(`${today}T16:03:00+08:00`), calendarState: {},
+      tasks: [timed('体力', '16:00', 15, 3), timed('去黑头', '20:00', 15, 3, ['hidden']),
+        timed('晚上洗漱', '20:00', 15, 5, ['routine', 'hidden']), timed('力扣', '10:00', 30, 3),
+        { ...task('看电影', 120, 1), tags: ['always-today'] }],
+      availability: { startDate: today, endDate: '2026-11-12', events: [] },
+    });
+    expect(s.briefing!.breakdown).toMatchObject({ taskOccupiedMinutes: 27, taskAdditionalMinutes: 150, newTaskCapacityMinutes: 60 });
+    const html = shown(s);
+    expect(html).toContain('今日事 · 共 5 项');
+    expect(html).toContain('<span>体力</span><span>16:03–16:15</span>');
+    expect(html).toContain('<span>去黑头</span><span>20:00–20:15</span>');
+    expect(html).toContain('<span>晚上洗漱</span><span>20:00–20:15</span>');
+    expect(html).toContain('<span>力扣</span><span>预留 30 分钟</span>');
+    expect(html).toContain('<span>看电影</span><span>预留 120 分钟</span>');
+    expect(html.match(/看电影/g)).toHaveLength(1);
   });
 });

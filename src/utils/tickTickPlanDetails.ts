@@ -14,6 +14,15 @@ export interface TickTickPlanTask {
   reasons: string[];
 }
 
+export interface TickTickPlanReservation {
+  id: string;
+  projectId: string;
+  title: string;
+  intervals: { start: string; end: string }[];
+  additionalMinutes: number;
+  coveredByCalendar?: boolean;
+}
+
 export interface TickTickPlanDetails {
   rules?: SchedulingRun;
   date: string;
@@ -33,6 +42,9 @@ export interface TickTickPlanDetails {
     // Missing in legacy snapshots. These values are calculated by the scheduler.
     importantOccupiedMinutes?: number;
     freeAfterImportantMinutes?: number;
+    taskReservations?: TickTickPlanReservation[];
+    taskOccupiedMinutes?: number;
+    taskAdditionalMinutes?: number;
     fixedAdditionalMinutes: number;
     afterReservationsMinutes: number;
     bufferMinutes: number;
