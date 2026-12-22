@@ -5,6 +5,7 @@ const minuteText = (value: number) => `${Number(value.toFixed(1))} 分钟`;
 const when = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 const time = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false });
 const taskKey = (task: { projectId: string; id: string }) => JSON.stringify([task.projectId, task.id]);
+const timeRange = ({ start, end }: { start: string; end: string }) => `${time.format(new Date(start))}–${time.format(new Date(end))}`;
 
 export default function LifePlanDetails({ plan }: { plan: TickTickPlanDetails }) {
   const b = plan.breakdown;
@@ -12,6 +13,8 @@ export default function LifePlanDetails({ plan }: { plan: TickTickPlanDetails })
   const reservations: TickTickPlanReservation[] = [...b?.taskReservations ?? (b?.important ?? []).map(task => ({ ...task, intervals: [] }))];
   reservations.sort((a, b) => (a.intervals[0]?.start ?? '9999').localeCompare(b.intervals[0]?.start ?? '9999'));
   const reservedIds = new Set(reservations.map(taskKey));
+  const selectedById = new Map(plan.selected.map(task => [taskKey(task), task]));
+  const fixedTodayName = ruleTitle('always-today', plan.rules);
   const otherTasks = plan.selected.filter(task => !reservedIds.has(taskKey(task)));
   const total = reservations.length + otherTasks.length;
   const todayTasks = <details className="life-plan-collapsible" open>
@@ -20,15 +23,19 @@ export default function LifePlanDetails({ plan }: { plan: TickTickPlanDetails })
       : b && <p className="life-plan-meta">这份快照仅保存了部分待办明细。</p>}
     {total ? <ul className="life-plan-tasks">
       {reservations.map(task => {
-        const ranges = task.intervals.map(({ start, end }) => `${time.format(new Date(start))}–${time.format(new Date(end))}`);
+        const key = taskKey(task);
+        const ranges = task.intervals.map(timeRange);
         const reservation = task.additionalMinutes > 0 ? `预留 ${minuteText(task.additionalMinutes)}`
           : task.coveredByCalendar ? '日程已预留' : '';
-        return <li key={taskKey(task)}>
-          <div><span>{task.title}</span><span>{[...ranges, reservation].filter(Boolean).join(' · ')}</span></div>
+        const source = selectedById.get(key)?.sourceRule === 'always-today' ? fixedTodayName : '';
+        const elapsed = task.elapsedInterval ? `${timeRange(task.elapsedInterval)} 已过时` : '';
+        return <li key={key}>
+          <div><span>{task.title}</span><span>{[source, ...ranges, elapsed, reservation].filter(Boolean).join(' · ')}</span></div>
         </li>;
       })}
       {otherTasks.map(task => <li key={taskKey(task)}>
-        <div><span>{task.title}</span><span>{task.reasons.some(reason => reason.startsWith('保留原')) ? '原有安排' : '本轮安排'} · {minuteText(task.minutes)}</span></div>
+        <div><span>{task.title}</span><span>{task.sourceRule === 'always-today' ? fixedTodayName
+          : task.reasons.some(reason => reason.startsWith('保留原') || reason === '已预留待办') ? '已预留' : '本轮安排'} · {minuteText(task.minutes)}</span></div>
       </li>)}
     </ul> : <p className="life-plan-meta">暂无待办。</p>}
   </details>;

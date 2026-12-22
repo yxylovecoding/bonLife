@@ -187,6 +187,10 @@ export function dayAvailability(options: {
         const item = row(task);
         item.additionalMinutes += additionalMinutes;
         if (coveredByCalendar) item.coveredByCalendar = true;
+        const interval = timed.get(task);
+        if (additionalMinutes > 0 && interval && interval[1] <= now) {
+          item.elapsedInterval = { start: new Date(interval[0]).toISOString(), end: new Date(interval[1]).toISOString() };
+        }
       }
     }
   }

@@ -302,10 +302,14 @@ export function planTickTickDay(options: {
   let used = 0, deferred = 0, oversizedCount = 0;
   let oldestWaiting: number | undefined;
   const cycleRisks = new Set<string>();
-  const selectedDetails: NonNullable<DailyPlanState['briefing']>['selected'] = fixed.map((task) => ({
-    id: task.id, projectId: task.projectId, title: task.title, ...estimateTaskDuration(task),
-    reasons: [task.isAllDay === false ? '保留原定时间' : '保留原有安排，本次未参与动态挑选'],
-  }));
+  const selectedDetails: NonNullable<DailyPlanState['briefing']>['selected'] = fixed.map((task) => {
+    const fixedToday = isAlwaysTodayTask(task);
+    return {
+      id: task.id, projectId: task.projectId, title: task.title, ...estimateTaskDuration(task),
+      ...(fixedToday ? { sourceRule: 'always-today' as const } : {}),
+      reasons: [fixedToday ? 'Orche 固定今日规则' : task.isAllDay === false ? '保留原定时间' : '已预留待办'],
+    };
+  });
   const selectedSprays = new Set(state.history.filter(task => !excluded(task) && !tags(task).includes('不关我事')
     && calendarDateInTimeZone(task.completedTime) === today && Date.parse(task.completedTime!) <= now.getTime())
     .map(sprayKind).filter((kind): kind is 'fragrance' | 'mite' => kind !== null));

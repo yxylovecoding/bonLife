@@ -11,6 +11,7 @@ export interface TickTickPlanTask {
   title: string;
   minutes: number;
   durationBasis?: string;
+  sourceRule?: 'always-today';
   reasons: string[];
 }
 
@@ -21,6 +22,7 @@ export interface TickTickPlanReservation {
   intervals: { start: string; end: string }[];
   additionalMinutes: number;
   coveredByCalendar?: boolean;
+  elapsedInterval?: { start: string; end: string };
 }
 
 export interface TickTickPlanDetails {

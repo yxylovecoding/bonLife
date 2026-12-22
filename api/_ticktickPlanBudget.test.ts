@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import LifePlanDetails from '../src/life/LifePlanDetails';
 import { planTickTickDay, type DailyPlanState } from './_ticktickDailyPlan';
+import { withActiveRule, withRulePolicy } from './_rulePolicy';
+import { defaultRuleConfig } from '../src/utils/schedulingRules';
 import type { TickTickTask } from './_ticktickTrips';
 
 const today = '2026-10-11';
@@ -83,8 +85,20 @@ describe('后台排期与页面共用预算', () => {
     expect(html).toContain('<span>体力</span><span>16:03–16:15</span>');
     expect(html).toContain('<span>去黑头</span><span>20:00–20:15</span>');
     expect(html).toContain('<span>晚上洗漱</span><span>20:00–20:15</span>');
-    expect(html).toContain('<span>力扣</span><span>预留 30 分钟</span>');
-    expect(html).toContain('<span>看电影</span><span>预留 120 分钟</span>');
+    expect(html).toContain('<span>力扣</span><span>10:00–10:30 已过时 · 预留 30 分钟</span>');
+    expect(html).toContain('<span>看电影</span><span>固定今日 · 预留 120 分钟</span>');
     expect(html.match(/看电影/g)).toHaveLength(1);
+  });
+  it('普通轮换优先于固定今日时，低优先级的电影按空档入选', () => {
+    const s = state();
+    const config = defaultRuleConfig();
+    config.order = ['daily-plan', ...config.order.filter(rule => rule !== 'daily-plan')];
+    withRulePolicy(config, () => withActiveRule('daily-plan', () => planTickTickDay({
+      state: s, today, now: new Date(`${today}T20:00:00+08:00`), calendarState: {},
+      tasks: [{ ...task('看电影', 120, 1), tags: ['always-today'] }],
+      availability: { startDate: today, endDate: '2026-11-12', events: [] },
+    })));
+    expect(shown(s)).toContain('<span>看电影</span><span>本轮安排 · 120 分钟</span>');
+    expect(s.briefing!.breakdown?.fixedAdditionalMinutes).toBe(0);
   });
 });
