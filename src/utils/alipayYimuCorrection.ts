@@ -1,3 +1,4 @@
+import { replaceAccount } from './investmentAccounts';
 import type { AlipayActualOrder, AlipayActualSnapshot, InvestKey, InvestPositionItem, InvestPositionItems, InvestmentTransactionRecord, MonthlyRecord, PendingInvestmentBuy } from '../models/types';
 import type { HolidayDataByYear } from './holidays';
 import type { FundNavBar } from './pendingFundEstimate';
@@ -169,6 +170,18 @@ export function buildAlipayYimuCorrection(
       alipayCorrection: { date: snapshot.date, deferredBuys: deferred.map((entry) => ({ operationAt: entry.operationAt, amount: entry.amount!, orderId: entry.orderId })),
         ...(price === undefined ? {} : { valuation: { shares, costPrice, price, marketValueCny, holdingProfitCny } }) },
     };
+    if (item.accounts?.length) {
+      const combined = replaceAccount(item.accounts, { account: '支付宝', shares, costPrice });
+      const outsideShares = combined.shares - shares;
+      const outsideCost = combined.costPrice * combined.shares - shares * costPrice;
+      if (outsideShares > 0 && !price) return fail('缺少其他账户估值所需的净值');
+      const value = money(marketValueCny + outsideShares * (price ?? 0));
+      const profit = money(holdingProfitCny + outsideShares * (price ?? 0) - outsideCost);
+      Object.assign(target, combined, { marketValueCny: value, holdingProfitCny: profit });
+      if (target.alipayCorrection?.valuation) Object.assign(target.alipayCorrection.valuation, {
+        shares: combined.shares, costPrice: combined.costPrice, marketValueCny: value, holdingProfitCny: profit,
+      });
+    }
     return { ...row, shares, costPrice, target };
   });
   return { date: snapshot.date, rows };
@@ -206,7 +219,7 @@ export function yimuCorrectionSignature(records: MonthlyRecord[]) {
   return JSON.stringify(records.map((record) => ({ month: record.yearMonth, transactions: record.investmentTransactions,
     items: Object.entries(record.investPositionItems ?? {}).map(([key, group]) => [key, group?.map((item) => ({
       id: item.id, symbol: item.symbol, quoteSource: item.quoteSource, quoteCurrency: item.quoteCurrency, status: item.status,
-      shares: item.shares, costPrice: item.costPrice, historicalProfitCny: item.historicalProfitCny, profitInputMode: item.profitInputMode,
+      accounts: item.accounts, shares: item.shares, costPrice: item.costPrice, historicalProfitCny: item.historicalProfitCny, profitInputMode: item.profitInputMode,
       pendingBuys: item.pendingBuys, alipayCorrection: item.alipayCorrection,
     }))]),
   })));

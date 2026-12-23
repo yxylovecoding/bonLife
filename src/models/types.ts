@@ -88,7 +88,16 @@ export interface PendingInvestmentBuy {
   };
 }
 
+export interface InvestmentAccountBalance {
+  account: string;
+  shares: number;
+  costPrice: number;
+}
+
 export interface InvestPositionItem {
+  // Account balances roll up to the existing instrument. Realized profit stays on that instrument.
+  accounts?: InvestmentAccountBalance[];
+  accountSnapshotAt?: string;
   id: string;
   name: string;
   symbol: string;
@@ -454,6 +463,7 @@ export interface AppConfig {
   defaultWishDeadlineMilestoneId?: string | null;
   majorExpenseThreshold: number; // 大额支出筛选门槛，默认 500
   investAutoSumStartMonth?: string; // 从该月起累计盈利由理财条目自动求和；此前保留手填值
+  investmentTags?: Record<string, string>; // one tag per instrument across months and accounts
   investmentReturnGroups?: Partial<Record<InvestPositionGroupKey, { id: string; name: string; itemIds: string[] }[]>>;
   investmentProfitBaseline?: InvestmentProfitBaseline; // 从一次确认过的持仓与累计收益继续推算
   fundConfirmationRules?: Record<string, FundConfirmationRule>;

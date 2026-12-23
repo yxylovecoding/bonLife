@@ -319,3 +319,11 @@ describe('支付宝矫正一木 T+1', () => {
     expect(() => applyAlipayYimuCorrection(base(), plan(), [code], Date.parse('2026-09-01'))).toThrow();
   });
 });
+
+it('支付宝的实际持仓只校准支付宝子账户', () => {
+  const record = base();
+  fund(record).accounts = [{ account: '支付宝', shares: 899, costPrice: 3 }, { account: '东方财富', shares: 100, costPrice: 3 }];
+  const result = fund(correct(shot('2026-09-15', []), record));
+  expect(result.accounts).toEqual([{ account: '支付宝', shares: 100, costPrice: 1.5 }, { account: '东方财富', shares: 100, costPrice: 3 }]);
+  expect(result).toMatchObject({ shares: 200, costPrice: 2.25, holdingProfitCny: -50, marketValueCny: 400, historicalProfitCny: 7 });
+});

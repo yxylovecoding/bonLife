@@ -1,3 +1,6 @@
+import { instrumentTagKey } from '../utils/investmentTags';
+import InvestmentAccounts from '../components/InvestmentAccounts';
+import { YearInvestmentTags } from '../components/InvestmentTagReturns';
 import { calendarVisualTag, monthCityLabels } from '../utils/calendarPresentation';
 import { useCalendarWeather } from '../hooks/useCalendarWeather';
 import { dailyWeatherLabel, weatherSymbol } from '../utils/weather';
@@ -880,6 +883,7 @@ function editableInvestmentSignature(items: InvestPositionItems | undefined) {
       quoteSource: item.quoteSource,
       quoteCurrency: item.quoteCurrency,
       status: item.status,
+      accounts: item.accounts,
       shares: item.shares,
       costPrice: item.costPrice,
       historicalProfitCny: item.historicalProfitCny,
@@ -1608,6 +1612,7 @@ function YimuHoldingsSection({ state }: { state: MonthFormState }) {
     splitPositionAccount, movePositionDraft,
     positionSummary, positionMonthlyIncome, positionMonthlyProfitById, positionQuotes, positionQuoteErrors, isCurrentRecordMonth,
   } = state;
+  const tags = useConfigStore(store => store.config.investmentTags);
   const [activeStatus, setActiveStatus] = useState<InvestPositionStatus>('active');
   const [expandedGroupKeys, setExpandedGroupKeys] = useState<Set<string>>(() => new Set());
   const [expandedClearedGroupKeys, setExpandedClearedGroupKeys] = useState<Set<string>>(() => new Set());
@@ -1932,6 +1937,8 @@ function YimuHoldingsSection({ state }: { state: MonthFormState }) {
                                   </label>
                                 ) : (
                                   <>
+                                    <InvestmentAccounts item={item} currency={positionCurrency}
+                                      onUpdate={patch => updatePositionDraft(groupKey, item.id, patch)} />
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 7, marginTop: 8 }}>
                                       {([
                                         ['份额', 'shares'],
@@ -1941,6 +1948,7 @@ function YimuHoldingsSection({ state }: { state: MonthFormState }) {
                                         <label key={field} style={{ minWidth: 0, fontSize: 10, color: C.sub }}>
                                           <span>{label}</span>
                                           <AmountInput
+                                            readOnly={!!item.accounts?.length && field !== 'historicalProfitCny'}
                                             decimalPlaces={field === 'costPrice' || field === 'shares' ? 4 : undefined}
                                             value={field === 'historicalProfitCny' ? cumulativeProfitInput : item[field]}
                                             onChange={(value) => {
@@ -1990,6 +1998,10 @@ function YimuHoldingsSection({ state }: { state: MonthFormState }) {
                                 </div>
                               </div>
                             )}
+                            {!isExpanded && tags?.[instrumentTagKey(item)] && <span className="investment-tag-chip">{tags[instrumentTagKey(item)]}</span>}
+                            {!isExpanded && !!item.accounts?.length && <div style={{ fontSize: 11, color: C.sub, paddingTop: 4 }}>
+                              {item.accounts.length} 个账户 · {item.shares} 份 · 均价 {Number(Number(item.costPrice).toFixed(4))} {positionCurrency}
+                            </div>}
                             {splitOpen && canSplitAccount && (
                               <PositionSplitPanel
                                 key={`${groupKey}:${item.id}`}
@@ -2970,6 +2982,7 @@ function YearSection({
       </button>
       {expanded && (
         <div style={{ paddingLeft: 8, marginTop: 4, marginBottom: 8 }}>
+          {yearProfitAmount !== null && <YearInvestmentTags records={allRecords} year={year} asOf={asOfDate} total={yearProfitAmount} />}
           {hasMonths ? (
             recs.map(r => {
               const prevRecord = allRecords.find((x) => x.yearMonth === prevYearMonth(r.yearMonth));

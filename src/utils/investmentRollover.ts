@@ -1,3 +1,4 @@
+import { accountKey, accountNames, accountTotals, applyAccountTrade, coveredByAccountSnapshot } from './investmentAccounts';
 import type {
   InvestKey,
   InvestPositionItem,
@@ -54,6 +55,7 @@ export function cloneInvestPositionItems(items: InvestPositionItems | undefined)
   for (const [key, group] of Object.entries(items ?? {})) {
     next[key as keyof InvestPositionItems] = group?.map((item) => ({
       ...item,
+      accounts: item.accounts?.map(row => ({ ...row })),
       pendingBuys: item.pendingBuys?.map((pending) => ({ ...pending })),
     }));
   }
@@ -266,7 +268,9 @@ export function applyInvestmentTransaction(
   const group = [...(items[transaction.groupKey] ?? [])];
   const existingIndex = group.findIndex((item) => sameInstrument(item, transaction));
   const existing = existingIndex >= 0 ? group[existingIndex] : undefined;
-  if (existing && coveredByAlipayCorrection(existing, transaction)) return;
+  if (existing && (coveredByAccountSnapshot(existing, transaction) || coveredByAlipayCorrection(existing, transaction))) return;
+  const source = accountNames.find(name => accountKey(transaction.account) === accountKey(name));
+  const accountBalance = existing?.accounts?.length ? applyAccountTrade(existing, transaction) : undefined;
   const currentShares = Math.max(existing?.shares ?? 0, 0);
   const currentCost = Math.max(existing?.costPrice ?? 0, 0);
   const currentHistory = Number(existing?.historicalProfitCny) || 0;
@@ -294,9 +298,11 @@ export function applyInvestmentTransaction(
     symbol: transaction.symbol,
     quoteSource: existing?.quoteSource ?? transaction.quoteSource,
     quoteCurrency: existing?.quoteCurrency ?? transaction.currency,
-    status: nextShares > 0.0000001 ? 'active' : 'paused',
+    status: (accountBalance?.shares ?? nextShares) > 0.0000001 ? 'active' : 'paused',
     shares: round(nextShares, 4),
     costPrice: round(nextCost, 4),
+    ...(accountBalance ?? (!existing && source && transaction.side === 'buy' && transaction.symbol
+      ? accountTotals([{ account: source, shares: nextShares, costPrice: nextCost }]) : {})),
     historicalProfitCny: round(currentHistory, 2),
     historicalProfitCurrency: existing?.historicalProfitCurrency ?? transaction.currency,
     profitInputMode: existing?.profitInputMode ?? (existing ? undefined : 'historical'),

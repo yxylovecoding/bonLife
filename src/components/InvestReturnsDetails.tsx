@@ -1,3 +1,5 @@
+import { useConfigStore } from '../stores/configStore';
+import InvestmentTagReturns from './InvestmentTagReturns';
 import { useMemo, useState } from 'react';
 import Card from './Card';
 import InvestReturnCategoryRows from './InvestReturnCategoryRows';
@@ -50,6 +52,9 @@ export default function InvestReturnsDetails({ records, asOfDate, currentSummary
   const [granularity, setGranularity] = useState<'month' | 'year'>('year');
   const [selectedPeriod, setSelectedPeriod] = useState<string | null>(null);
   const [windowYear, setWindowYear] = useState(() => Number(asOfDate.slice(0, 4)));
+  const [groupMode, setGroupMode] = useState<'tag' | 'category' | null>(null);
+  const tagged = useConfigStore(state => Object.keys(state.config.investmentTags ?? {}).length > 0);
+  const byTag = groupMode ? groupMode === 'tag' : selectedPeriod?.length === 4 || (tagged && !selectedPeriod && granularity === 'year');
   const [sortByProfit, setSortByProfit] = useState(false);
   const calendar = useMemo(() => buildInvestReturnCalendar(records, asOfDate, currentSummary), [records, asOfDate, currentSummary]);
 
@@ -193,7 +198,7 @@ export default function InvestReturnsDetails({ records, asOfDate, currentSummary
                 aria-pressed={selected}
                 aria-label={`${cell.label}收益 ${signedMoney(cell.total)}`}
                 title={signedMoney(cell.total)}
-                onClick={() => setSelectedPeriod((current) => current === cell.key ? null : cell.key)}
+                onClick={() => { setGroupMode(null); setSelectedPeriod((current) => current === cell.key ? null : cell.key); }}
                 style={{
                   minWidth: 0, padding: '10px 6px', borderRadius: 10, textAlign: 'center',
                   border: `2px solid ${selected ? C.blue : 'transparent'}`,
@@ -216,7 +221,9 @@ export default function InvestReturnsDetails({ records, asOfDate, currentSummary
         </div>
       </Card>
 
-      <Card title="收益明细" subtitle={label} headerAction={
+      <Card title="收益明细" subtitle={label} headerAction={<div>
+        <button type="button" className="investment-tags-switch" aria-pressed={!!byTag}
+          onClick={() => setGroupMode(byTag ? 'category' : 'tag')}>{byTag ? '按品类' : '按标签'}</button>
         <button
           type="button"
           aria-pressed={sortByProfit}
@@ -230,8 +237,10 @@ export default function InvestReturnsDetails({ records, asOfDate, currentSummary
         >
           {sortByProfit ? '盈亏排序 ▼' : '默认顺序 ▲'}
         </button>
-      }>
-        <InvestReturnCategoryRows rows={visibleRows} itemReturns={itemReturns} />
+      </div>}>
+        {byTag ? <InvestmentTagReturns records={records} items={itemReturns} total={summaryTotal}
+          through={selectedPeriod?.length === 4 ? selectedPeriod + '-12' : selectedPeriod ?? asOfDate.slice(0, 7)} sort={sortByProfit} />
+          : <InvestReturnCategoryRows rows={visibleRows} itemReturns={itemReturns} />}
       </Card>
     </>
   );

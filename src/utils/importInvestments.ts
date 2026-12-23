@@ -1,3 +1,4 @@
+import { accountKey, applyAccountTrade, coveredByAccountSnapshot } from './investmentAccounts';
 import * as XLSX from 'xlsx';
 import type {
   InvestKey,
@@ -538,7 +539,16 @@ function unapplyInvestmentTransaction(items: InvestPositionItems, transaction: I
   );
   if (existingIndex < 0) return;
   const existing = group[existingIndex];
-  if (coveredByAlipayCorrection(existing, transaction)) return;
+  if (coveredByAccountSnapshot(existing, transaction) || coveredByAlipayCorrection(existing, transaction)) return;
+  if (existing.accounts?.length) {
+    const balance = applyAccountTrade(existing, transaction, true);
+    if (!balance.shares && existing.id.startsWith('mail-position:') && !existing.historicalProfitCny && !existing.accountSnapshotAt) {
+      group.splice(existingIndex, 1);
+    } else group[existingIndex] = { ...existing, ...balance, status: balance.shares ? 'active' : 'paused' };
+    if (group.length) items[transaction.groupKey] = group;
+    else delete items[transaction.groupKey];
+    return;
+  }
   const currentShares = Math.max(existing.shares ?? 0, 0);
   const currentCost = Math.max(existing.costPrice ?? 0, 0);
   const addedCost = transaction.costFromAmount && transaction.amount !== undefined
@@ -687,7 +697,8 @@ export async function importInvestmentFileIntoStores(file: File, options?: { mai
     );
     // Distinct rows in this export already have distinct identities. Fingerprints only
     // reconcile retained manual/legacy entries, not other rows from the same full export.
-    const retainedLedger = [...transactionLedger.values()].filter((item) => !isImportedTransactionId(item.id));
+    const retainedLedger = [...transactionLedger.values()].filter((item) => !isImportedTransactionId(item.id)
+      && (!item.account || !transaction.account || accountKey(item.account) === accountKey(transaction.account)));
     const transactionFingerprints = new Set(retainedLedger.map(transactionFingerprint));
     const legacyTransactionFingerprints = new Set(
       retainedLedger

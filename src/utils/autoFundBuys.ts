@@ -1,3 +1,4 @@
+import { replaceAccount, transactionAccount } from './investmentAccounts';
 import type { InvestKey, InvestPositionItem, InvestPositionItems, InvestmentTransactionRecord, MonthlyRecord, PendingInvestmentBuy } from '../models/types';
 import { canonicalInvestmentSymbol } from './investmentInstrument';
 import { syncInvestPositionItems } from './investPositionItems';
@@ -183,6 +184,14 @@ export function reconcileAutoFundBuy(records: MonthlyRecord[], actual: Investmen
         ...position.item, shares, costPrice: shares > 0 ? roundShares(Math.max(0, cost) / shares) : position.item.costPrice,
         status: shares > 0 ? position.item.status : 'paused', pendingBuys: pendingBuys.length ? pendingBuys : undefined,
       };
+      if (position.item.accounts?.length) {
+        const account = transactionAccount(position.item, booked);
+        const quantity = roundShares(account.shares + shares - (position.item.shares ?? 0));
+        const basis = account.shares * account.costPrice + cost - (position.item.shares ?? 0) * (position.item.costPrice ?? 0);
+        Object.assign(corrected, replaceAccount(position.item.accounts, {
+          account: account.account, shares: quantity, costPrice: quantity > 0 ? roundShares(basis / quantity) : 0,
+        }));
+      }
       items[position.key] = items[position.key]?.map((item) => item.id === corrected.id ? corrected : item);
     }
     const next = {

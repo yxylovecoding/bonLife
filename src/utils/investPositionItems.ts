@@ -1,3 +1,4 @@
+import { accountTotals } from './investmentAccounts';
 import type {
   InvestHoldings,
   InvestKey,
@@ -360,6 +361,9 @@ export function syncInvestPositionCategoryAmounts(
           ...item,
           status: nextShares === 0 ? 'paused' : item.status,
           shares: nextShares,
+          ...(item.accounts?.length ? accountTotals(item.accounts.map(row => ({
+            ...row, shares: roundShares(row.shares * keepRatio),
+          }))) : {}),
           marketValueCny: roundMoney(metric.marketValueCny * keepRatio),
           holdingProfitCny: roundMoney(metric.holdingProfitCny * keepRatio),
           historicalProfitCny: roundMoney(

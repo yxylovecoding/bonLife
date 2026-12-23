@@ -32,6 +32,7 @@ export function buildAlipayHoldingPatch(item: InvestPositionItem, draft: AlipayH
   const before = alipayHoldingDraft(item, market);
   const fields = draft.mode === 'amount' ? ['amount', 'profit', 'price'] as const : ['shares', 'costPrice', 'price'] as const;
   if (fields.every((field) => draft[field] === before[field])) return patch;
+  if (item.accounts && item.accounts.length > 1) throw new Error('请在「编辑账户」中按账户修正份额和成本价');
   const metric = calculateInvestPositionMetric(item, market);
   const price = draft.price.trim() ? numeric(draft.price, '净值') : undefined;
   if (price !== undefined && price <= 0) throw new Error('净值必须大于零');
@@ -51,6 +52,7 @@ export function buildAlipayHoldingPatch(item: InvestPositionItem, draft: AlipayH
     amount = shares === 0 ? 0 : price ? shares * price : undefined;
     profit = shares === 0 ? 0 : price ? shares * (price - costPrice) : undefined;
   }
+  if (item.accounts?.length) patch.accounts = [{ ...item.accounts[0], shares, costPrice }];
   Object.assign(patch, { shares: String(shares), costPrice: String(costPrice),
     ...(amount === undefined ? {} : { marketValueCny: String(round(amount * fx)) }),
     ...(profit === undefined ? {} : { holdingProfitCny: String(round(profit * fx)) }),

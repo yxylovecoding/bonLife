@@ -1,3 +1,5 @@
+import { instrumentTagKey } from '../utils/investmentTags';
+import InvestmentAccounts from './InvestmentAccounts';
 import { useMemo, useState } from 'react';
 import type { FundConfirmationOverride, FundConfirmationRule, InvestPositionGroupKey, InvestPositionItems, MonthlyRecord } from '../models/types';
 import { useConfigStore } from '../stores/configStore';
@@ -82,6 +84,7 @@ export default function AlipayHoldingsSection({ items, previousItems, records, y
 }) {
   const view = useAlipayHoldings(items, previousItems, records, yearMonth, previousMonth);
   const rules = useConfigStore((state) => state.config.fundConfirmationRules);
+  const tags = useConfigStore(store => store.config.investmentTags);
   const [past, setPast] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const summary = useMemo(() => summarizeAlipayHoldings(view.items, view.orders, markets, view.reviewItemIds), [view.items, view.orders, view.reviewItemIds, markets]);
@@ -155,7 +158,7 @@ export default function AlipayHoldingsSection({ items, previousItems, records, y
               const effectiveRule = isConfirmationFund(item) ? resolveFundConfirmationRule(view.metadata[fundKey], rules?.[fundKey]) : undefined;
               return <div key={item.id} className="alipay-holding-item">
                 <button type="button" className="alipay-item-button" aria-expanded={expanded.has(item.id)} onClick={() => toggle(item.id)}>
-                  <span>{item.name} {effectiveRule && <small style={{ color: C.sub }}>T+{effectiveRule}</small>} {view.reviewItemIds.has(item.id) && <small style={{ color: C.orange }}>待校正</small>}</span><span aria-hidden="true">{expanded.has(item.id) ? '▾' : '▸'}</span>
+                  <span>{item.name} {tags?.[instrumentTagKey(item)] && <span className="investment-tag-chip">{tags[instrumentTagKey(item)]}</span>} {effectiveRule && <small style={{ color: C.sub }}>T+{effectiveRule}</small>} {view.reviewItemIds.has(item.id) && <small style={{ color: C.orange }}>待校正</small>}</span><span aria-hidden="true">{expanded.has(item.id) ? '▾' : '▸'}</span>
                 </button>
                 <AlipayAmountProfit amount={metric ? metric.marketValueCny / fx : null} holdingProfit={metric ? metric.holdingProfitCny / metric.profitFxRateToCny : null} currency={currency} profitCurrency={metric?.profitCurrency ?? currency} />
                 <div className="alipay-position-basis">
@@ -181,6 +184,8 @@ export default function AlipayHoldingsSection({ items, previousItems, records, y
                     }}><option value="auto">自动{rule ? ` · T+${rule}` : ' · 待识别'}</option><option value="1">T+1</option><option value="2">T+2</option></select>
                   </label>}
                   <ConfirmationOrders orders={itemOrders} asOf={view.asOf} name={item.name} />
+                  <InvestmentAccounts item={(items[key] ?? []).find(source => source.id === item.id)!}
+                    currency={currency} onUpdate={patch => onUpdate(key, item.id, patch)} />
                   <AlipayHoldingEditor item={(items[key] ?? []).find((source) => source.id === item.id)!} market={markets[item.id]} onSave={(patch) => onUpdate(key, item.id, patch)} />
                 </div>}
               </div>;

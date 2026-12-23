@@ -1,0 +1,14 @@
+.investment-accounts { margin-block: 10px; padding: 8px; background: #f6f8fb; border-radius: 9px; font-size: 12px; color: #5f6368 }
+.investment-accounts button, .investment-tags-switch { border: 0; border-radius: 6px; background: none; color: #1a73e8; cursor: pointer; font-size: 12px; padding: 5px }
+.investment-accounts input { min-width: 0; width: 100%; padding: 6px 4px; font: inherit; color: #202124; border: 1px solid #dadce0; border-radius: 6px; box-sizing: border-box }
+.investment-tag, .investment-accounts-title { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+.investment-tag input { flex: 1 }
+.investment-accounts-title { margin-top: 6px }
+.investment-account-line { display: grid; grid-template-columns: 1fr 1fr 1.2fr 20px; gap: 5px; align-items: center; margin: 5px 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+.investment-account-line > :nth-child(2), .investment-account-line > :nth-child(3) { text-align: right }
+.investment-accounts [role=alert] { color: #b3261e }
+.investment-tag-returns summary { cursor: pointer; padding-block: 9px; font-size: 13px; color: #202124 }
+.investment-tag-returns summary b { float: right; font-variant-numeric: tabular-nums }
+.investment-tag-returns details { border-bottom: 1px solid #f1f3f4 }
+.investment-tag-returns div { display: flex; justify-content: space-between; gap: 6px; padding: 5px 0 5px 16px; font-size: 12px; color: #5f6368 }
+.investment-tag-chip { display: inline-block; max-width: 100%; overflow-wrap: anywhere; padding: 2px 6px; margin-top: 4px; border-radius: 6px; color: #185abc; font-size: 11px; background: #e8f0fe }

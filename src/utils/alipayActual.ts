@@ -163,7 +163,10 @@ export function alipayActualCost(fund: AlipayActualFund): number | null {
 export function alipayActualBasis(fund: AlipayActualFund, items: InvestPositionItems, orders: AlipayActualOrder[] = [], automaticNav?: AlipayActualNav) {
   const matches = Object.values(items).flatMap((rows) => rows ?? []).filter((item) =>
     item.status !== 'closed' && item.quoteSource !== 'yahoo' && canonicalInvestmentSymbol(item.symbol) === fund.code);
-  const item = matches.length === 1 ? matches[0] : undefined;
+  const match = matches.length === 1 ? matches[0] : undefined;
+  const item = match?.accounts?.length
+    ? { ...match, shares: undefined, costPrice: undefined, ...match.accounts.find(row => row.account === '支付宝') }
+    : match;
   const finite = (value: number | undefined) => value !== undefined && Number.isFinite(value) && value >= 0 ? value : null;
   const actualShares = finite(fund.shares);
   const unique = new Map<string, AlipayActualOrder>();
