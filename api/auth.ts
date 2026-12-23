@@ -18,6 +18,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return renderJob(req, res, 'bonfit-bind');
   if (req.query?.app === 'bonfit-bind') return (await import('./_bonfitBindRoute.js')).default(req, res);
   if (req.query?.app === 'bonfit-agent') return (await import('./_bonfitAgentRoute.js')).default(req, res);
+  if (req.query?.app === 'bonlife-agent') return (await import('./_bonLifeAgentRoute.js')).default(req, res);
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('Vary', 'Cookie');
   if (!['GET', 'POST', 'DELETE'].includes(req.method || '')) {

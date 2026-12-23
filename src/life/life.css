@@ -175,6 +175,11 @@
 .life-assistant-bind button { color: var(--life-accent); padding: 5px 0; }
 .life-assistant-bind p { margin: 0; color: var(--life-muted); }
 .life-assistant-bind code { color: var(--life-ink, inherit); font-family: ui-monospace, monospace; letter-spacing: 0.04em; user-select: all; }
+.life-binding-panel { flex-basis: 100%; border-top: 1px solid var(--life-line); padding-top: 10px; display: grid; gap: 6px; }
+.life-binding-heading { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; justify-content: space-between; }
+.life-binding-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.life-binding-item { border: 1px solid var(--life-line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 2px; }
+.life-binding-confirm { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; margin-top: 4px; color: var(--life-muted); }
 .life-plan-details { margin-bottom: 22px; padding: 0 0 20px; border-bottom: 1px solid var(--life-line); font-size: 12px; line-height: 1.8; }
 .life-plan-details section { margin-top: 20px; }
 .life-plan-details h3 { font-size: 13px; font-weight: 500; margin: 0 0 10px; }

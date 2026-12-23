@@ -27,11 +27,12 @@ export function selectDestinationCity(query: string, cities: GeocodedCity[]): Cl
   if (!first || (unique.length > 1 && ((first.population ?? 0) < 100000 || (first.population ?? 0) < (unique[1].population ?? 0) * 10))) return null;
   return { name: cityLabel(first), latitude: first.latitude, longitude: first.longitude, timezone: first.timezone, source: 'calendar' };
 }
-export async function resolveDestination(query: string): Promise<ClothesLocation | null> {
+export async function resolveDestination(query: string, options: { readOnly?: boolean } = {}): Promise<ClothesLocation | null> {
   if (!/^[\p{L}\s·.-]{2,40}$/u.test(query)) return null;
   const key = `weather:destination:v2:${query}`;
   const cached = await kv.get<{ city: ClothesLocation | null }>(key);
   if (cached) return cached.city;
+  if (options.readOnly) return null;
   const { name } = destinationParts(query);
   const queries = /^[\u4e00-\u9fff]{2,8}$/.test(name) && !name.endsWith('市') ? [name, `${name}市`] : [name];
   const results = await Promise.all(queries.map(async (name) => {
@@ -46,7 +47,7 @@ export async function resolveDestination(query: string): Promise<ClothesLocation
 
 export async function readCalendarLocations(start: string, end: string, calendarOverride?: unknown, inputs?: Awaited<ReturnType<typeof readBonCalInputs>> & {
   contexts?: Record<string, ClothesDayContext> | null; plans?: Record<string, ClothesTripPlan> | null;
-}): Promise<Record<string, CalendarLocationDay>> {
+}, options: { readOnly?: boolean } = {}): Promise<Record<string, CalendarLocationDay>> {
   const state = inputs ?? await readBonCalView();
   const contexts = state.contexts, plans = state.plans;
   const calendar = (calendarOverride ?? state.calendar) as { tagMap?: Record<string, TagKind>; dayOverrides?: DayOverrides; outlookTravelTitles?: Record<string, string>; holidayDataByYear?: import('../../src/utils/holidays.js').HolidayDataByYear };
@@ -57,7 +58,7 @@ export async function readCalendarLocations(start: string, end: string, calendar
   const failedLocations = new Set<string>();
   const queries = new Map<string, Promise<ClothesLocation | null>>();
   const resolve = (query: string) => {
-    if (!queries.has(query)) queries.set(query, resolveDestination(query).catch(() => { failedLocations.add(query); return null; }));
+    if (!queries.has(query)) queries.set(query, resolveDestination(query, options).catch(() => { failedLocations.add(query); return null; }));
     return queries.get(query)!;
   };
   const rows = await Promise.all(dateRange(start, end).map(async (date) => {

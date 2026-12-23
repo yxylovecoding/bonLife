@@ -13,7 +13,7 @@ const SNAPSHOTS_KEY = 'outlook:calendar-snapshots:v1';
 const CALENDAR_KEY = 'calendar-tags';
 const WRITE_LOCK_KEY = 'outlook:calendar-write:lock';
 export interface OutlookConnection { id: string; encrypted: string }
-interface SavedSnapshots {
+export interface SavedSnapshots {
   connectionId: string;
   requestedAt: number;
   policy: OutlookConflictPolicy;
@@ -160,6 +160,19 @@ export async function readBonCalView() {
 }
 
 /** Existing clothes record revisions still guard edits; bonCal owns their shared location fields. */
+/** Read the same account-scoped calendar view without lock, repair, holiday fetch or cache writes. */
+export async function readBonCalViewReadOnly() {
+  const [inputs, contexts, plans, connection, snapshots, status] = await Promise.all([
+    readBonCalInputs(),
+    kv.hgetall<Record<string, import('../../src/clothes/types.js').ClothesDayContext>>('bonclothes:contexts:v1'),
+    kv.hgetall<Record<string, import('../../src/clothes/types.js').ClothesTripPlan>>('bonclothes:trip-plans:v1'),
+    kv.get<OutlookConnection>(OUTLOOK_CONNECTION_KEY),
+    kv.get<SavedSnapshots>(SNAPSHOTS_KEY),
+    kv.get<{ connectionId: string; syncedAt?: string; error?: string }>(OUTLOOK_READ_STATUS_KEY),
+  ]);
+  return { ...inputs, contexts, plans, connection, snapshots, status };
+}
+
 export async function saveBonCalLocationRecord<T extends [number, unknown]>(write: () => Promise<T>) {
   return withCalendarWriteLock(async () => {
     const result = await write();

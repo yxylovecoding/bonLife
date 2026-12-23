@@ -23,7 +23,8 @@ import { syncOutlookCalendar, saveOutlookSnapshot, OUTLOOK_CONNECTION_KEY, OUTLO
 import { decryptOutlookConnection, readOutlookSnapshot } from './_outlookCalendar.js';
 import { applyOutlookSnapshotToState, type OutlookAvailability } from '../src/utils/outlookCalendar.js';
 import { availabilityProfile } from './_dailyAvailability.js';
-import { DAILY_PLAN_KEY, DAILY_PLAN_SETTINGS_KEY, dailyBudget, refreshDailyHistory, planTickTickDay, type DailyPlanState } from './_ticktickDailyPlan.js';
+import { DAILY_PLAN_KEY, DAILY_PLAN_SETTINGS_KEY, PLAN_SAVE_SEQ_KEY, dailyBudget, refreshDailyHistory, planTickTickDay, type DailyPlanState } from './_ticktickDailyPlan.js';
+import { dailyPlanHistoryKey, projectRestrictedPlan } from './_ticktickPlanDetails.js';
 import { syncExerciseSchedule, isExerciseTask } from './_ticktickExercise.js';
 import { syncLaundrySchedule, isLaundryTask } from './_ticktickLaundry.js';
 import { avoidsSwimmingPeriod, hasSwimmingTag, postponeSwimmingTasks, readHairWashSchedule, readSwimmingCycle } from './_lifeSwimming.js';
@@ -904,7 +905,21 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
         }
       }
       if (state.briefing && !historyError && allowed('daily-plan')) state.briefing.rules = run;
-      if (!historyError && maintainsDates) await kv.set(DAILY_PLAN_KEY, state);
+      if (!historyError && maintainsDates) {
+        if (state.briefing && allowed('daily-plan')) {
+          state.briefing.saveSeq = await kv.incr(PLAN_SAVE_SEQ_KEY);
+          await kv.set(DAILY_PLAN_KEY, state);
+          if (state.briefing.date) await kv.set(dailyPlanHistoryKey(state.briefing.date), { connectionId, briefing: state.briefing }, { ex: 8 * 86400 });
+        } else if (!state.briefing) {
+          await kv.set(DAILY_PLAN_KEY, state);
+        } else {
+          // 已有旧简报但本轮跳过每日排期（如日历故障）：刷新后的 history/historyThrough 仍要落库——
+          // BonFit 同步读 historyThrough 判定刷新窗口（_lifeTraining.ts）；旧简报与保存序号保持不变，
+          // 旧简报的历史条目不重写。
+          await kv.set(DAILY_PLAN_KEY, state);
+        }
+        // 跳过每日排期时保留原简报与序号，不把旧简报当成新排期保存。
+      }
       await saveRun(run);
       const incomplete = run.results.filter(result => handlers[result.id] && (result.status !== 'success' || result.deferred));
       const complete = incomplete.length === 0;
@@ -919,7 +934,17 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
         const result = run.results.find(r => r.id === id)!;
         return { matched: result.matched, updated: result.updated };
       };
-      return { busy: false, connected: true, updated, alwaysToday: aggregate('always-today'), timedTasks: aggregate('visibility-timed'), dailyPlan: state.summary, details: state.briefing, rules: run,
+      // C.1（补测缺口 2）：回执身份按执行后确认状态核对——可见性规则会在本轮内改写
+      // 隐藏标签（含执行中给任务加 hidden）；draft.commit 后已逐任务从上游回读验证，
+      // committedValues 即执行后确认状态。不再采用执行前读取的 tasks，避免回执带出
+      // 执行前可见、执行中已被规则隐藏的旧身份。写入/回读验证失败的任务（如单条回读
+      // 503，committed 保留执行前初值、与上游可能不一致）属未核实——从回执可见集合
+      // 排除（只记录、不重放写入）；无法确认时保留数字、去掉身份。
+      const unverified = draft.unverifiedTaskIds();
+      const liveVisibleKeys = new Set(draft.committedValues()
+        .filter(task => !hasHiddenTag(task) && !unverified.has(task.id))
+        .map(task => `${task.projectId}:${task.id}`));
+      return { busy: false, connected: true, updated, alwaysToday: aggregate('always-today'), timedTasks: aggregate('visibility-timed'), dailyPlan: state.summary, details: state.briefing ? projectRestrictedPlan(state.briefing, liveVisibleKeys) : state.briefing, rules: run,
         ...(sleeping ? { skipped: 'sleep-window' } : {}),
         rulesComplete: complete, partial: !complete && run.results.some(result => result.status === 'success'),
         reconcile: retryable.length > 0 && !rainOnly && !uncertainWrite && !sleeping,

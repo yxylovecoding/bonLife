@@ -247,7 +247,7 @@ export default function LifeCalendar({ app, owner, onExpired }: { app: LifeAppKi
       <div className="life-done-toolbar"><span role="status">{trainingSource.busy ? '读取运动计划…' : trainingSource.current?.syncedAt ? 'TickTick · 已同步' : 'TickTick · 尚未同步'}</span>
         <div className="life-training-actions"><button disabled={trainingSource.busy || !trainingSource.current} onClick={() => setTrainingSettingsOpen(true)}>管理项目</button>
           <button disabled={loading || syncing || trainingSource.busy} onClick={() => void trainingSource.refresh(true)}>同步运动</button></div></div>
-      {app === 'fit' && <LifeAssistantBind />}
+      <LifeAssistantBind />
       {rolling && <details className="life-training-details"><summary>运动项目</summary><p className="life-training-schedule">{rolling.coverage.map(({ task, completed, lastCompleted }) => <span key={task.id}>{task.name}{task.tags?.length ? <small className="life-training-tags">{task.tags.join(' · ')}</small> : null} · {completed ? '已完成' : '待完成'}{lastCompleted ? ` · 上次 ${lastCompleted.slice(5).replace('-', '.')}` : ''}</span>)}</p></details>}
       {trainingSource.error && <p className="life-error" role="alert">{trainingSource.error}</p>}
       {!trainingSource.busy && trainingSource.current && !hasTrainingSource && <p className="life-empty-state">{trainingSource.current.connected ? '未找到运动待办' : <>TickTick 未连接 · <a href="https://bill.bonbills.cn/calendar" target="_blank" rel="noreferrer">连接 TickTick ↗</a></>}</p>}
@@ -320,6 +320,7 @@ export default function LifeCalendar({ app, owner, onExpired }: { app: LifeAppKi
       })}</div>
     </section>}
     {kind === 'body' && saved && <p className="life-empty-state" role="status">已保存</p>}
+    {kind !== 'training' && <section className="life-training-source" aria-label="连接微信 BonLife 小工具"><LifeAssistantBind /></section>}
     {kind !== 'done' && kind !== 'body' && <footer className="life-footer"><div className="life-footer-left"><div className="life-cycle-key" aria-label="周期阶段">{cyclePhaseRanges(cycle).map(({ phase }) =>
         <span key={phase} className={`life-period-key phase-${phase}`}><i aria-hidden="true" />{CYCLE_GUIDANCE[phase].label}</span>)}</div>
       <button disabled={year <= 1900} onClick={() => setSelection((previous) => ({ ...previous, year: previous.year - 1 }))}>往年同月</button></div>

@@ -13,6 +13,13 @@ export interface TickTickPlanTask {
   durationBasis?: string;
   sourceRule?: 'always-today';
   reasons: string[];
+  start?: string;
+  end?: string;
+}
+
+export interface TickTickPlanInput {
+  id: string; projectId: string; title: string; status?: number;
+  isAllDay?: boolean; startDate?: string; dueDate?: string; timeZone?: string; tags?: string[];
 }
 
 export interface TickTickPlanReservation {
@@ -23,10 +30,16 @@ export interface TickTickPlanReservation {
   additionalMinutes: number;
   coveredByCalendar?: boolean;
   elapsedInterval?: { start: string; end: string };
+  // 军师方案 C（TEA-14558 候选）：构造时按同一项目与任务 ID 标注隐藏项——
+  // 受限响应面（同步/replan 回执、小工具与 PA Orche 查询）据此不回隐藏项标题/原始 ID/标签；
+  // 本人网页 plan-details 保留主线展示。旧快照构造的行无此标志，按原样保留、不追溯推算。
+  hidden?: boolean;
 }
 
 export interface TickTickPlanDetails {
   rules?: SchedulingRun;
+  saveSeq?: number;
+  inputs?: TickTickPlanInput[];
   date: string;
   generatedAt: string;
   selected: TickTickPlanTask[];

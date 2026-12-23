@@ -260,9 +260,105 @@ export async function runStorageOperation(tx: StorageTransaction, operation: Sto
       } else return [-1, ''];
       current.status = 'revoked';
       current.revokedAt = args[3];
+      current.authVersion = Number(current.authVersion || 1) + 1;
       const encoded = JSON.stringify(current);
       await tx.set(key, encoded);
       return [1, encoded];
+    }
+    case 'consume-site-bind': {
+      const mode = args[5];
+      if (mode === 'code') {
+        const raw = await tx.get(key);
+        if (!raw) return [0, ''];
+        const code = json(raw);
+        if (Number(code.expiresAt) <= Number(args[0])) {
+          await tx.remove(key);
+          return [-1, ''];
+        }
+        if (code.bonAccountId !== args[1]) return [-2, ''];
+      } else if (mode === 'reuse') {
+        const legacyRaw = fourth ? await tx.get(fourth) : null;
+        if (!legacyRaw) return [-3, ''];
+        const legacy = json(legacyRaw);
+        if (legacy.status !== 'active' || legacy.bonAccountId !== args[1] || legacy.bindingId !== args[6]) return [-3, ''];
+      } else return [-4, ''];
+      const currentRaw = await tx.get(second);
+      if (currentRaw) {
+        const current = json(currentRaw);
+        if (current.status === 'active') return [2, ''];
+      }
+      const next = json(args[2]);
+      if (next.bonAccountId !== args[1] || next.status !== 'active' || next.bindingId !== args[4]) return [-2, ''];
+      await tx.set(second, args[2]);
+      await tx.hset(third, { [args[3]]: args[4] });
+      if (mode === 'code') await tx.remove(key);
+      return [1, args[2]];
+    }
+    case 'write-bonlife-record': {
+      // 与 WRITE_BONLIFE_RECORD 同一语义：版本核对与写入在一个事务内，只能一个成功。
+      const raw = await tx.hget(key, args[0]);
+      const mode = args[1];
+      if (raw !== null && raw !== '') {
+        const cur = json(raw);
+        if (mode === 'add') return [0, raw];
+        if ((cur.revision ?? '') !== args[2]) return [-2, raw];
+        if (mode === 'delete') { await tx.hdel(key, [args[0]]); return [1, '']; }
+        await tx.hset(key, { [args[0]]: args[3] });
+        return [1, args[3]];
+      }
+      if (mode === 'add') { await tx.hset(key, { [args[0]]: args[3] }); return [1, args[3]]; }
+      return [-1, ''];
+    }
+    case 'update-bonlife-preview': {
+      const entry = await tx.key(key);
+      const raw = entry?.value ?? null;
+      if (!raw) return [0, ''];
+      const previousExpiry = entry?.expiresAt ?? null;
+      const writeRecord = async (record: unknown) => {
+        const encoded = JSON.stringify(record);
+        if (previousExpiry !== null) {
+          const remaining = previousExpiry - tx.now;
+          if (remaining <= 0) { await tx.remove(key); return null; }
+          await tx.set(key, encoded, { px: remaining });
+        } else {
+          await tx.set(key, encoded);
+        }
+        return encoded;
+      };
+      const rec = json(raw);
+      const mode = args[0];
+      if (mode === 'claim') {
+        if (rec.status !== 'pending') return [2, raw];
+        if (Number(rec.expiresAt) <= Number(args[1])) {
+          rec.status = 'expired';
+          rec.updatedAt = args[2];
+          return [3, await writeRecord(rec) ?? ''];
+        }
+        const bindingRaw = second ? await tx.get(second) : null;
+        if (!bindingRaw) return [4, raw];
+        const binding = json(bindingRaw);
+        if (binding.status !== 'active' || binding.bindingId !== args[3]
+          || Number(binding.authVersion || 1) !== Number(args[4])) return [4, raw];
+        if (rec.bindingId !== args[3]) return [4, raw];
+        rec.status = 'committing';
+        rec.updatedAt = args[2];
+        return [1, await writeRecord(rec) ?? ''];
+      }
+      if (mode === 'finish') {
+        if (rec.status !== 'committing') return [2, raw];
+        rec.status = args[5];
+        rec.updatedAt = args[2];
+        if (args[6]) rec.result = json(args[6]);
+        return [1, await writeRecord(rec) ?? ''];
+      }
+      if (mode === 'cancel') {
+        if (rec.status === 'cancelled') return [1, raw];
+        if (rec.status !== 'pending') return [2, raw];
+        rec.status = 'cancelled';
+        rec.updatedAt = args[2];
+        return [1, await writeRecord(rec) ?? ''];
+      }
+      return [-1, ''];
     }
   }
 }

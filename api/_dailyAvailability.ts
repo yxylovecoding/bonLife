@@ -169,7 +169,9 @@ export function dayAvailability(options: {
       const key = JSON.stringify([task.projectId, task.id]);
       let item = taskReservations.get(key);
       if (!item) {
-        item = { id: task.id, projectId: task.projectId, title: task.title, intervals: [], additionalMinutes: 0 };
+        // 军师方案 C：构造时按任务标签（hidden/bon-hidden）标注隐藏项——受限响应面据此
+        // 剥离身份；占时计算（taskOccupiedMinutes 等）仍含隐藏项，不受标注影响。
+        item = { id: task.id, projectId: task.projectId, title: task.title, intervals: [], additionalMinutes: 0, hidden: hasHiddenTag(task) };
         taskReservations.set(key, item);
       }
       return item;

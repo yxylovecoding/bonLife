@@ -1,14 +1,20 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { miniToolSecret } from './_bonfitAgentAuth.js';
 import { readSession, sameOrigin } from './_auth.js';
-import { canonicalWxUin, issueBindCode, listBindings, revokeAccountBinding } from './_bonfitBind.js';
+import { canonicalWxUin, issueBindCode, issueSiteBindCode, listBindings, revokeAccountBinding } from './_bonfitBind.js';
 
-async function browserAccountId(req: VercelRequest) {
+async function browserSession(req: VercelRequest) {
   const session = await readSession(req);
   if (!session?.accountId) return null;
   const expected = req.headers['x-bonbills-account'];
   if (expected !== undefined && expected !== session.accountId) return null;
-  return session.accountId;
+  return session;
+}
+
+function maskUsername(username: string) {
+  if (!username) return '已连接账号';
+  if (username.length <= 2) return `${username.slice(0, 1)}*`;
+  return `${username.slice(0, 1)}***${username.slice(-1)}`;
 }
 
 function jsonBody(req: VercelRequest): Record<string, unknown> | null {
@@ -31,12 +37,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(405).json({ error: '请求方式不支持' });
   }
   try {
-    const accountId = await browserAccountId(req);
+    const session = await browserSession(req);
+    const accountId = session?.accountId;
     if (!accountId) return res.status(401).json({ error: '请先登录' });
     if (req.method === 'GET') return res.status(200).json({ bindings: await listBindings(accountId) });
     const body = jsonBody(req);
     if (!body || typeof body.action !== 'string') return res.status(400).json({ error: '请求格式无效' });
     const fields = Object.keys(body).sort();
+    if (body.action === 'issue-site' && fields.length === 1) {
+      if (!miniToolSecret()) return res.status(503).json({ error: '微信小工具暂时无法连接' });
+      return res.status(200).json(await issueSiteBindCode(accountId, maskUsername(session.username)));
+    }
     if (body.action === 'issue-minitool' && fields.length === 1) {
       if (miniToolSecret()) {
         return res.status(200).json(await issueBindCode(accountId, Date.now(), 'approved-tool'));

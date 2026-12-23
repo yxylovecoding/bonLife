@@ -45,6 +45,7 @@ const rewrites: Record<string, { route: 'outlook-calendar' | 'auth'; app: string
   'notion-readinglist': { route: 'outlook-calendar', app: 'notion-readinglist' },
   'bonfit-bind': { route: 'auth', app: 'bonfit-bind' },
   'bonfit-agent': { route: 'auth', app: 'bonfit-agent' },
+  'bonlife-agent': { route: 'auth', app: 'bonlife-agent' },
 };
 const mime: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',

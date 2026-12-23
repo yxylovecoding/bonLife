@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runRuleReplan } from './_ruleReplan';
 import { replanRemainingToday } from './_ticktickReplan';
 import { defaultRuleConfig, readRuleConfig, removeSchedulingRule, type SchedulingRuleId } from '../src/utils/schedulingRules';
-import { DAILY_PLAN_KEY, DAILY_PLAN_SETTINGS_KEY } from './_ticktickDailyPlan';
+import { DAILY_PLAN_KEY, DAILY_PLAN_SETTINGS_KEY, PLAN_SAVE_SEQ_KEY } from './_ticktickDailyPlan';
 import { BEIJING, GUANGZHOU, DEFAULT_INTERNSHIP_RULES } from '../src/utils/internship';
 import type { TickTickTask } from './_ticktickTrips';
 
@@ -16,6 +16,7 @@ vi.mock('./_accountKv.js', () => ({ kv: {
   mset: async (values: Record<string, unknown>) => { for (const [key, value] of Object.entries(values)) m.data.set(key, structuredClone(value)); },
   get: async (key: string) => structuredClone(m.data.get(key) ?? null), hgetall: async (key: string) => structuredClone(m.data.get(key) ?? null),
   eval: async (_script: string, [key]: string[]) => { m.data.delete(key); return 1; },
+  incr: async (key: string) => { const next = Number(m.data.get(key) ?? 0) + 1; m.data.set(key, next); return next; },
   set: async (key: string, value: unknown) => { m.data.set(key, structuredClone(value)); return 'OK'; },
 } }));
 vi.mock('./_ticktickLock.js', () => ({ acquireTickTickLock: m.acquire, releaseTickTickLock: m.release }));
@@ -105,7 +106,10 @@ describe('日历故障隔离与恢复', () => {
       await runRuleReplan({ scope: 'visibility' });
       expect(m.tasks[0].tags).toEqual(original.tags);
     }
-  });
+    // 本用例共 3 次 runRuleReplan（hourly＋visibility×2），工作量为邻近单次排期用例的数倍：
+    // 单跑实测 ~1.4s，全套 193 文件并行负载下可能越过默认 5s 上限——给足超时余量
+    // （断言不变），避免负载敏感型抖动超时。
+  }, 15_000);
   it.each((['full', 'hourly', 'visibility'] as const).flatMap(scope => ['班', '休'].map(sceneTag => ({ scope, sceneTag }))))(
     '$scope 沿用日子目录和 boncal $sceneTag 场景，固定今日不能覆盖工休', async ({ scope, sceneTag }) => {
     const rest = sceneTag === '班' ? '2026-11-14' : '2026-11-13', next = sceneTag === '班' ? '2026-11-16' : '2026-11-14';
@@ -209,6 +213,26 @@ describe('日历故障隔离与恢复', () => {
     expect(m.tasks[2].dueDate).toContain(day);
     const recoveredWrites = m.write.mock.calls.length;
     await runRuleReplan({ scope }); expect(m.write).toHaveBeenCalledTimes(recoveredWrites); expect(m.create).not.toHaveBeenCalled();
+  });
+  it('日历故障跳过排期时，刷新后的完成历史仍落库；旧简报与保存序号不变', async () => {
+    fail();
+    m.tasks = [task('plain', { tags: ['always-today', 'routine'], dueDate: '2026-11-04T00:00:00+0800' })];
+    // 新增完成记录：今天 09:00，落在旧 historyThrough（11-02）窗口之后，待刷新进 history。
+    m.history = [{ ...m.tasks[0], id: 'done-today', title: 'done-today', status: 2, completedTime: `${day}T09:00:00+08:00` }];
+    const old = { connectionId: hash, history: [], deadlines: {}, historyThrough: '2026-11-02T00:00:00.000Z',
+      summary: { date: '2026-11-02', todayCount: 1 },
+      briefing: { date: '2026-11-02', selected: [], saveSeq: 5, rules: { generatedAt: '2026-11-02T01:00:00Z' } } };
+    m.data.set(DAILY_PLAN_KEY, old);
+    const result = await runRuleReplan({ scope: 'full' });
+    expect(status(result, 'daily-plan').status).toBe('skipped');
+    const saved = m.data.get(DAILY_PLAN_KEY);
+    // 历史刷新成功：新增完成记录随 history 落库、historyThrough 推进（BonFit 同步读它判定刷新窗口）。
+    expect(saved.history.map((record: { id: string }) => record.id)).toContain('done-today');
+    expect(Date.parse(saved.historyThrough)).toBeGreaterThan(Date.parse(old.historyThrough));
+    // 旧简报与保存序号不变，PLAN_SAVE_SEQ 不递增。
+    expect(saved.briefing).toEqual(old.briefing);
+    expect(saved.summary).toEqual(old.summary);
+    expect(m.data.get(PLAN_SAVE_SEQ_KEY)).toBeUndefined();
   });
   it('部分完成不能满足用户绑定的前序；独立心愿仍提交，重跑复用已确认实例', async () => {
     fail(); m.locationFailure = true; config([], { 'moving-date': ['always-today'] });

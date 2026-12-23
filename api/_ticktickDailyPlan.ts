@@ -13,7 +13,16 @@ import { calendarDateInTimeZone, createRoutineSceneDateFinder, cycleEnd, isAlway
 
 export const DAILY_PLAN_KEY = 'ticktick:daily-plan:v1';
 export const DAILY_PLAN_SETTINGS_KEY = 'ticktick:daily-plan-settings:v1';
+export const PLAN_SAVE_SEQ_KEY = 'ticktick:daily-plan-seq:v1';
 const DAY = 86_400_000;
+const MINUTE = 60_000;
+const localIso = (ms: number) => new Date(ms + 8 * 3600_000).toISOString().slice(0, 19) + '+08:00';
+const taskSlot = (task: TickTickTask) => {
+  if (task.isAllDay !== false) return {};
+  const start = task.startDate ? Date.parse(task.startDate) : NaN;
+  const end = task.dueDate ? Date.parse(task.dueDate) : NaN;
+  return Number.isFinite(start) && Number.isFinite(end) && end > start ? { start: localIso(start), end: localIso(end) } : {};
+};
 const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T12:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / DAY);
 const tags = (task: TickTickTask) => (task.tags ?? []).map((tag) => tag.normalize('NFKC').trim().toLowerCase());
@@ -308,6 +317,7 @@ export function planTickTickDay(options: {
       id: task.id, projectId: task.projectId, title: task.title, ...estimateTaskDuration(task),
       ...(fixedToday ? { sourceRule: 'always-today' as const } : {}),
       reasons: [fixedToday ? 'Orche 固定今日规则' : task.isAllDay === false ? '保留原定时间' : '已预留待办'],
+      ...taskSlot(task),
     };
   });
   const selectedSprays = new Set(state.history.filter(task => !excluded(task) && !tags(task).includes('不关我事')
@@ -334,6 +344,8 @@ export function planTickTickDay(options: {
     const choose = reachedMinimumInterval && !sprayConflict
       && (mustRetain || (!recentRefill && used + candidate.minutes <= available && fits));
     if (choose) {
+      const chosenSlot = remainingSlots.find(([start, end]) => end - start >= candidate.minutes * MINUTE);
+      const chosenStart = chosenSlot?.[0];
       const reasons = [lastDay ? '按上次实际完成时间排序，最久没做的优先' : '尚无匹配的完成记录，优先补齐轮换'];
       if (fromBacklog) reasons.push('从明日事补入');
       if (lastDay) reasons.push(`上次完成 ${lastDay}`);
@@ -344,7 +356,8 @@ export function planTickTickDay(options: {
       reasons.push(fits && used + candidate.minutes <= available ? `预计 ${candidate.minutes} 分钟，可放入剩余空档`
         : '当前空档不足，仍保留；需要手动协调时间');
       selectedDetails.push({ id: candidate.task.id, projectId: candidate.task.projectId, title: candidate.task.title,
-        ...estimateTaskDuration(candidate.task), minutes: candidate.minutes, reasons });
+        ...estimateTaskDuration(candidate.task), minutes: candidate.minutes, reasons,
+        ...(chosenStart !== undefined ? { start: localIso(chosenStart), end: localIso(chosenStart + candidate.minutes * MINUTE) } : {}) });
       occupySlots(remainingSlots, candidate.minutes);
       if (kind) selectedSprays.add(kind);
       used += candidate.minutes;
@@ -380,7 +393,10 @@ export function planTickTickDay(options: {
     deferredCount: deferred, cycleRiskCount: cycleRisks.size, oversizedCount };
   state.summary = summary;
   const { importantReservations, remainingWindows, ...breakdown } = calendarDay.breakdown;
-  state.briefing = { date: today, generatedAt: now.toISOString(), selected: finalSelected, breakdown: {
+  state.briefing = { date: today, generatedAt: now.toISOString(), selected: finalSelected,
+    inputs: tasks.filter(pending).map(task => ({ id: task.id, projectId: task.projectId, title: task.title,
+      status: task.status ?? 0, isAllDay: task.isAllDay, startDate: task.startDate, dueDate: task.dueDate,
+      timeZone: task.timeZone, tags: Array.isArray(task.tags) ? [...task.tags] : [] })), breakdown: {
     ...breakdown,
     remainingWindows: remainingWindows.map(([start, end]) => ({ start: new Date(start).toISOString(), end: new Date(end).toISOString() })),
     important: importantReservations.map(({ task, additionalMinutes }) => ({ id: task.id, projectId: task.projectId,

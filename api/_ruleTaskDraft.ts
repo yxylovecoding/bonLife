@@ -85,6 +85,9 @@ export class RuleTaskDraft {
   private created = new Set<string>();
   private createdBy = new Map<string, SchedulingRuleId>();
   private committed = new Map<string, TickTickTask>();
+  // C.1 补测缺口 2（军师 bde064c 复审）：写入/回读验证失败的任务——committed 保留
+  // 执行前初值、与上游可能已不一致；回执可见集合须将其排除（不重放写入）。
+  private unverified = new Set<string>();
   private removed = new Map<string, SchedulingRuleId>();
   private realIds = new Map<string, string>();
   constructor(private source: TickTickApi, tasks: TickTickTask[], private protectedDateTaskIds: ReadonlySet<string> = new Set()) {
@@ -93,6 +96,8 @@ export class RuleTaskDraft {
     this.tasks = new Map(tasks.map(t => [t.id, structuredClone(t)]));
   }
   committedValues() { return [...this.committed.values()].map(t => structuredClone(t)); }
+  // 回读/验证失败的任务 ID（回执可见集合排除用；只记录，不触发任何写入）。
+  unverifiedTaskIds(): ReadonlySet<string> { return this.unverified; }
   values() { return [...this.tasks.values()].map(t => structuredClone(t)); }
   dateOwner(taskId: string) { return this.owners.get(taskId)?.get('date'); }
   // Re-evaluate successful visibility proposals against final task dates.
@@ -342,7 +347,8 @@ export class RuleTaskDraft {
         const fresh = await this.source.getTask(task.projectId, task.id), original = this.original.get(task.id)!;
         verify(fresh, original, original, 'before');
         validated.add(task.id);
-      } catch (error) { fail([...ownerIds(task.id), ...this.removed.has(task.id) ? [this.removed.get(task.id)!] : []], error); }
+        // 首次写前核验通过——此后写入/回读各阶段失败由各自 catch 记未核实。
+      } catch (error) { this.unverified.add(task.id); fail([...ownerIds(task.id), ...this.removed.has(task.id) ? [this.removed.get(task.id)!] : []], error); }
     }
     let updated = 0;
     const removalDepth = (taskId: string) => {
@@ -412,7 +418,7 @@ export class RuleTaskDraft {
           for (const [requested, actual] of assigned.ids) this.realIds.set(requested, actual);
           this.committed.set(taskId, saved); updated++;
           for (const owner of ownerIds(taskId).filter(allowed)) this.writeCounts.set(owner, (this.writeCounts.get(owner) ?? 0) + 1);
-        } catch (error) { fail(ownerIds(taskId), error); }
+        } catch (error) { this.unverified.add(taskId); fail(ownerIds(taskId), error); }
       }
       for (const [taskId, owner] of removals) {
         if (options && owner !== stages[index] || !allowed(owner) || !validated.has(taskId)) continue;
@@ -441,7 +447,7 @@ export class RuleTaskDraft {
           this.committed.delete(taskId); updated++;
           this.writeCounts.set(owner, (this.writeCounts.get(owner) ?? 0) + 1);
         }
-        catch (error) { fail([owner], error); }
+        catch (error) { this.unverified.add(taskId); fail([owner], error); }
       }
       if (options) await options.afterRule(stages[index]!);
     }

@@ -6,7 +6,7 @@ import type { SceneCity } from '../src/models/types.js';
 import type { TripForecast, WeatherSnapshot } from '../src/clothes/types.js';
 
 const fields = ['temperature_2m_min', 'temperature_2m_max', 'apparent_temperature_min', 'apparent_temperature_max', 'precipitation_sum', 'wind_speed_10m_max'];
-export async function readDailyWeather(location: SceneCity, start: string, end: string, timezone: string): Promise<TripForecast> {
+export async function readDailyWeather(location: SceneCity, start: string, end: string, timezone: string, options: { readOnly?: boolean } = {}): Promise<TripForecast> {
   if (start > end) return { days: {}, stale: false };
   const today = deviceDate(new Date(), timezone), boundary = shiftDay(today, -5);
   const latitude = Number(location.latitude.toFixed(3)), longitude = Number(location.longitude.toFixed(3));
@@ -46,8 +46,10 @@ export async function readDailyWeather(location: SceneCity, start: string, end: 
       });
       if (!Object.keys(days).length) throw new WeatherRequestError('schema');
       const result = { days, fetchedAt, stale: false };
-      stage = 'cache-write';
-      await kv.set(key, result, { ex: range.archive ? 30 * 86400 : 86400 });
+      if (!options.readOnly) {
+        stage = 'cache-write';
+        await kv.set(key, result, { ex: range.archive ? 30 * 86400 : 86400 });
+      }
       return result;
     } catch (error) {
       console.warn('[daily-weather-failure]', JSON.stringify({ stage, archive: range.archive, ...weatherFailureDetails(error) }));

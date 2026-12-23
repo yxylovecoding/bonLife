@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { readTickTickPlanDetails } from './_ticktickPlanDetails';
+import { readTickTickPlanDetails, readTickTickPlanDetailsFor } from './_ticktickPlanDetails';
 import { DAILY_PLAN_KEY } from './_ticktickDailyPlan';
 const { data, upstream, write } = vi.hoisted(() => ({ data: new Map<string, any>(), upstream: vi.fn(), write: vi.fn() }));
 vi.mock('@vercel/kv', () => ({ kv: { get: async (key: string) => structuredClone(data.get(key) ?? null), set: write } }));
@@ -47,4 +47,20 @@ it('按计划日期筛选，昨日轮次跨午夜才写入也不能成为今日�
   data.set(DAILY_PLAN_KEY, { connectionId: createHash('sha256').update('test-token').digest('hex'),
     briefing: { date: '2026-11-12', generatedAt: '2026-11-12T16:00:30Z', selected: [] } });
   expect(await readTickTickPlanDetails()).toBeNull();
+});
+
+it('公开 plan-details 不返回排期读入的隐藏待办 inputs，内部核对可显式读取', async () => {
+  const inputs = [{ id: 'hidden-1', projectId: 'p1', title: '隐藏待办标题', status: 0, isAllDay: false,
+    startDate: '2026-10-05T20:30:00+08:00', dueDate: '2026-10-05T20:45:00+08:00', timeZone: 'Asia/Shanghai', tags: ['hidden'] }];
+  const briefing = { date: '2026-10-05', generatedAt: '2026-10-05T10:00:00Z', selected: [], inputs };
+  data.set('ticktick:connection:v1', { encryptedToken: {} });
+  data.set(DAILY_PLAN_KEY, { connectionId: createHash('sha256').update('test-token').digest('hex'), briefing });
+  const pub = await readTickTickPlanDetails();
+  expect(pub).not.toHaveProperty('inputs');
+  expect(JSON.stringify(pub)).not.toContain('隐藏待办标题');
+  const pubFor = await readTickTickPlanDetailsFor('2026-10-05');
+  expect(pubFor).not.toHaveProperty('inputs');
+  expect(JSON.stringify(pubFor)).not.toContain('隐藏待办标题');
+  const internal = await readTickTickPlanDetailsFor('2026-10-05', { includeInputs: true });
+  expect(internal?.inputs).toEqual(inputs);
 });

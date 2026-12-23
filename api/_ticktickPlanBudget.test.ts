@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import LifePlanDetails from '../src/life/LifePlanDetails';
 import { planTickTickDay, type DailyPlanState } from './_ticktickDailyPlan';
+import { projectRestrictedPlan } from './_ticktickPlanDetails';
 import { withActiveRule, withRulePolicy } from './_rulePolicy';
 import { defaultRuleConfig } from '../src/utils/schedulingRules';
 import type { TickTickTask } from './_ticktickTrips';
@@ -100,5 +101,41 @@ describe('后台排期与页面共用预算', () => {
     })));
     expect(shown(s)).toContain('<span>看电影</span><span>本轮安排 · 120 分钟</span>');
     expect(s.briefing!.breakdown?.fixedAdditionalMinutes).toBe(0);
+  });
+  it('隐藏项仍计时而身份受控：重叠只扣一次、额外预留与剩余额度不变、未隐藏定时项仍可见、旧标签兼容', () => {
+    const s = state();
+    const timed = (id: string, start: string, end: string, minutes: number, tags: string[] = []): TickTickTask => ({
+      ...task(id, minutes, 3), isAllDay: false, tags,
+      startDate: `${today}T${start}:00+08:00`, dueDate: `${today}T${end}:00+08:00`,
+    });
+    planTickTickDay({ state: s, today, now: new Date(`${today}T16:00:00+08:00`), calendarState: {},
+      tasks: [
+        timed('可见定时项', '20:00', '20:15', 15),
+        timed('隐藏重叠项', '20:10', '20:25', 15, ['hidden']),
+        timed('旧标签隐藏项', '21:00', '21:15', 15, ['bon-hidden']),
+      ],
+      availability: { startDate: today, endDate: '2026-11-12', events: [] },
+    });
+    const breakdown = s.briefing!.breakdown!;
+    // 重叠只扣一次：20:00-20:15 与 20:10-20:25 取并集 25 分钟，加 21:00-21:15 的 15 分钟＝40；
+    // 若逐项相加会是 45——40 证明隐藏与可见项的占用并集只扣一次（隐藏占用仍计时）。
+    expect(breakdown.taskOccupiedMinutes).toBe(40);
+    // 网页展示保留主线：未隐藏定时项仍可见（隐藏项在网页的展示由主线用例保障）。
+    expect(shown(s)).toContain('可见定时项');
+    // 行按构造时标注 hidden（同一项目与任务 ID；受限响应面的受控投影依据，旧标签 bon-hidden 兼容）。
+    const rows = breakdown.taskReservations!;
+    expect(rows.find(item => item.id === '隐藏重叠项')?.hidden).toBe(true);
+    expect(rows.find(item => item.id === '旧标签隐藏项')?.hidden).toBe(true);
+    expect(rows.find(item => item.id === '可见定时项')?.hidden).toBeFalsy();
+    // 受控投影（C.1）后额外预留与剩余额度不变（计时口径保留），隐藏项身份不回传；
+    // 实时可见集合仅含「可见定时项」（同项目与任务 ID），隐藏行与缺标记行均去身份。
+    const stripped = projectRestrictedPlan(s.briefing!, new Set(['inbox:可见定时项']));
+    expect(stripped.breakdown!.taskOccupiedMinutes).toBe(breakdown.taskOccupiedMinutes);
+    expect(stripped.breakdown!.taskAdditionalMinutes).toBe(breakdown.taskAdditionalMinutes);
+    expect(stripped.breakdown!.newTaskCapacityMinutes).toBe(breakdown.newTaskCapacityMinutes);
+    const strippedText = JSON.stringify(stripped.breakdown!.taskReservations);
+    expect(strippedText).not.toContain('隐藏重叠项');
+    expect(strippedText).not.toContain('旧标签隐藏项');
+    expect(strippedText).toContain('可见定时项');
   });
 });
