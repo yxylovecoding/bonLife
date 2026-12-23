@@ -4,7 +4,7 @@
   "compatibility_date": "2026-10-24",
   "workers_dev": true,
   "preview_urls": false,
-  "vars": { "ORIGIN": "https://bonbills.onrender.com", "MONTHLY_BACKUP_ENABLED": "true" },
+  "vars": { "ORIGIN": "https://bonbills.onrender.com", "VERCEL_ORIGIN": "https://bonbills.vercel.app", "MONTHLY_BACKUP_ENABLED": "true" },
   "triggers": { "crons": ["1 0-16,21-23 * * *", "0 4,9,12,14,16 * * *", "10 0 1 * *"] },
   "durable_objects": { "bindings": [{ "name": "SCHEDULER_QUEUE", "class_name": "SchedulerQueue" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SchedulerQueue"] }],

@@ -1,6 +1,6 @@
 {
   "functions": {
-    "api/outlook-calendar.ts": { "maxDuration": 60 },
+    "api/outlook-calendar.ts": { "maxDuration": 300 },
     "api/ticktick-trips.ts": { "maxDuration": 300 }
   },
   "crons": [],

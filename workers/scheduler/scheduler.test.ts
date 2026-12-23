@@ -13,6 +13,17 @@ beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date('2026-10-24T04:
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('cloud schedule', () => {
+  it('同一队列在北京时间元旦零点自动从 Vercel 切回 Render', async () => {
+    const env = { ORIGIN: 'https://render.example', VERCEL_ORIGIN: 'https://vercel.example',
+      SCHEDULER_RUN_SECRET: 'secret', BACKUP_RUN_SECRET: 'backup' };
+    const fetcher = vi.fn(async (_url: URL) => good());
+    vi.stubGlobal('fetch', fetcher);
+    vi.setSystemTime(new Date('2026-12-31T23:59:59+08:00'));
+    await callAction('hourly-replan', env, attempt);
+    vi.setSystemTime(new Date('2027-01-01T00:00:00+08:00'));
+    await callAction('hourly-replan', env, attempt);
+    expect(fetcher.mock.calls.map(call => new URL(String(call[0])).hostname)).toEqual(['vercel.example', 'render.example']);
+  });
   it('runs one morning sequence at 05:01 with no automatic triggers during rest', () => {
     for (let hour = 0; hour < 24; hour++) {
       const base = Date.UTC(2026, 9, 24, hour);

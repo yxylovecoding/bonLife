@@ -1,6 +1,7 @@
 import type { PossessionItem } from '../src/models/types.js';
 import { privateJson } from './_privateCache.js';
 import { renderJob } from './_renderJob.js';
+import { forwardJobsToRender } from './_hostingRouting.js';
 import { withAccountScope } from './_accountRoute.js';
 import { hydrateMakeupEntries } from '../src/utils/lifeMakeup.js';
 import { DEFAULT_SKIN_SETTINGS, currentSkinSettings, parseSkinSettings, type SkinSettings } from '../src/utils/lifeSkin.js';
@@ -25,7 +26,7 @@ async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Vary', 'Cookie');
   if (!sameOrigin(req)) return res.status(403).json({ error: '请求来源无效' });
   try {
-    if (process.env.VERCEL === '1') {
+    if (forwardJobsToRender()) {
       if (req.method === 'PUT') return renderJob(req, res, 'bonlife');
       if (req.method === 'POST') {
         let action;

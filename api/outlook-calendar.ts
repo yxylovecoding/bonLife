@@ -2,6 +2,7 @@ import { withRulePolicy, hasRulePolicy } from './_rulePolicy.js';
 import { readSchedulingRules } from './_schedulingRules.js';
 import { privateJson } from './_privateCache.js';
 import { renderJob } from './_renderJob.js';
+import { forwardJobsToRender } from './_hostingRouting.js';
 import { withAccountScope } from './_accountRoute.js';
 import { randomUUID } from 'node:crypto';
 import { kv } from './_accountKv.js';
@@ -15,7 +16,7 @@ import { googleCalendarStatus } from './_bonCal/google.js';
 
 async function handler(req: VercelRequest, res: VercelResponse) {
   if (Array.isArray(req.query?.app)) return res.status(400).json({ error: '请求参数无效' });
-  if (process.env.VERCEL === '1' && (req.method === 'POST' || req.method === 'PUT')
+  if (forwardJobsToRender() && (req.method === 'POST' || req.method === 'PUT')
     && !['bonlife', 'bonclothes', 'notion-readinglist'].includes(String(req.query.app ?? '')))
     return renderJob(req, res, 'outlook-calendar');
   if (req.query?.app === 'write') return (await import('./_outlookWriteRoute.js')).default(req, res);

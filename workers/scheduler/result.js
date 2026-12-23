@@ -1,3 +1,5 @@
+import { vercelOnlyWindow } from '../../src/utils/hostingRouting.ts';
+
 const readStages = new Set(['outlook-refresh', 'tasks-read', 'completion-history', 'template-read']);
 const skipReasons = new Set(['rest-window', 'sleep-window', 'restore-pending', 'disconnected']);
 export const actionTimeout = action => action === 'full' || action === 'hourly-replan' ? 320_000
@@ -114,6 +116,9 @@ export async function callAction(action, env, attempt, events, rainRetry) {
   // Also suppress email steps already persisted by an older deployment.
   if (action === 'daily-email') return { outcome: 'skipped', reason: 'email-cancelled' };
   const backup = action === 'monthly-backup';
+  // The monthly backup is due after the temporary window. Select the origin
+  // once before each request, and never replay an uncertain write elsewhere.
+  if (!backup && env.VERCEL_ORIGIN && vercelOnlyWindow()) env = { ...env, ORIGIN: env.VERCEL_ORIGIN };
   const secret = backup ? env.BACKUP_RUN_SECRET : env.SCHEDULER_RUN_SECRET;
   if (!secret) return { outcome: 'failed', reason: 'missing-run-secret', http: 0 };
   const readiness = await waitForOrigin(env, attempt, action);

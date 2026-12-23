@@ -111,6 +111,11 @@ afterEach(() => {
 });
 
 describe('双平台分流', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2027-01-01T05:01:00+08:00'));
+  });
+  afterEach(() => vi.useRealTimers());
   it('BonWell 同步只发给固定 Render 服务，保留账号并过滤无关凭据', async () => {
     const { cookie } = await login();
     const send = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ connected: true }));

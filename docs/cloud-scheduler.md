@@ -2,6 +2,8 @@
 
 Cloudflare Workers Free + SQLite Durable Object 队列负责触发，Render 免费 Web Service 执行业务逻辑，Turso 保存应用数据。GitHub Actions 不再执行任务，旧工作流和手动入口均已移除，月度备份由同一 Cloudflare 队列执行，Vercel Cron 已移除。
 
+2026-12-23 至 12-31 北京时间临时由 Vercel 正式环境执行队列中的排期及通信窗口请求。2027-01-01 00:00 自动恢复 Render，时限与应用端一致，继续使用原队列与三条 Cron。月度备份始终使用 Render。
+
 | 北京时间 | 工作 |
 | --- | --- |
 | 00:01、06:01–23:01 | 普通重排、固定今日、具体时刻显隐 |

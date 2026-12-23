@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { ORCHE_HOST } from '../src/utils/apps.js';
 import { renderJob } from './_renderJob.js';
+import { forwardJobsToRender } from './_hostingRouting.js';
 import {
   allowLoginAttempt, authenticateAccount, clearSessionCookie, createSession,
   deleteSession, keyMatches, readOwnerAccount, readSession, registerAccount, sameOrigin, type Session,
@@ -12,7 +13,7 @@ function sessionResponse(req: VercelRequest, session: Session) {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  if (process.env.VERCEL === '1' && req.query?.app === 'bonfit-bind' && req.method === 'POST'
+  if (forwardJobsToRender() && req.query?.app === 'bonfit-bind' && req.method === 'POST'
     && req.body?.action === 'issue-minitool')
     return renderJob(req, res, 'bonfit-bind');
   if (req.query?.app === 'bonfit-bind') return (await import('./_bonfitBindRoute.js')).default(req, res);
