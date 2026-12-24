@@ -25,6 +25,7 @@ export const MODULE_RESOURCES: Record<FiveModule, Record<string, ResourceSpec>> 
   well: {
     body: { label: '身体指标', fields: [f('metric', '指标', ['体重', '体脂率', '腰围']), f('value', '数值', undefined, true)] },
     mood: { label: '心情', fields: [f('text', '记录内容')] },
+    eyes: { label: '眼睛', fields: [f('text', '记录内容')] },
     symptom: { label: '症状', fields: [f('title', '名称'), f('text', '记录内容')] },
     care: { label: '护理', fields: [f('kind', '护理类型', ['皮肤', '眼部', '化妆']), f('text', '记录内容')] },
     cycle: { label: '周期', fields: [f('length', '周期天数', undefined, true, true), f('text', '记录内容')] },

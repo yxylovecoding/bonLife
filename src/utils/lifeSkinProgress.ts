@@ -1,6 +1,6 @@
-import type { LifeEntries } from './bonLife';
-import { isCalendarDate } from './outlookCalendar';
-import { SKIN_STATES, type SkinPlan, type SkinRecord, type SkinSettings, type SkinState } from './lifeSkin';
+import type { LifeEntries } from './bonLife.js';
+import { isCalendarDate } from './outlookCalendar.js';
+import { SKIN_STATES, type SkinPlan, type SkinRecord, type SkinSettings, type SkinState } from './lifeSkin.js';
 
 const MEDICATION_FIELDS = ['medication', 'morningMedication', 'eveningMedication'] as const;
 function medications(record: Partial<Record<typeof MEDICATION_FIELDS[number], string>>): string[] {

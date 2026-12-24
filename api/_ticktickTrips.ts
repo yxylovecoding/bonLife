@@ -692,6 +692,67 @@ export function routineTaskDate(task: TickTickTask): string | null {
   return calendarDateInTimeZone(task.dueDate || task.startDate, task.timeZone);
 }
 
+// 保存/回读核实专用（军师局部修订 R1）：逐字段严格判定——类型（须字符串）→ 完整格式 →
+// 日历有效性 → 时间范围 → 换算时区，任一步不满足即返回 null（无法核实/不符，转待核实保号）。
+// 日历有效性用 Date.UTC 往返核对真实年月日（闰年 2 月 29、月内日数都须真实），绝不靠 new Date
+// 的自动进位掩盖非法日期（2027-02-29 会被进位成 03-01、2027-04-31 进位成 05-01、13 月进位到
+// 次年 1 月）；时间范围即使无时区后缀也验证（T99:99:00 等非法），不让日期前缀掩盖。带时区值用
+// 已校验分量构造 instant 再换算，不用 Date 松散解析原串。绝不退回日期前缀。合法 UTC 跨日换算
+// 保留。待办查询展示仍用 calendarDateInTimeZone，不受影响。
+export function strictCalendarDateInTimeZone(value: unknown, timeZone = 'Asia/Shanghai'): string | null {
+  // 类型：须字符串（false/0/数字等异常类型直接无法核实，不抛异常）。
+  if (typeof value !== 'string' || value === '') return null;
+  // 完整格式：YYYY-MM-DD，可跟 T 时间（时:分[:秒[.毫秒]]），可跟时区后缀（Z 或 ±HH:MM/±HHMM）。
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:?\d{2})?)?$/.exec(value);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  // 日历有效性：Date.UTC 往返核对年月日真实（自动进位会让月份/日期对不上字面值）。
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  if (probe.getUTCFullYear() !== year || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) return null;
+  // 时间范围：无时区也验证，不让前缀掩盖非法时间。
+  if (m[4] !== undefined) {
+    const hour = Number(m[4]);
+    const minute = Number(m[5]);
+    const second = m[6] !== undefined ? Number(m[6]) : 0;
+    if (hour > 23 || minute > 59 || second > 59) return null;
+  }
+  // 浮动日期（无时区后缀）：日历日即字面年月日。
+  if (m[8] === undefined) return `${m[1]}-${m[2]}-${m[3]}`;
+  // 带时区：用已校验分量构造 instant（不用 Date 松散解析原串，避免自动进位），换算目标时区。
+  const hour = m[4] !== undefined ? Number(m[4]) : 0;
+  const minute = m[5] !== undefined ? Number(m[5]) : 0;
+  const second = m[6] !== undefined ? Number(m[6]) : 0;
+  const millis = m[7] ? Number(m[7].slice(0, 3).padEnd(3, '0')) : 0;
+  let instant = Date.UTC(year, month - 1, day, hour, minute, second, millis);
+  const tz = m[8];
+  if (tz !== 'Z' && tz !== 'z') {
+    const sign = tz[0] === '-' ? -1 : 1;
+    const digits = tz.slice(1).replace(':', '');
+    const tzHour = Number(digits.slice(0, 2));
+    const tzMinute = Number(digits.slice(2, 4));
+    if (tzHour > 23 || tzMinute > 59) return null;
+    instant -= sign * (tzHour * 3_600_000 + tzMinute * 60_000);
+  }
+  try {
+    const parts = dateTimeFormatter('en', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date(instant));
+    const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value;
+    const yy = part('year');
+    const mm = part('month');
+    const dd = part('day');
+    if (!yy || !mm || !dd) return null;
+    return `${yy}-${mm}-${dd}`;
+  } catch {
+    return null;
+  }
+}
+
 export function isPastEyeDrop(task: TickTickTask, today: string): boolean {
   if (!isEyeDrops(task)) return false;
   const date = eyeDropShanghaiDay(task);

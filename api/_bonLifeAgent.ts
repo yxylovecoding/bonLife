@@ -4,7 +4,8 @@ import { authorizeAccountScope, runAccountRequest } from './_accountScope.js';
 import { kv as rawKv } from './_storage.js';
 import {
   accountBindKey, bindingAuthVersion, bindingModules, bindingSubject, bonlifePreviewKey,
-  canonicalWxUin, CONSUME_SITE_BIND, isBonAccountId, readSiteBindCode, SITE_SCOPE, siteBindCodeKey,
+  canonicalWxUin, CLEAR_PENDING_OP, CONSUME_SITE_BIND, isBonAccountId, readSiteBindCode, SITE_SCOPE, siteBindCodeKey,
+  ACK_BONLIFE_PENDING, REGISTER_BONLIFE_PENDING,
   UPDATE_BONLIFE_PREVIEW, wxBindKey, type WxBinding,
 } from './_bonfitBind.js';
 import type { BonfitAgentAuth } from './_bonfitAgentAuth.js';
@@ -12,6 +13,7 @@ import { proofShapeIsValid, verifyPersonalConfirmation } from './_personalConfir
 import { queryBonfit } from './_bonfitTraining.js';
 import {
   calendarDateInTimeZone, decryptTickTickToken, readAllTickTickTasks, routineTaskDate, routineTaskPayload,
+  strictCalendarDateInTimeZone,
   TICKTICK_CONNECTION_KEY, TickTickOpenApiClient,
   type TickTickApi, type TickTickConnection, type TickTickTask,
 } from './_ticktickTrips.js';
@@ -28,6 +30,7 @@ import { OUTLOOK_CONNECTION_KEY, OUTLOOK_READ_STATUS_KEY, readBonCalInputs } fro
 import { resolveCalendarState } from '../src/boncal/daily.js';
 import { isCalendarDate, type OutlookAvailability } from '../src/boncal/events.js';
 import { readBonLifeCalendarMonth, readBonLifeCalendarWeather } from './_bonLifeCalendar.js';
+import { readWellDaySummary } from './_bonLifeWellDay.js';
 import {
   FIVE_MODULES, isFiveModule, isRecordDate, resourceLabel, resourceSpec, validateDraft,
   readRecords, findRecord, writeRecord, newRevision, publicRecord,
@@ -40,6 +43,12 @@ import { readOrchestrateProgress } from './_orchestrateProgress.js';
 import { buildTodayBriefing, buildTrainingBriefing } from './_dailyBriefing.js';
 import { readTrainingSource } from './_lifeTraining.js';
 import { readSwimmingCycle } from './_lifeSwimming.js';
+// 心情（TEA-14557 fd932284）接入网页原数据：bonlife:entries:v1:${年} 哈希 mood:日期 字段，
+// 写入经 SAVE_WELL（写一次回执＋逐版本核对），与网页 save-well 同一脚本、同一账号隔离 KV。
+import { entriesKey, LIFE_SYMPTOM_ENTRIES_KEY } from './_bonLife.js';
+import { SAVE_WELL } from './_lifeWell.js';
+import { verifiedTodoReceipt } from './_bonLifeReceiptProof.js';
+import type { WellDay } from '../src/utils/lifeWell.js';
 import type { DailyBriefing } from '../src/utils/dailyBriefing.js';
 import type { TickTickPlanDetails } from '../src/utils/tickTickPlanDetails.js';
 import { doneWeekDates, doneWeekMonths, doneWeekNumber, groupDoneWeek } from '../src/utils/lifeDone.js';
@@ -127,8 +136,11 @@ export interface ActionPreview {
 // 导出供隔离测试 harness 定位绑定预览快照（D.1 第 2 步默认拒绝的测试注入）。
 export const bindPreviewKey = (id: string) => `auth:bonlife-bind-preview:v1:${id}`;
 const pendingOpKey = (bindingId: string) => `auth:bonlife-pending-op:v1:${bindingId}`;
+const pendingOpsKey = (bindingId: string) => `auth:bonlife-pending-ops:v1:${bindingId}`;
+const receiptKey = (bindingId: string, previewId: string) => `auth:bonlife-receipt:v1:${bindingId}:${previewId}`;
+interface PendingReference { previewId: string; module: 'orche' | 'done' | FiveModule; action: string; retainUntil: number }
 const iso = (now = Date.now()) => new Date(now).toISOString();
-const codeOf = (value: unknown) => Array.isArray(value) ? Number(value[0]) : Number.NaN;
+const codeOf = (value: unknown) => Array.isArray(value) ? Number(value[0]) : typeof value === 'number' ? value : Number.NaN;
 const localDay = (now = Date.now()) => calendarDateInTimeZone(new Date(now).toISOString(), 'Asia/Shanghai')!;
 
 function validAppuin(value: unknown): string | null {
@@ -211,30 +223,168 @@ function isYimuReadonlyCard(preview: ActionPreview): boolean {
 // 独立记录表（bonlife:records:v1:*）的查询、预览、提交、取消、回读在服务端统一关闭，
 // 旧预览同样拦截；一木流水（bills·transaction）查询保留只读接回，Orche/done/cal 等
 // 既有能力不受影响。接回完成后按类别解除关闭。
+// 心情（well·mood）按 TEA-14557 fd932284 已验收契约接入网页原数据（bonlife:entries:v1:*
+// 哈希 mood:日期 字段、SAVE_WELL 写一次回执），不再走独立记录表关闭面。
+// 眼睛（well·eyes）按队长 01a2a580 纠正、对齐前端 d888a3b0 的 well/eyes 新增请求，同接网页原数据
+// （entries 哈希 eyes:日期 字段＋SAVE_WELL 症状索引＋共享妆容），不再走独立记录表关闭面。
 function independentRecordClosed(module: string, resource: string): boolean {
-  return isFiveModule(module) && !(module === 'bills' && resource === 'transaction');
+  if (!isFiveModule(module)) return false;
+  if (module === 'bills' && resource === 'transaction') return false;
+  if (module === 'well' && (resource === 'mood' || resource === 'eyes')) return false;
+  return true;
 }
 
 const INDEPENDENT_RECORD_CLOSED_MESSAGE = '该类别尚未接回原网页数据源，服务端已关闭读写与旧预览提交；请在网页操作';
+
+// 心情/眼睛（TEA-14557 fd932284；眼睛对齐前端 d888a3b0）原数据读写：bonlife:entries:v1:${年} 哈希、
+// 字段 {kind}:日期＝{text, revision}（kind 为 mood 或 eyes）。每账号每天一条、不另建表；写入经 SAVE_WELL
+// （写一次回执＋逐版本核对），与网页 save-well 同一脚本。眼睛另由 SAVE_WELL 同步症状索引、保留共享妆容。
+type WellKind = 'mood' | 'eyes';
+interface MoodEntry { text: string; revision: string }
+function decodeMoodEntry(value: unknown): MoodEntry | null {
+  const entry = typeof value === 'string'
+    ? (() => { try { return JSON.parse(value) as unknown; } catch { return null; } })()
+    : value;
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+  const text = typeof (entry as { text?: unknown }).text === 'string' ? (entry as { text: string }).text : '';
+  const revision = typeof (entry as { revision?: unknown }).revision === 'string' ? (entry as { revision: string }).revision : '';
+  return { text, revision };
+}
+async function readMoodEntry(accountId: string, date: string, kind: WellKind = 'mood'): Promise<MoodEntry | null> {
+  const stored = await runAccountRequest(() => {
+    authorizeAccountScope(accountId);
+    return accountKv.hget<unknown>(entriesKey(Number(date.slice(0, 4))), `${kind}:${date}`);
+  });
+  return decodeMoodEntry(stored);
+}
+
+// 心情/眼睛写入：经 SAVE_WELL 写网页原数据；回读核实 text 与 revision。原子 claim 保证确认只执行一次，
+// SAVE_WELL 回执（bonlife:well-mutation:v1:${mutationId}）与逐版本核对再兜底「只写一次」。
+// 眼睛由 SAVE_WELL 同步症状索引（LIFE_SYMPTOM_ENTRIES_KEY）、保留共享妆容（不传 makeup 即不触妆容）。
+async function commitMood(preview: ActionPreview, scope: string, binding: WxBinding, resource: WellKind = 'mood'): Promise<BonlifeResponse> {
+  const date = String(preview.changes.date ?? '');
+  const operation = preview.action as Operation;
+  const text = operation === 'delete' ? '' : String((preview.changes.fields as Record<string, string> | undefined)?.text ?? '');
+  const baseRevision = String(preview.changes.baseRevision ?? '');
+  if (!isRecordDate(date)) {
+    await finishPreview(preview, 'failed', { code: 'INVALID' });
+    return bonlifeOk({ scope, state: 'conflict', result: { code: 'INVALID' } });
+  }
+  const year = Number(date.slice(0, 4));
+  // R1·丢回包恢复：优先用预览快照里写前持久化的 mutationId（旧预览无则现生成），保证恢复可核对。
+  const mutationId = typeof preview.changes.mutationId === 'string' && preview.changes.mutationId
+    ? String(preview.changes.mutationId) : randomUUID();
+  const payload = JSON.stringify({ date, mutationId, entries: { [resource]: { text, revision: baseRevision } } });
+  const signature = createHash('sha256').update(payload).digest('hex');
+  let outcome: unknown;
+  try {
+    outcome = await runAccountRequest(() => {
+      authorizeAccountScope(binding.bonAccountId);
+      return accountKv.eval(SAVE_WELL,
+        [entriesKey(year), LIFE_SYMPTOM_ENTRIES_KEY, `bonlife:well-mutation:v1:${mutationId}`],
+        [date, mutationId, payload, signature]);
+    });
+  } catch {
+    // 写后丢回包（响应丢失但可能已落库）：保号待查，原号查询只读核对回执/版本/文本，不补写。
+    await finishPreview(preview, 'uncertain', { code: 'PENDING_VERIFY', mutationId });
+    await markPendingOperation(binding, preview);
+    return bonlifeOk({ scope, id: preview.previewId, state: 'pending', module: 'well', action: operation,
+      result: { code: 'PENDING_VERIFY', recordId: date, module: 'well', resource } });
+  }
+  const arr = Array.isArray(outcome) ? outcome : [];
+  const code = Number(arr[0]);
+  const current = (typeof arr[1] === 'string'
+    ? (() => { try { return JSON.parse(arr[1]) as WellDay; } catch { return null; } })()
+    : arr[1]) as WellDay | null | undefined;
+  const storedEntry = current?.entries?.[resource];
+  // R1·两路回执：清空（delete）对外核实成功返回 record/readback=null；增改返回记录本体。
+  const record = operation === 'delete' ? null : { id: date, date, text };
+  if (code === 1) {
+    // 回读核实：写入后的字段 text 与 revision 须与本次提交一致（delete 清空即 text 为空）。
+    if (storedEntry && storedEntry.text === text && storedEntry.revision === mutationId) {
+      const result = { recordId: date, operation, module: 'well', resource,
+        record, readback: record, readbackVerified: true, committedRevision: mutationId };
+      await finishPreview(preview, 'done', result);
+      await clearPendingOperation(binding, preview);
+      await retainCompletedOperation(preview, binding);
+      return previewOutcome(preview, scope);
+    }
+    await finishPreview(preview, 'uncertain', { code: 'PENDING_VERIFY', mutationId });
+    await markPendingOperation(binding, preview);
+    return bonlifeOk({ scope, id: preview.previewId, state: 'pending', module: 'well', action: operation,
+      result: { code: 'PENDING_VERIFY', recordId: date, module: 'well', resource } });
+  }
+  if (code === 0) {
+    await finishPreview(preview, 'failed', { code: 'REVISION_CONFLICT' });
+    return bonlifeOk({ scope, id: preview.previewId, state: 'conflict', module: 'well', action: operation,
+      result: { code: 'REVISION_CONFLICT', recordId: date, module: 'well', resource } });
+  }
+  await finishPreview(preview, 'failed', { code: 'RECEIPT_MISMATCH' });
+  return bonlifeOk({ scope, id: preview.previewId, state: 'conflict', module: 'well', action: operation,
+    result: { code: 'RECEIPT_MISMATCH', recordId: date, module: 'well', resource } });
+}
+
+const ackableReceipt = (preview: ActionPreview) => preview.kind === 'action'
+  && (preview.module === 'done'
+    || preview.module === 'well' && preview.action === 'add' && preview.changes.resource === 'eyes');
 
 export async function bonlifeStatus(subject: string, wxUin: string): Promise<BonlifeResponse> {
   const binding = await activeBinding(subject);
   if (binding) {
     const scope = bindingModules(binding);
+    const pendingOperations: Array<Record<string, unknown>> = [];
     let pendingOperationId: string | undefined; let pendingOperationModule: string | undefined;
+    const setLegacyHint = (id: string, module: string) => {
+      pendingOperationId = id; pendingOperationModule = module;
+    };
+    const expand = async (reference: PendingReference): Promise<Record<string, unknown> | null> => {
+      if (reference.retainUntil <= Date.now()) return null;
+      const preview = await rawKv.get<ActionPreview>(bonlifePreviewKey(reference.previewId));
+      if (!preview || preview.subject !== subject || preview.bindingId !== binding.bindingId
+        || preview.bonAccountId !== binding.bonAccountId || preview.authVersion !== bindingAuthVersion(binding)
+        || preview.module !== reference.module || preview.action !== reference.action
+        || !bindingModules(binding).modules.includes(preview.module)
+        || (reference.retainUntil ?? 0) <= Date.now()
+        || !['committing', 'uncertain', 'partial', 'done'].includes(preview.status)
+        || isYimuReadonlyCard(preview)
+        || independentRecordClosed(preview.module, String(preview.changes?.resource ?? ''))) return null;
+      return {
+        id: preview.previewId, scope: scopeOf(binding), module: preview.module, action: preview.action,
+        ...(preview.module === 'well' ? { resource: preview.changes.resource } : {}),
+        ...(preview.module === 'done' || preview.module === 'well' ? { target: preview.target } : {}),
+        before: preview.before, after: preview.after, retainUntil: reference.retainUntil,
+      };
+    };
+    try {
+      const indexed = await rawKv.hgetall<Record<string, PendingReference>>(pendingOpsKey(binding.bindingId));
+      for (const [id, reference] of Object.entries(indexed ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+        if (!PREVIEW_ID.test(id) || id !== reference.previewId) continue;
+        const expanded = await expand(reference);
+        if (expanded) {
+          pendingOperations.push(expanded);
+          const stored = await rawKv.get<ActionPreview>(bonlifePreviewKey(id));
+          if (stored && stored.status !== 'done') setLegacyHint(stored.previewId, stored.module);
+        }
+      }
+      if (!pendingOperationId) {
+        const unresolved = pendingOperations.find(item => String(item.id));
+        if (unresolved) {
+          const preview = await rawKv.get<ActionPreview>(bonlifePreviewKey(String(unresolved.id)));
+          if (preview && preview.status !== 'done') setLegacyHint(preview.previewId, preview.module);
+        }
+      }
+    } catch { return bonlifeError('PENDING_UNAVAILABLE', 503, '待核对记录暂不可用，请稍后重试'); }
     try {
       const pending = await rawKv.get<{ previewId?: string; module?: string; retainUntil?: number }>(pendingOpKey(binding.bindingId));
       if (pending && typeof pending.previewId === 'string'
+        && !pendingOperations.some(item => item.id === pending.previewId)
         && (typeof pending.retainUntil !== 'number' || pending.retainUntil > Date.now())) {
         const preview = await rawKv.get<ActionPreview>(bonlifePreviewKey(pending.previewId));
         if (preview && preview.subject === subject && preview.bindingId === binding.bindingId
           && ['pending', 'committing', 'uncertain', 'partial'].includes(preview.status)
-          // 一木只读：旧收支流水卡不重挂（含 uncertain/pending 等历史状态）。
           && !isYimuReadonlyCard(preview)
-          // 军师方案 C：未接回关闭类别的旧卡不重挂（无法处理的卡不恢复；Orche/done 保留）。
           && !independentRecordClosed(preview.module, String(preview.changes?.resource ?? ''))) {
-          pendingOperationId = preview.previewId;
-          // 归属实际模块：done/orche/五模块都按记录原样返回，不再把五模块异常记成 done。
+          pendingOperationId = pending.previewId;
           pendingOperationModule = pending.module === 'done' || pending.module === 'orche' || isFiveModule(pending.module)
             ? pending.module : undefined;
         }
@@ -243,7 +393,7 @@ export async function bonlifeStatus(subject: string, wxUin: string): Promise<Bon
     return bonlifeOk({
       connected: true, scope: scopeOf(binding), account: accountLabel(binding),
       permissions: permissionsOf(binding), modules: moduleInfo(scope),
-      authVersion: bindingAuthVersion(binding),
+      authVersion: bindingAuthVersion(binding), receiptsEnabled: true, pendingOperations,
       ...(pendingOperationId ? { pendingOperationId, pendingOperationModule } : {}),
       ...(process.env.BONLIFE_PERSONAL_AGENT_INTENT === '1' ? { personalAgent: 'bonlife-intent-v1' } : {}),
       external: await externalStatus(binding.bonAccountId),
@@ -465,6 +615,30 @@ async function readPendingTasks(api: TickTickApi): Promise<{ records: PendingTas
 function taskLocalDate(task: TickTickTask): string | null {
   const value = task.dueDate || task.startDate;
   return value ? calendarDateInTimeZone(value, task.timeZone || 'Asia/Shanghai') : null;
+}
+
+// 保存/回读核实专用日期口径（军师局部修订 R1）：严格检查每一个已提供的日期字段——「存在」＝非
+// undefined/null（false、0、数字等异常类型也算存在，须走严格判定而非被真值判断跳过）；startDate
+// 与 dueDate 只要存在就必须各自可严格解析且与预览日期一致。任一字段类型不符、格式不完整、日历
+// 无效、时间越界或与预览不符即 false（无法核实/不符，转待核实保号），不得因核对了其中一个字段
+// 就放行。仅当所有已提供字段都一致、或确实全部无日期且预览也未设日期时才 true。用
+// strictCalendarDateInTimeZone（类型/格式/日历/时间/时区逐项严格、不退回前缀、不让自动进位掩盖）；
+// 待办查询展示仍用 taskLocalDate，不受影响。
+function saveVerifyDateConsistent(task: TickTickTask | null, expectedDate: string | null): boolean {
+  if (!task) return false;
+  const timeZone = task.timeZone || 'Asia/Shanghai';
+  let checkedAny = false;
+  if (task.dueDate !== undefined && task.dueDate !== null) {
+    const parsed = strictCalendarDateInTimeZone(task.dueDate, timeZone);
+    if (parsed === null || parsed !== expectedDate) return false;
+    checkedAny = true;
+  }
+  if (task.startDate !== undefined && task.startDate !== null) {
+    const parsed = strictCalendarDateInTimeZone(task.startDate, timeZone);
+    if (parsed === null || parsed !== expectedDate) return false;
+    checkedAny = true;
+  }
+  return checkedAny ? true : expectedDate === null;
 }
 
 type OrcheSourceFailure = 'orche' | 'outlook' | 'ticktick';
@@ -1088,6 +1262,24 @@ export async function bonlifeQuery(subject: string, params: Record<string, unkno
     });
     return bonlifeOk({ scope, ...result });
   }
+  if (module === 'well' && resource === 'day') {
+    // TEA-14557 健康首页日汇总：只读，仅收五字段、合法同日与上海时区；沿用绑定与 well.read
+    // （requireModule 已在上方核验），组装与网页同源；任一来源读取失败向上传播为错误，
+    // 绝不以空记录冒充 complete（缺源不得显示空日）。day 不进可写资源表：预览/提交仍按原类别关闭。
+    if (Object.keys(params).some(key => !['module', 'resource', 'start', 'end', 'timezone'].includes(key))) {
+      return bonlifeError('INVALID', 400);
+    }
+    const timezone = typeof params.timezone === 'string' ? params.timezone : '';
+    if (timezone !== 'Asia/Shanghai') return bonlifeError('INVALID', 400);
+    const start = typeof params.start === 'string' ? params.start : '';
+    const end = typeof params.end === 'string' ? params.end : '';
+    if (!isRecordDate(start) || start !== end) return bonlifeError('INVALID', 400);
+    const result = await runAccountRequest(() => {
+      authorizeAccountScope(binding.bonAccountId);
+      return readWellDaySummary(start, localDay());
+    });
+    return bonlifeOk({ scope, ...result });
+  }
   if (module === 'fit' && resource === 'calendar') {
     let start = typeof params.start === 'string' ? params.start
       : typeof params.start_date === 'string' ? params.start_date : '';
@@ -1197,6 +1389,29 @@ export async function bonlifeQuery(subject: string, params: Record<string, unkno
     if (timezone !== 'Asia/Shanghai') return bonlifeError('INVALID', 400);
     const date = typeof params.date === 'string' ? params.date : '';
     if (date && !isRecordDate(date)) return bonlifeError('INVALID', 400);
+    // 心情/眼睛（TEA-14557 fd932284；眼睛对齐前端 d888a3b0）：读网页原数据 bonlife:entries:v1:${年}
+    // 哈希的 {kind}:日期 字段，每账号每天一条、不另建表；指定日期返回该日零或一条，未指定返回当年全部。
+    // 完整性与记录出自同一次读取；读的是网页同一份原数据，故报 complete。
+    if (module === 'well' && (resource === 'mood' || resource === 'eyes')) {
+      const kind: WellKind = resource;
+      const year = date ? Number(date.slice(0, 4)) : Number(localDay().slice(0, 4));
+      const stored = await runAccountRequest(() => {
+        authorizeAccountScope(binding.bonAccountId);
+        return accountKv.hgetall<Record<string, unknown>>(entriesKey(year));
+      });
+      const records: Array<{ id: string; date: string; text: string }> = [];
+      for (const [field, value] of Object.entries(stored ?? {})) {
+        if (!field.startsWith(`${kind}:`)) continue;
+        const fieldDate = field.slice(kind.length + 1);
+        if (date && fieldDate !== date) continue;
+        const entry = typeof value === 'string' ? (() => { try { return JSON.parse(value) as unknown; } catch { return null; } })() : value;
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+        const text = typeof (entry as { text?: unknown }).text === 'string' ? (entry as { text: string }).text : '';
+        records.push({ id: fieldDate, date: fieldDate, text });
+      }
+      records.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+      return bonlifeOk({ scope, completeness: 'complete', updatedAt: iso(), records });
+    }
     // 阻点 3：未接回类别的独立记录表查询在服务端关闭（bills·transaction 保留只读接回）。
     if (independentRecordClosed(module, resource)) {
       return bonlifeError('FORBIDDEN', 403, INDEPENDENT_RECORD_CLOSED_MESSAGE);
@@ -1255,7 +1470,10 @@ function validTaskChange(value: unknown): { title: string; date: string | null }
   if (Object.keys(change).some(key => key !== 'title' && key !== 'date')) return null;
   if (typeof change.title !== 'string' || !change.title.trim() || change.title.length > 100) return null;
   const date = change.date === null || change.date === undefined ? null : change.date;
-  if (date !== null && (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date))) return null;
+  // 军师局部修订 R1：预览日期须是真实年月日（闰年 2 月 29 可、2027-02-29/04-31/13-01 不可），
+  // 且为裸 YYYY-MM-DD（commit 要据此拼 +0800 全日戳）。无效即拒绝预览、零上游写入。
+  if (date !== null && (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)
+      || strictCalendarDateInTimeZone(date) === null)) return null;
   return { title: change.title.trim(), date };
 }
 
@@ -1329,6 +1547,113 @@ export async function bonlifePreviewAction(subject: string, wxUin: string, appui
           scope, id: previewId, operation: 'add', account: accountLabel(binding),
           target: project.label, date: change.date, before: null, after: change.title,
           impact, expiresAt: record.expiresAt,
+        });
+      }
+    }
+    throw new Error('待办预览保存失败');
+  }
+  // 待办改删（TEA-14558 原分工）：修改/删除已有待办，与新增同一微信内确认链——预览展示前后差异，
+  // 本人点击确认后只执行一次。目标待办按 id 在原连接下解析（读到真实清单与当前内容），解析失败
+  // 或目标不存在即拒绝、零上游写入；未确认/取消/过期/越权由既有 claim 与门禁保证零写。
+  if (params.module === 'done' && (params.action === 'update' || params.action === 'delete')) {
+    const denied = requireModule(binding, 'done', true);
+    if (denied) return denied;
+    const connection = await readConnection(binding.bonAccountId);
+    if (!connection) return bonlifeError('NOT_CONNECTED', 409, '请先连接 TickTick');
+    const taskId = typeof params.target === 'string' ? params.target : '';
+    if (!taskId) return bonlifeError('INVALID', 400, '请先选择要操作的待办');
+    let resolved: { projects: Array<{ id: string; label: string }>; current: TickTickTask | undefined };
+    try {
+      resolved = await runAccountRequest(() => {
+        authorizeAccountScope(binding.bonAccountId);
+        const api = tickTickClient(connection);
+        return Promise.all([listProjects(api), readAllTickTickTasks(api, [0, 2])]).then(([projects, tasks]) => ({
+          projects, current: tasks.find(item => item.id === taskId),
+        }));
+      });
+    } catch {
+      return bonlifeError('SOURCE_INCOMPLETE', 503, '待办来源没查全，请稍后重试');
+    }
+    const current = resolved.current;
+    if (!current || typeof current.projectId !== 'string' || !current.projectId) {
+      return bonlifeError('INVALID', 400, '目标待办不存在');
+    }
+    const projectName = resolved.projects.find(item => item.id === current.projectId)?.label ?? current.projectId;
+    const currentTitle = String(current.title ?? '');
+    // 军师 R5 复审：类型检查前移到一切日期计算之前——修改预览的日期字段仅允许字符串或缺失
+    // （null/未提供），非法类型（false、数字、对象等）在此即拒绝、零写入；taskLocalDate 不得
+    // 先于类型检查接触这些值（否则数字/对象会漏进 calendarDateInTimeZone 误报 503 UPSTREAM）。
+    // 真实上游故障（读取失败）仍由上方 runAccountRequest 的 catch 按原语义 503 处理，不受影响。
+    if (params.action === 'update' && (invalidDateField(current.startDate) || invalidDateField(current.dueDate))) {
+      return bonlifeError('INVALID', 400, '待办日期字段非法');
+    }
+    const currentDate = taskLocalDate(current);
+    let change: { title: string; date: string | null } | null = null;
+    if (params.action === 'update') {
+      change = validTaskChange(params.change);
+      if (!change) return bonlifeError('INVALID', 400);
+    }
+    // 军师复审退回：预览快照须含归属、内容、状态与完整时段（startDate/dueDate 原值、时区、全日标记），
+    // 供 commit 写前重读逐项对照；只存日期前缀则同日改时／标完成核不出来。
+    const before = {
+      taskId, projectId: current.projectId, projectName, title: currentTitle, date: currentDate,
+      startDate: typeof current.startDate === 'string' ? current.startDate : null,
+      dueDate: typeof current.dueDate === 'string' ? current.dueDate : null,
+      timeZone: typeof current.timeZone === 'string' ? current.timeZone : null,
+      isAllDay: current.isAllDay === true,
+      status: typeof current.status === 'number' ? current.status : 0,
+    };
+    // 军师复审退回：修改预览区分「保留日期」与「改日期」并如实提示——date 为 null 或与原日期相同＝保留
+    // 原日期（含时段、不转全天）；不同＝改日期。
+    const dateChanged = params.action === 'update' && change !== null && change.date !== null && change.date !== currentDate;
+    // 军师复审退回 R4：预览与写入用同一目标计算——源值非法、时区非法、目标当地墙钟不存在或歧义
+    // （无法唯一确定）即预览拒绝（零写入）；预览展示完整目标起止（任务当地时区墙钟）。
+    let previewTarget: UpdateTarget | null = null;
+    if (params.action === 'update' && change) {
+      previewTarget = computeUpdateTarget(before, change.date);
+      if (!previewTarget) return bonlifeError('INVALID', 400, '改期目标无法确定或源值非法');
+    }
+    const targetStartDisplay = previewTarget ? formatLocalDisplay(previewTarget.startMs, previewTarget.timeZone) : null;
+    const targetEndDisplay = previewTarget ? formatLocalDisplay(previewTarget.dueMs, previewTarget.timeZone) : null;
+    const after = params.action === 'update' && change
+      ? {
+          taskId, projectId: current.projectId, projectName, title: change.title,
+          date: dateChanged ? change.date : currentDate, datePreserved: !dateChanged,
+          targetStart: targetStartDisplay, targetEnd: targetEndDisplay,
+        } : null;
+    const external = {
+      service: 'TickTick', operation: params.action === 'update' ? 'update-task' : 'delete-task',
+      projectId: current.projectId, projectName, affects: ['TickTick', 'BonLog', 'DoneList'],
+    };
+    const impact = params.action === 'update' && change
+      ? `修改待办「${currentTitle}」→「${change.title}」${dateChanged
+          ? `，日期 ${currentDate ?? '无'} → ${change.date}，目标起止 ${targetStartDisplay ?? '无'} 至 ${targetEndDisplay ?? '无'}`
+          : '，日期保留（时段不变）'}；会同步到 TickTick 和 BonLog。`
+      : `删除待办「${currentTitle}」（清单「${projectName}」）；会同步到 TickTick 和 BonLog。`;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const previewId = randomUUID();
+      const record: ActionPreview = {
+        previewId, kind: 'action', subject, appuin, wxUin, bonAccountId: binding.bonAccountId,
+        bindingId: binding.bindingId, authVersion: bindingAuthVersion(binding),
+        module: 'done', action: params.action,
+        target: params.action === 'delete'
+          ? { projectId: current.projectId, projectName, taskId, title: currentTitle, date: currentDate }
+          : { projectId: current.projectId, projectName },
+        changes: params.action === 'update' && change ? { taskId, title: change.title, date: change.date,
+          expectedUpdate: previewTarget ? { startMs: previewTarget.startMs, dueMs: previewTarget.dueMs,
+            timeZone: previewTarget.timeZone, isAllDay: previewTarget.isAllDay, date: previewTarget.endBasisDate } : null } : { taskId },
+        before, after, external, connectionId: connectionFingerprint(connection),
+        status: 'pending', createdAt: iso(now), updatedAt: iso(now),
+        expiresAt: now + BONLIFE_PREVIEW_TTL_SECONDS * 1000,
+        retainUntil: now + OPERATION_RETAIN_SECONDS * 1000,
+      };
+      const saved = await rawKv.set(bonlifePreviewKey(previewId), record, { nx: true, ex: OPERATION_RETAIN_SECONDS });
+      if (saved) {
+        return bonlifeOk({
+          scope, id: previewId, operation: params.action, account: accountLabel(binding),
+          ...(params.action === 'delete' ? { action: params.action, module: 'done' } : {}),
+          target: projectName, date: params.action === 'update' && change ? change.date : currentDate,
+          before, after, impact, expiresAt: record.expiresAt,
         });
       }
     }
@@ -1415,6 +1740,62 @@ export async function bonlifePreviewAction(subject: string, wxUin: string, appui
     if (independentRecordClosed(previewModule, resource)) {
       return bonlifeError('FORBIDDEN', 403, INDEPENDENT_RECORD_CLOSED_MESSAGE);
     }
+    // 心情/眼睛（TEA-14557 fd932284；眼睛对齐前端 d888a3b0）：记录编号＝日期（每账号每天一条）；
+    // update/delete 目标编号须等于该日。预览只生成快照与版本基线，零写入；写入在 commit 经 SAVE_WELL
+    // 完成（写一次回执＋逐版本核对）。眼睛预览目标回「眼睛」，与前端 data.target 核对一致。
+    if (previewModule === 'well' && (resource === 'mood' || resource === 'eyes')) {
+      const kind: WellKind = resource;
+      const label = kind === 'eyes' ? '眼睛' : '心情';
+      const validated = validateDraft('well', kind, operation, params.change,
+        operation === 'add' ? undefined : params.target);
+      if (!validated.ok) return bonlifeError('INVALID', 400, validated.error);
+      const date = validated.draft.date;
+      let baseRevision = '';
+      let beforeText = '';
+      if (operation !== 'add') {
+        if (String(params.target ?? '') !== date) return bonlifeError('INVALID', 400, '目标记录不存在或已变化');
+        const current = await readMoodEntry(binding.bonAccountId, date, kind);
+        if (!current) return bonlifeError('INVALID', 400, '目标记录不存在或已变化');
+        baseRevision = current.revision;
+        beforeText = current.text;
+      } else {
+        // R1·清空再新增：新增也读取该日现值作版本基线——清空后字段保留空文本与版本，再新增须沿用
+        // 该空值当前版本，否则 SAVE_WELL 版本核对必冲突；已有非空记录时拒绝新增，保护原内容。
+        const current = await readMoodEntry(binding.bonAccountId, date, kind);
+        if (current && current.text) return bonlifeError('INVALID', 400, `该日已有${label}记录，请修改或先清空`);
+        baseRevision = current?.revision ?? '';
+      }
+      const text = operation === 'delete' ? '' : (validated.draft.fields.text ?? '');
+      const recordId = date;
+      // R1·丢回包恢复：写前持久关联操作号与 mutationId（存于预览快照），恢复时按原号只读核对。
+      const mutationId = randomUUID();
+      const before = operation === 'add' ? null : { id: recordId, date, text: beforeText };
+      const after = operation === 'delete' ? null : { id: recordId, date, text };
+      const impact = operation === 'add' ? `新增「${label}」，日期 ${date}。`
+        : operation === 'update' ? `修改「${label}」，日期 ${date}。`
+        : `清空「${label}」记录，日期 ${date}。`;
+      const previewId = randomUUID();
+      const record: ActionPreview = {
+        previewId, kind: 'action', subject, appuin, wxUin, bonAccountId: binding.bonAccountId,
+        bindingId: binding.bindingId, authVersion: bindingAuthVersion(binding),
+        module: 'well', action: operation,
+        target: { projectId: recordId, projectName: label, resource, date, title: label },
+        changes: { resource: kind, recordId, baseRevision, date, fields: { text }, mutationId },
+        before, after,
+        external: { service: 'BonLife', operation, affects: ['well'] },
+        connectionId: '', status: 'pending', createdAt: iso(now), updatedAt: iso(now),
+        expiresAt: now + BONLIFE_PREVIEW_TTL_SECONDS * 1000,
+        retainUntil: now + OPERATION_RETAIN_SECONDS * 1000,
+      };
+      const saved = await rawKv.set(bonlifePreviewKey(previewId), record, { nx: true, ex: OPERATION_RETAIN_SECONDS });
+      if (saved) {
+        return bonlifeOk({
+          scope, id: previewId, operation, action: operation, account: accountLabel(binding), module: 'well', resource: kind,
+          target: label, date, before, after, impact, expiresAt: record.expiresAt,
+        });
+      }
+      throw new Error(`${label}预览保存失败`);
+    }
     const validated = validateDraft(previewModule, resource, operation, params.change,
       operation === 'add' ? undefined : params.target);
     if (!validated.ok) return bonlifeError('INVALID', 400, validated.error);
@@ -1454,7 +1835,7 @@ export async function bonlifePreviewAction(subject: string, wxUin: string, appui
       if (saved) {
         return bonlifeOk({
           scope, id: previewId, operation, account: accountLabel(binding),
-          target: label, date: validated.draft.date,
+          target: record.target, date: validated.draft.date,
           before: publicRecord(before, spec), after: publicRecord(afterRecord, spec),
           impact, expiresAt: record.expiresAt,
         });
@@ -1479,9 +1860,13 @@ function stateOf(status: ActionPreview['status']): string {
 }
 
 async function finishPreview(preview: ActionPreview, status: ActionPreview['status'], result: Record<string, unknown>) {
-  await rawKv.eval(UPDATE_BONLIFE_PREVIEW, [bonlifePreviewKey(preview.previewId), wxBindKey(preview.subject)], [
+  const finished = await rawKv.eval(UPDATE_BONLIFE_PREVIEW, [bonlifePreviewKey(preview.previewId), wxBindKey(preview.subject),
+    ...(ackableReceipt(preview) ? [pendingOpsKey(preview.bindingId)] : [])], [
     'finish', String(Date.now()), iso(), preview.bindingId, String(preview.authVersion), status, JSON.stringify(result),
   ]);
+  if (codeOf(finished) !== 1) throw new Error('预览终态保存失败');
+  preview.status = status;
+  preview.result = result;
 }
 
 // TEA-14557 操作归属契约：commit/result 回包回显鉴权后查得的原操作号与模块，
@@ -1525,17 +1910,98 @@ function previewOutcome(preview: ActionPreview, scope: string): BonlifeResponse 
     });
   }
   // 服务端回读专用的版本与账本快照内部字段不随响应外露（含旧账本时期的快照键）。
-  const hiddenResultKeys = new Set(['committedRevision', 'committedBillNormalized', 'committedMonthlyNormalized', 'committedLedgerRev']);
+  const hiddenResultKeys = new Set(['committedRevision', 'committedBillNormalized', 'committedMonthlyNormalized', 'committedLedgerRev', 'startMs', 'dueMs']);
   const exposed = preview.result
     ? Object.fromEntries(Object.entries(preview.result).filter(([key]) => !hiddenResultKeys.has(key)))
     : null;
+  // R1/E1 结果与确认回包都回显同一组原预览核对字段，不从 result 自造目标。
+  const before = preview.before as Record<string, unknown> | null;
+  const target = preview.module === 'done' && preview.action === 'delete'
+    ? { ...preview.target, title: before?.title, date: before?.date } : preview.target;
+  const enriched = preview.module === 'done' && preview.action === 'delete' && exposed
+    ? { ...exposed, title: before?.title, date: before?.date } : exposed;
   return bonlifeOk({
-    scope, state,
-    module: preview.module, action: preview.action, target: preview.target,
-    before: preview.before, after: preview.after,
-    ...(exposed ? { result: exposed } : {}),
+    scope, state, id: preview.previewId, module: preview.module, action: preview.action,
+    target, before: preview.before, after: preview.after,
+    ...(preview.module === 'well' ? { resource: preview.changes.resource, date: preview.changes.date } : {}),
+    ...(enriched ? { result: enriched } : {}),
   });
 }
+
+
+
+async function retainCompletedOperation(preview: ActionPreview, binding: WxBinding): Promise<void> {
+  const supported = ackableReceipt(preview);
+  if (!supported) return;
+  const retainUntil = preview.retainUntil ?? 0;
+  if (retainUntil <= Date.now()) return;
+  const latest = await rawKv.get<ActionPreview>(bonlifePreviewKey(preview.previewId));
+  if (!latest || latest.status !== 'done') return;
+  const verified = latest.module === 'well' ? latest.result?.readbackVerified === true
+    : latest.action !== 'delete' || latest.result?.deleted === true;
+  if (!verified) return;
+  const registered = await rawKv.eval(REGISTER_BONLIFE_PENDING, [
+    pendingOpsKey(binding.bindingId), wxBindKey(preview.subject), bonlifePreviewKey(preview.previewId),
+  ], [binding.bindingId, binding.bonAccountId, String(bindingAuthVersion(binding)),
+    preview.previewId, preview.module, preview.action, String(retainUntil), String(Date.now())]);
+  if (codeOf(registered) !== 1) throw new Error('完成结果逐笔登记失败');
+}
+
+async function markPendingOperation(binding: WxBinding, preview: ActionPreview): Promise<void> {
+  if (ackableReceipt(preview)) {
+    const latest = await rawKv.get<ActionPreview>(bonlifePreviewKey(preview.previewId));
+    if (!latest || latest.status !== 'uncertain') return;
+    const registered = await rawKv.eval(REGISTER_BONLIFE_PENDING, [
+      pendingOpsKey(binding.bindingId), wxBindKey(preview.subject), bonlifePreviewKey(preview.previewId),
+    ], [binding.bindingId, binding.bonAccountId, String(bindingAuthVersion(binding)),
+      preview.previewId, preview.module, preview.action, String(preview.retainUntil ?? 0), String(Date.now())]);
+    if (codeOf(registered) !== 1) throw new Error('待核结果逐笔登记失败');
+    return;
+  }
+  // 已批准的 R1＋E1 范围之外保持既有单槽恢复语义，不强制 Orche／心情改为收讫。
+  const bindingId = binding.bindingId, previewId = preview.previewId;
+  const module = preview.module as 'orche' | 'done' | FiveModule;
+  const retainUntil = preview.retainUntil ?? (Date.now() + OPERATION_RETAIN_SECONDS * 1000);
+  const current = await rawKv.get<{ previewId?: string; module?: string }>(pendingOpKey(bindingId));
+  if (current?.previewId === previewId && current.module === module) return;
+  const remaining = retainUntil - Date.now();
+  if (remaining <= 0) return;
+  await rawKv.set(pendingOpKey(bindingId), { previewId, module, updatedAt: iso(), retainUntil }, { px: remaining });
+}
+
+async function clearPendingOperation(binding: WxBinding, preview: ActionPreview): Promise<void> {
+  if (ackableReceipt(preview)) return;
+  await rawKv.eval(CLEAR_PENDING_OP, [pendingOpKey(binding.bindingId)], [preview.previewId]);
+}
+
+export async function bonlifeAckResult(subject: string, params: Record<string, unknown>): Promise<BonlifeResponse> {
+  if (Object.keys(params).length !== 1 || typeof params.id !== 'string' || !PREVIEW_ID.test(params.id)) {
+    return bonlifeError('INVALID', 400);
+  }
+  const binding = await activeBinding(subject);
+  if (!binding) return bonlifeError('UNBOUND', 403, '请先绑定 BonLife 账号');
+  const preview = await rawKv.get<ActionPreview>(bonlifePreviewKey(params.id));
+  const scope = scopeOf(binding);
+  if (!preview || preview.subject !== subject || preview.bindingId !== binding.bindingId
+    || preview.bonAccountId !== binding.bonAccountId || preview.authVersion !== bindingAuthVersion(binding)
+    || preview.status !== 'done' || !bindingModules(binding).modules.includes(preview.module)) {
+    return bonlifeOk({ scope, id: params.id, state: 'rejected' });
+  }
+  const verified = preview.module === 'done' ? verifiedTodoReceipt(preview)
+    : preview.module === 'well' && preview.action === 'add' && preview.changes.resource === 'eyes'
+      && preview.result?.readbackVerified === true;
+  if (!verified) return bonlifeOk({ scope, id: params.id, state: 'rejected' });
+  const retainSeconds = Math.ceil(((preview.retainUntil ?? 0) - Date.now()) / 1000);
+  const already = await rawKv.get<string>(receiptKey(binding.bindingId, params.id));
+  if (already === scope) return bonlifeOk({ scope, id: params.id, state: 'acked' });
+  if (retainSeconds <= 0) return bonlifeOk({ scope, id: params.id, state: 'expired' });
+  const acked = await rawKv.eval(ACK_BONLIFE_PENDING, [
+    pendingOpsKey(binding.bindingId), wxBindKey(subject), bonlifePreviewKey(params.id), receiptKey(binding.bindingId, params.id),
+  ], [binding.bindingId, binding.bonAccountId, String(bindingAuthVersion(binding)), params.id, String(Date.now()), scope, String(retainSeconds)]);
+  if (codeOf(acked) === 0 && (preview.retainUntil ?? 0) <= Date.now()) return bonlifeOk({ scope, id: params.id, state: 'expired' });
+  return bonlifeOk({ scope, id: params.id, state: codeOf(acked) === 1 || codeOf(acked) === 2 ? 'acked' : 'rejected' });
+}
+
 
 export async function bonlifeCommit(subject: string, params: Record<string, unknown>): Promise<BonlifeResponse> {
   // D.1 第 2 步：params 仅接受 {id} 或 {id, confirmation}——只带 id 的旧客户端请求
@@ -1570,15 +2036,20 @@ export async function bonlifeCommit(subject: string, params: Record<string, unkn
   if (isYimuReadonlyCard(preview)) {
     return bonlifeError('INVALID', 400, '收支流水仅由一木导入，旧流水卡不再确认，未发生任何写入');
   }
-  // D.1 第 2 步默认拒绝：没有独立有效本人证明的 commit 一律拒绝——不占用原预览、
-  // 不消耗绑定码、不写授权与业务；拒绝原因仅内部使用，响应不携带详情。
-  // 核验点在原预览读取与既有业务门禁之后、原子 claim 之前；证明只对应这一份服务端快照。
-  const confirmation = verifyPersonalConfirmation(params.confirmation, {
-    action: 'commit', subject, previewId: params.id, kind: 'action', record: preview, now: Date.now(),
-  });
-  if (!confirmation.ok) {
-    return bonlifeError('PERSONAL_CONFIRMATION', 403, '缺少或无效的本人确认，本次提交未执行，未发生任何写入');
+  // 整版复审返修（军师 01a2a506 反例、队长批准的局部修正）：预览后仅撤写权（授权版本不变）时，
+  // 下方 claim 只核绑定状态/编号/授权版本而漏判，提交仍会写入。现于原子确认前复核当前模块写权——
+  // 拒则 403 ACCESS、零写、预览不消费。仅在 bonlife 确认处增此复核，不改共享授权模型、发放或版本
+  // 策略；复核置于 TS 层、先于任何存储写入，Lua（SAVE_WELL）与 libSQL（writeRecord）两条写路行为一致。
+  // 既有绑定状态与授权版本校验全部保留（撤权同时递增版本时仍由 claim 拦截，双保险）。
+  if (isFiveModule(preview.module)) {
+    const writeDenied = requireModule(binding, preview.module, true);
+    if (writeDenied) return writeDenied;
   }
+  // 微信内确认（bon 决定·队长 10:58·和 BonFit/TEA-14564 同一机制）：到达这里的提交均已通过
+  // 绑定、预览归属/状态、五模块关闭（FORBIDDEN）与一木只读门禁；确认链＝微信已验签小工具主体
+  // （路由层 AUTH 门禁）＋本预览快照＋下方原子 claim（只消费一次）。服务身份（PA/agent，非
+  // miniTool）在路由层即被拒；裸 id 无有效 pending 预览返 404。D.1 独立证明门禁不再适用于
+  // 这些类别——本人点击由小工具控制，微信签名证明调用来源（与 BonFit commit-bonfit-day 同构）。
   let planSeqAtCommit: number | undefined;
   if (preview.kind === 'orche') {
     try {
@@ -1594,7 +2065,8 @@ export async function bonlifeCommit(subject: string, params: Record<string, unkn
     }
   }
   const now = Date.now();
-  const claim = await rawKv.eval(UPDATE_BONLIFE_PREVIEW, [bonlifePreviewKey(preview.previewId), wxBindKey(subject)], [
+  const claim = await rawKv.eval(UPDATE_BONLIFE_PREVIEW, [bonlifePreviewKey(preview.previewId), wxBindKey(subject),
+    ...(ackableReceipt(preview) ? [pendingOpsKey(binding.bindingId)] : [])], [
     'claim', String(now), iso(now), preview.bindingId, String(preview.authVersion),
   ]);
   const code = codeOf(claim);
@@ -1606,7 +2078,12 @@ export async function bonlifeCommit(subject: string, params: Record<string, unkn
     return previewOutcome(latest, scope);
   }
   if (preview.kind === 'orche') return commitOrche(preview, scope, binding, planSeqAtCommit);
+  if (preview.module === 'well' && (String(preview.changes.resource ?? '') === 'mood' || String(preview.changes.resource ?? '') === 'eyes')) {
+    return commitMood(preview, scope, binding, String(preview.changes.resource) as WellKind);
+  }
   if (isFiveModule(preview.module)) return commitFiveRecord(preview, scope, binding);
+  if (preview.module === 'done' && preview.action === 'update') return commitTodoUpdate(preview, scope, binding);
+  if (preview.module === 'done' && preview.action === 'delete') return commitTodoDelete(preview, scope, binding);
   return commitTodoAdd(preview, scope, binding);
 }
 
@@ -1635,8 +2112,7 @@ async function commitFiveRecord(preview: ActionPreview, scope: string, binding: 
   } catch {
     await finishPreview(preview, 'uncertain', { code: 'PENDING_VERIFY' });
     // 异常归属到实际模块（不再固定记 done），重开时能找到正确模块和核实结果。
-    await markPendingOperation(binding.bindingId, preview.previewId, module,
-      preview.retainUntil ?? (Date.now() + OPERATION_RETAIN_SECONDS * 1000));
+    await markPendingOperation(binding, preview);
     return bonlifeOk({ scope, state: 'pending', result: { code: 'PENDING_VERIFY' } });
   }
   if (written.conflict) {
@@ -1652,11 +2128,21 @@ async function commitFiveRecord(preview: ActionPreview, scope: string, binding: 
   const result = { recordId, operation, module, resource, record: publicRecord(written.record, spec) };
   const stored = { ...result, committedRevision: String(written.record?.revision ?? '') };
   await finishPreview(preview, 'done', stored);
-  await clearPendingOperation(binding.bindingId, preview.previewId);
-  return bonlifeOk({ scope, state: 'completed', result });
+  await clearPendingOperation(binding, preview);
+  await retainCompletedOperation(preview, binding);
+  return previewOutcome(preview, scope);
 }
 
 async function commitTodoAdd(preview: ActionPreview, scope: string, binding: WxBinding): Promise<BonlifeResponse> {
+  // 军师局部修订 R1：旧预览（修复前创建）也可能带非法日期（如 2027-02-29、2027-04-31、2027-13-01）。
+  // 首次写前校验真实年月日——无效即拒绝、零上游写入（连连接/清单读取都不发生）；新预览已在
+  // validTaskChange 拦下，这里兜住旧预览。已发出（待核实）的操作不受影响——本检查只拦首次写前的
+  // pending 预览，uncertain 预览走原号只读核实路径。
+  const previewDate = typeof preview.changes.date === 'string' ? preview.changes.date : null;
+  if (previewDate !== null && strictCalendarDateInTimeZone(previewDate) === null) {
+    await finishPreview(preview, 'failed', { code: 'INVALID_DATE' });
+    return bonlifeOk({ scope, state: 'conflict', result: { code: 'INVALID_DATE' } });
+  }
   const connection = await readConnection(preview.bonAccountId);
   if (!connection || connectionFingerprint(connection) !== preview.connectionId) {
     await finishPreview(preview, 'failed', { code: 'CONNECTION_CHANGED' });
@@ -1692,12 +2178,12 @@ async function commitTodoAdd(preview: ActionPreview, scope: string, binding: WxB
     });
   } catch {
     await finishPreview(preview, 'uncertain', { code: 'PENDING_VERIFY' });
-    await markPendingOperation(binding.bindingId, preview.previewId, 'done', preview.retainUntil ?? (Date.now() + OPERATION_RETAIN_SECONDS * 1000));
+    await markPendingOperation(binding, preview);
     return bonlifeOk({ scope, state: 'pending', result: { code: 'PENDING_VERIFY' } });
   }
   if (!created || typeof created.id !== 'string' || !created.id) {
     await finishPreview(preview, 'uncertain', { code: 'PENDING_VERIFY' });
-    await markPendingOperation(binding.bindingId, preview.previewId, 'done', preview.retainUntil ?? (Date.now() + OPERATION_RETAIN_SECONDS * 1000));
+    await markPendingOperation(binding, preview);
     return bonlifeOk({ scope, state: 'pending', result: { code: 'PENDING_VERIFY' } });
   }
   let readback: TickTickTask | null = null;
@@ -1707,17 +2193,492 @@ async function commitTodoAdd(preview: ActionPreview, scope: string, binding: WxB
       return api.getTask(project!.id, created.id);
     });
   } catch { readback = null; }
-  if (!readback || readback.id !== created.id || readback.projectId !== project.id || readback.title !== title) {
+  // 微信内确认（新增待办）回读核实：任务号/清单/标题＋实际日期逐项一致才可报完成。
+  // 日期用 saveVerifyDateConsistent 按原待办查询时区口径核对，区分「确实无日期」（两侧均无）
+  // 与「日期无法核实」（字段存在但不可解析或与预览不符）——后者不得报完成；不符或读取失败
+  // 转待核实并保留待查标记（原操作号、任务号、清单号供后续只读核实），不再创建。
+  if (!readback || readback.id !== created.id || readback.projectId !== project.id || readback.title !== title
+      || !saveVerifyDateConsistent(readback, date)) {
     await finishPreview(preview, 'uncertain', { code: 'PENDING_VERIFY', taskId: created.id, projectId: project.id });
+    await markPendingOperation(binding, preview);
     return bonlifeOk({ scope, state: 'pending', result: { code: 'PENDING_VERIFY', taskId: created.id, projectId: project.id } });
   }
   const result = {
     taskId: readback.id, projectId: readback.projectId, projectName: project.name,
     title: readback.title, date, status: typeof readback.status === 'number' ? readback.status : 0,
+    startDate: readback.startDate, dueDate: readback.dueDate,
+    timeZone: readback.timeZone, isAllDay: readback.isAllDay === true,
   };
   await finishPreview(preview, 'done', result);
-  await clearPendingOperation(binding.bindingId, preview.previewId);
-  return bonlifeOk({ scope, state: 'completed', result });
+  await clearPendingOperation(binding, preview);
+  await retainCompletedOperation(preview, binding);
+  return previewOutcome(preview, scope);
+}
+
+// 军师复审退回：从 TickTick 客户端错误消息前缀解析实际 HTTP 状态码——「TickTick 」后紧跟的三位数
+// 即 HTTP 状态（如「TickTick 404: …」「TickTick 503: …」），网络错误为「TickTick 读取/写入请求失败」
+// 无状态码。只认状态码本身，绝不从错误正文匹配 404（503 正文含「TickTick 404」不得误判为不存在）。
+function tickTickHttpStatus(error: unknown): number | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const m = /^TickTick (\d{3})\b/.exec(error.message);
+  return m ? Number(m[1]) : undefined;
+}
+// 删除回读（军师复审退回）：只有原任务 GET 返回实际 HTTP 404 才确证删除（gone）；回读到原任务＝present；
+// 204／200 返 null／空对象／其他任务／读取失败（非 404）一律 error——均不确证删除，保号待查、不再删。
+async function readTaskGone(connection: TickTickConnection, projectId: string, taskId: string,
+  accountId: string): Promise<'gone' | 'present' | 'error'> {
+  try {
+    const task = await runAccountRequest(() => {
+      authorizeAccountScope(accountId);
+      return tickTickClient(connection).getTask(projectId, taskId);
+    });
+    return task && task.id === taskId ? 'present' : 'error';
+  } catch (error) {
+    return tickTickHttpStatus(error) === 404 ? 'gone' : 'error';
+  }
+}
+
+// ---- 军师复审退回 R4：严格时区计算（改期预览／写入／回读统一口径） ----
+
+// 严格校验时区名：无效名（Bad/Zone 等）Intl 会抛 RangeError → 非法。
+function validTimeZoneName(value: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// 严格解析 YYYY-MM-DD：不存在的日期（2027-02-29 等）经 Date.UTC 往返核对直接拒绝，
+// 不依赖 Date.parse 的溢出进位（V8 会把 2027-02-29 静默解析成 03-01）。
+function strictDateParts(value: string): { y: number; mo: number; d: number } | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const y = Number(value.slice(0, 4));
+  const mo = Number(value.slice(5, 7));
+  const d = Number(value.slice(8, 10));
+  const probe = new Date(Date.UTC(y, mo - 1, d));
+  if (probe.getUTCFullYear() !== y || probe.getUTCMonth() !== mo - 1 || probe.getUTCDate() !== d) return null;
+  return { y, mo, d };
+}
+
+// 两个严格有效日期的整天差（to 减 from）；任一非法返回 null。
+function strictDayDiff(from: string, to: string): number | null {
+  const a = strictDateParts(from);
+  const b = strictDateParts(to);
+  if (!a || !b) return null;
+  return Math.round((Date.UTC(b.y, b.mo - 1, b.d) - Date.UTC(a.y, a.mo - 1, a.d)) / 86_400_000);
+}
+
+// instant 在指定时区的当地年月日时分秒（hourCycle h23，午夜为 0 不是 24）。
+function zonedParts(ms: number, timeZone: string): { y: number; mo: number; d: number; h: number; mi: number; s: number } | null {
+  try {
+    const parts = new Intl.DateTimeFormat('en', {
+      timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    }).formatToParts(new Date(ms));
+    const get = (type: string): number => Number(parts.find((item) => item.type === type)?.value);
+    const y = get('year'); const mo = get('month'); const d = get('day');
+    const h = get('hour'); const mi = get('minute'); const s = get('second');
+    if (![y, mo, d, h, mi, s].every((value) => Number.isFinite(value))) return null;
+    return { y, mo, d, h, mi, s };
+  } catch {
+    return null;
+  }
+}
+
+// 某 instant 所在时区的偏移（毫秒，东正）；毫秒截断（偏移为分钟级整）。
+function zoneOffsetAt(ms: number, timeZone: string): number | null {
+  const parts = zonedParts(ms, timeZone);
+  if (!parts) return null;
+  return Date.UTC(parts.y, parts.mo - 1, parts.d, parts.h, parts.mi, parts.s) - Math.floor(ms / 1000) * 1000;
+}
+
+// 按指定时区把当地墙钟构造为 instant（军师 R4）：墙钟出现两次（DST 秋季回拨）或不存在
+// （DST 春季拨快）都属「无法唯一确定」返回 null；唯一对应才返回。结果只取决于任务时区与
+// 墙钟本身，与进程时区无关。
+function wallClockToInstant(y: number, mo: number, d: number, h: number, mi: number, s: number, ms: number,
+  timeZone: string): number | null {
+  const wallAsUtc = Date.UTC(y, mo - 1, d, h, mi, s, ms);
+  const matches = new Set<number>();
+  for (const probe of [wallAsUtc - 86_400_000, wallAsUtc, wallAsUtc + 86_400_000]) {
+    const offset = zoneOffsetAt(probe, timeZone);
+    if (offset === null) continue;
+    const candidate = wallAsUtc - offset;
+    const parts = zonedParts(candidate, timeZone);
+    if (parts && parts.y === y && parts.mo === mo && parts.d === d
+        && parts.h === h && parts.mi === mi && parts.s === s) {
+      matches.add(candidate);
+    }
+  }
+  return matches.size === 1 ? Array.from(matches)[0] : null;
+}
+
+// 源日期值三种样式：anchored（带时区后缀，instant 精确）、floating（无时区后缀，墙钟按任务
+// 时区解释）、dateOnly（仅日期，当地午夜墙钟）。
+interface AnchoredSource { style: 'anchored'; ms: number }
+interface FloatingSource { style: 'floating'; y: number; mo: number; d: number; h: number; mi: number; s: number; ms: number; noSeconds: boolean }
+interface DateOnlySource { style: 'dateOnly'; y: number; mo: number; d: number }
+type SourceDate = AnchoredSource | FloatingSource | DateOnlySource;
+
+// 军师 R5：秒可省略（T HH:mm），省秒按零秒核对——兼容旧版可改的 `09:00+0800` 和 `17:00Z`；
+// 偏移范围与旧版 strictCalendarDateInTimeZone 一致（时≤23、分≤59），`+25:00` 等越界偏移拒绝。
+// 分组序号不变（anchored 1–8、floating 1–7）。
+const ANCHORED_SOURCE_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:\d{2}|[+-]\d{4})$/;
+const FLOATING_SOURCE_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?$/;
+const PAD4 = (value: number): string => String(value).padStart(4, '0');
+const PAD2 = (value: number): string => String(value).padStart(2, '0');
+const FRACTION_MS = (fraction: string | undefined): number => (fraction ? Number(fraction.slice(0, 3).padEnd(3, '0')) : 0);
+
+// 严格解析源日期值（军师 R4：非法源值零写）：anchored 校验日历＋时分秒范围＋时区后缀；
+// floating／dateOnly 校验日历＋时分秒范围。格式不完整、日历不存在、时间越界一律 null。
+function parseSourceDate(value: string): SourceDate | null {
+  let m = ANCHORED_SOURCE_RE.exec(value);
+  if (m) {
+    const cal = strictDateParts(`${m[1]}-${m[2]}-${m[3]}`);
+    const h = Number(m[4]); const mi = Number(m[5]);
+    const s = m[6] !== undefined ? Number(m[6]) : 0; // 军师 R5：省秒按零秒核对。
+    if (!cal || h > 23 || mi > 59 || s > 59) return null;
+    let offsetMs: number;
+    if (m[8] === 'Z') {
+      offsetMs = 0;
+    } else {
+      const sign = m[8][0] === '-' ? -1 : 1;
+      const body = m[8].slice(1).replace(':', '');
+      const oh = Number(body.slice(0, 2)); const om = Number(body.slice(2, 4));
+      // 军师 R5：偏移范围与旧版 strictCalendarDateInTimeZone 一致——时≤23、分≤59。
+      if (oh > 23 || om > 59) return null;
+      offsetMs = sign * (oh * 3_600_000 + om * 60_000);
+    }
+    return { style: 'anchored', ms: Date.UTC(cal.y, cal.mo - 1, cal.d, h, mi, s, FRACTION_MS(m[7])) - offsetMs };
+  }
+  m = FLOATING_SOURCE_RE.exec(value);
+  if (m) {
+    const cal = strictDateParts(`${m[1]}-${m[2]}-${m[3]}`);
+    const h = Number(m[4]); const mi = Number(m[5]);
+    const s = m[6] !== undefined ? Number(m[6]) : 0;
+    if (!cal || h > 23 || mi > 59 || s > 59) return null;
+    return { style: 'floating', y: cal.y, mo: cal.mo, d: cal.d, h, mi, s, ms: FRACTION_MS(m[7]), noSeconds: m[6] === undefined };
+  }
+  const dateOnly = strictDateParts(value);
+  if (dateOnly) return { style: 'dateOnly', y: dateOnly.y, mo: dateOnly.mo, d: dateOnly.d };
+  return null;
+}
+
+// 源值解析为任务时区 instant：anchored 直接用其偏移；floating／dateOnly 按任务时区解释墙钟
+// （不依赖进程时区）。墙钟在任务时区不存在或歧义（无法唯一确定）返回 null。
+function resolveSourceInstant(source: SourceDate, timeZone: string): number | null {
+  if (source.style === 'anchored') return source.ms;
+  if (source.style === 'floating') {
+    return wallClockToInstant(source.y, source.mo, source.d, source.h, source.mi, source.s, source.ms, timeZone);
+  }
+  return wallClockToInstant(source.y, source.mo, source.d, 0, 0, 0, 0, timeZone);
+}
+
+// 当地日期平移整天（UTC 算术，跨 DST／时区精确）。
+function addCalendarDays(y: number, mo: number, d: number, delta: number): { y: number; mo: number; d: number } | null {
+  const base = Date.UTC(y, mo - 1, d);
+  if (!Number.isFinite(base)) return null;
+  const next = new Date(base + delta * 86_400_000);
+  if (!Number.isFinite(next.getTime())) return null;
+  return { y: next.getUTCFullYear(), mo: next.getUTCMonth() + 1, d: next.getUTCDate() };
+}
+
+// 目标写入文本保留源样式：anchored→ISO Z instant；floating→墙钟；dateOnly→日期。等价 UTC／
+// +0800 表示在核实端按同一 instant 通过，保留样式避免改变任务语义（floating 任务不变成固定 instant）。
+// 军师 R5：省秒的 floating 源值输出保留省秒样式（墙钟语义不变）。
+function formatTargetText(style: SourceDate['style'], shifted: { y: number; mo: number; d: number },
+  h: number, mi: number, s: number, ms: number, instant: number, noSeconds = false): string {
+  if (style === 'dateOnly') return `${PAD4(shifted.y)}-${PAD2(shifted.mo)}-${PAD2(shifted.d)}`;
+  if (style === 'floating') {
+    const head = `${PAD4(shifted.y)}-${PAD2(shifted.mo)}-${PAD2(shifted.d)}T${PAD2(h)}:${PAD2(mi)}`;
+    return noSeconds ? head : `${head}:${PAD2(s)}.${String(ms).padStart(3, '0')}`;
+  }
+  return new Date(instant).toISOString();
+}
+
+// 预览展示：目标起止在任务当地时区的墙钟。
+function formatLocalDisplay(ms: number | null, timeZone: string): string | null {
+  if (ms === null) return null;
+  const parts = zonedParts(ms, timeZone);
+  if (!parts) return null;
+  return `${PAD4(parts.y)}-${PAD2(parts.mo)}-${PAD2(parts.d)} ${PAD2(parts.h)}:${PAD2(parts.mi)}:${PAD2(parts.s)}（${timeZone}）`;
+}
+
+interface UpdateTarget {
+  startText: string | null;
+  dueText: string | null;
+  startMs: number | null;
+  dueMs: number | null;
+  isAllDay: boolean;
+  timeZone: string;
+  endBasisDate: string | null;
+}
+
+// 军师 R5：缺失仅指 null 或未提供——false、数字、对象等其他类型一律非法。预览、写前重读和
+// 结果核实共用该判定（旧预览在首次写前同样被拦截）。
+function invalidDateField(value: unknown): boolean {
+  return value !== undefined && value !== null && typeof value !== 'string';
+}
+
+// 军师 R4 改期目标（预览与写入共用）：按任务时区解释原值，以「目标截止日 − 原截止日」整天平移
+// 两端当地墙钟（保留当地时刻与时长／跨日关系），再按任务时区重建 instant。截止日基准沿用原列表
+// 口径（dueDate 优先，其次 startDate）；目标截止日严格校验（不存在的日期拒绝）。源值非法、时区
+// 非法、墙钟不存在或歧义（无法唯一确定）一律返回 null——调用方写前拒绝（零上游写入）。逐端：
+// 缺起点（仅截止）保持缺失，不发该端字段。
+// 军师 R5 增补：缺失仅认 null 或未提供，其他非法类型拒绝；两端都有值时按实际时间先后核对——
+// 原时段倒置（止早于起）或目标时段倒置（墙钟平移跨 DST 后止早于起）均写前拒绝。
+function computeUpdateTarget(before: Record<string, unknown>, changeDate: string | null): UpdateTarget | null {
+  const timeZone = typeof before.timeZone === 'string' && before.timeZone ? before.timeZone : 'Asia/Shanghai';
+  if (!validTimeZoneName(timeZone)) return null;
+  if (invalidDateField(before.startDate) || invalidDateField(before.dueDate)) return null;
+  const rawStart = typeof before.startDate === 'string' ? before.startDate : null;
+  const rawDue = typeof before.dueDate === 'string' ? before.dueDate : null;
+  const sourceStart = rawStart ? parseSourceDate(rawStart) : null;
+  const sourceDue = rawDue ? parseSourceDate(rawDue) : null;
+  if (rawStart !== null && sourceStart === null) return null;
+  if (rawDue !== null && sourceDue === null) return null;
+  const isAllDay = before.isAllDay === true;
+  const originalDate = typeof before.date === 'string' ? before.date : null;
+  const localDateOf = (instant: number | null): string | null => {
+    if (instant === null) return null;
+    const parts = zonedParts(instant, timeZone);
+    return parts ? `${PAD4(parts.y)}-${PAD2(parts.mo)}-${PAD2(parts.d)}` : null;
+  };
+  // 军师 R5：两端都有值时按实际时间先后核对——源值按任务时区解析，墙钟无法唯一解析（缺口／
+  // 歧义）或原时段倒置（止早于起）均拒绝；与旧版「起止不可解析或倒置写前拒绝」同口径。
+  const startInstant = sourceStart ? resolveSourceInstant(sourceStart, timeZone) : null;
+  const dueInstant = sourceDue ? resolveSourceInstant(sourceDue, timeZone) : null;
+  if (sourceStart !== null && startInstant === null) return null;
+  if (sourceDue !== null && dueInstant === null) return null;
+  if (startInstant !== null && dueInstant !== null && dueInstant < startInstant) return null;
+  const anchor = localDateOf(dueInstant) ?? localDateOf(startInstant);
+  if ((sourceStart !== null || sourceDue !== null) && anchor === null) return null;
+  if (changeDate === null || changeDate === originalDate) {
+    // 保留日期：目标＝原值（源值已严格解析；此处确认墙钟在任务时区可唯一解析）。
+    return { startText: null, dueText: null, startMs: startInstant, dueMs: dueInstant, isAllDay, timeZone, endBasisDate: anchor };
+  }
+  if (anchor === null) return null;
+  const delta = strictDayDiff(anchor, changeDate);
+  if (delta === null) return null;
+  const shift = (source: SourceDate): { text: string; ms: number } | null => {
+    const instant = resolveSourceInstant(source, timeZone);
+    if (instant === null) return null;
+    const parts = zonedParts(instant, timeZone);
+    if (!parts) return null;
+    const shifted = addCalendarDays(parts.y, parts.mo, parts.d, delta);
+    if (!shifted) return null;
+    const wallMs = source.style === 'floating' ? source.ms
+      : source.style === 'anchored' ? ((instant % 1000) + 1000) % 1000 : 0;
+    const targetInstant = wallClockToInstant(shifted.y, shifted.mo, shifted.d, parts.h, parts.mi, parts.s, wallMs, timeZone);
+    if (targetInstant === null) return null;
+    const noSeconds = source.style === 'floating' && source.noSeconds;
+    return { text: formatTargetText(source.style, shifted, parts.h, parts.mi, parts.s, wallMs, targetInstant, noSeconds), ms: targetInstant };
+  };
+  const startShifted = sourceStart ? shift(sourceStart) : null;
+  if (sourceStart && !startShifted) return null;
+  const dueShifted = sourceDue ? shift(sourceDue) : null;
+  if (sourceDue && !dueShifted) return null;
+  const startMs = startShifted ? startShifted.ms : null;
+  const dueMs = dueShifted ? dueShifted.ms : null;
+  // 军师 R5：目标时段倒置（止早于起）——洛杉矶 11-07 回拨日改期等场景墙钟平移后实际时间
+  // 先后颠倒，写前拒绝、零上游写入。
+  if (startMs !== null && dueMs !== null && dueMs < startMs) return null;
+  return {
+    startText: startShifted ? startShifted.text : null,
+    dueText: dueShifted ? dueShifted.text : null,
+    startMs, dueMs, isAllDay, timeZone,
+    endBasisDate: localDateOf(dueMs ?? startMs),
+  };
+}
+
+// 修改回读／原号核实（军师复审退回 R4）：按任务时区逐端严格核实——预期缺失的端任务必须同样
+// 缺失（缺哪端就核哪端仍缺）；预期存在的端任务值必须可严格解析且与目标同一 instant（等价 UTC／
+// +0800／floating 表示通过），非法回读（'invalid'、不存在的 2027-02-29 等）按不符处理——保号待查。
+// 全日标记、时区、标题、清单、任务号亦逐项核对。
+function verifyUpdateApplied(task: TickTickTask | null, taskId: string, projectId: string, title: string,
+  target: UpdateTarget): boolean {
+  if (!task || task.id !== taskId || task.projectId !== projectId) return false;
+  if (String(task.title ?? '') !== title) return false;
+  if ((task.isAllDay === true) !== target.isAllDay) return false;
+  const taskTz = typeof task.timeZone === 'string' && task.timeZone ? task.timeZone : 'Asia/Shanghai';
+  if (taskTz !== target.timeZone) return false;
+  const verifyEnd = (raw: unknown, expectedMs: number | null): boolean => {
+    if (expectedMs === null) return raw === undefined || raw === null;
+    if (typeof raw !== 'string') return false;
+    const source = parseSourceDate(raw);
+    if (!source) return false;
+    const instant = resolveSourceInstant(source, taskTz);
+    return instant !== null && instant === expectedMs;
+  };
+  return verifyEnd(task.startDate, target.startMs) && verifyEnd(task.dueDate, target.dueMs);
+}
+
+// 待办修改（TEA-14558 原分工）：写前重读复核目标（归属/内容/状态/完整时段/时区/全日），改期按任务
+// 时区解释原值、保留当地墙钟与跨日重建目标起止（军师 R4）；updateTask 后回读逐端严格核实（等价
+// UTC/+0800 通过）。任一步不符或读取失败转待核实保号、不再创建；确认只执行一次由原子 claim 保证，
+// 完成并清待查标记。回执日期沿用列表截止日口径，与重开一致。
+async function commitTodoUpdate(preview: ActionPreview, scope: string, binding: WxBinding): Promise<BonlifeResponse> {
+  const connection = await readConnection(preview.bonAccountId);
+  if (!connection || connectionFingerprint(connection) !== preview.connectionId) {
+    await finishPreview(preview, 'failed', { code: 'CONNECTION_CHANGED' });
+    return bonlifeOk({ scope, state: 'conflict', result: { code: 'CONNECTION_CHANGED' } });
+  }
+  const taskId = String(preview.changes.taskId ?? '');
+  const projectId = preview.target.projectId;
+  const title = String(preview.changes.title ?? '').trim();
+  const changeDate = typeof preview.changes.date === 'string' ? preview.changes.date : null;
+  if (!taskId || !projectId || !title) {
+    await finishPreview(preview, 'failed', { code: 'INVALID' });
+    return bonlifeOk({ scope, state: 'conflict', result: { code: 'INVALID' } });
+  }
+  const before = (preview.before ?? {}) as Record<string, unknown>;
+  const beforeTitle = String(before.title ?? '');
+  const beforeStart = typeof before.startDate === 'string' ? before.startDate : null;
+  const beforeDue = typeof before.dueDate === 'string' ? before.dueDate : null;
+  const beforeStatus = typeof before.status === 'number' ? before.status : 0;
+  const beforeTz = typeof before.timeZone === 'string' && before.timeZone ? before.timeZone : 'Asia/Shanghai';
+  const beforeIsAllDay = before.isAllDay === true;
+  const originalDate = typeof before.date === 'string' ? before.date : null;
+  const preserveDate = changeDate === null || changeDate === originalDate;
+  // 军师复审退回 R4：写前算出与预览共用的目标——按任务时区解释原值、保留当地时刻与跨日；源值
+  // 非法、时区非法、目标墙钟不存在或歧义（无法唯一确定）一律拒绝（零上游写入）。
+  const target = computeUpdateTarget(before, changeDate);
+  if (!target) {
+    await finishPreview(preview, 'failed', { code: 'INVALID_DATE_RANGE' });
+    return bonlifeOk({ scope, state: 'conflict', result: { code: 'INVALID_DATE_RANGE' } });
+  }
+  const pending = async (): Promise<BonlifeResponse> => {
+    await finishPreview(preview, 'uncertain', { code: 'PENDING_VERIFY', taskId, projectId });
+    await markPendingOperation(binding, preview);
+    return bonlifeOk({ scope, state: 'pending', result: { code: 'PENDING_VERIFY', taskId, projectId } });
+  };
+  // 军师复审退回 1＋2：写前重读原清单与任务，对照预览快照的归属、内容、状态、完整时段、时区与全日
+  // 标记逐项核对。任务被改名/改日期/同日改时/改全日/改时区/标完成/移除，或读取失败（503 等）无法
+  // 核实——一律 conflict（零上游写入）、提示刷新。
+  let snapshot: TickTickTask;
+  try {
+    snapshot = await runAccountRequest(() => {
+      authorizeAccountScope(preview.bonAccountId);
+      return tickTickClient(connection).getTask(projectId, taskId);
+    });
+  } catch {
+    await finishPreview(preview, 'failed', { code: 'TASK_UNVERIFIABLE' });
+    return bonlifeOk({ scope, state: 'conflict', result: { code: 'TASK_UNVERIFIABLE' } });
+  }
+  if (!snapshot || snapshot.id !== taskId || snapshot.projectId !== projectId
+      || String(snapshot.title ?? '') !== beforeTitle
+      || (typeof snapshot.status === 'number' ? snapshot.status : 0) !== beforeStatus
+      || (typeof snapshot.startDate === 'string' ? snapshot.startDate : null) !== beforeStart
+      || (typeof snapshot.dueDate === 'string' ? snapshot.dueDate : null) !== beforeDue
+      || (typeof snapshot.timeZone === 'string' && snapshot.timeZone ? snapshot.timeZone : 'Asia/Shanghai') !== beforeTz
+      || (snapshot.isAllDay === true) !== beforeIsAllDay) {
+    await finishPreview(preview, 'failed', { code: 'TASK_CHANGED' });
+    return bonlifeOk({ scope, state: 'conflict', result: { code: 'TASK_CHANGED' } });
+  }
+  // 军师 R5：写前重读同样校验类型——既非字符串又非缺失的日期字段（false、数字等）按目标已
+  // 变化处理：冲突、零写入；旧预览（快照当时只存了「缺失」）也在这里首次写前被拦截。
+  if (invalidDateField(snapshot.startDate) || invalidDateField(snapshot.dueDate)) {
+    await finishPreview(preview, 'failed', { code: 'TASK_CHANGED' });
+    return bonlifeOk({ scope, state: 'conflict', result: { code: 'TASK_CHANGED' } });
+  }
+  // 军师复审退回 R4：保留日期不发日期字段（原时段不变、不转全天）；改日期逐端写目标（保留源样式
+  // 与当地时刻，缺起点保持缺失、定时任务不因改日期被改成全天）。
+  const payload: Record<string, unknown> = { title };
+  if (!preserveDate) {
+    if (target.startText !== null) payload.startDate = target.startText;
+    if (target.dueText !== null) payload.dueDate = target.dueText;
+    payload.timeZone = target.timeZone;
+    payload.isAllDay = target.isAllDay;
+  }
+  let updated: TickTickTask | null = null;
+  try {
+    updated = await runAccountRequest(() => {
+      authorizeAccountScope(preview.bonAccountId);
+      return tickTickClient(connection).updateTask(taskId, payload);
+    });
+  } catch { return pending(); }
+  if (!updated || updated.id !== taskId) return pending();
+  let readback: TickTickTask | null = null;
+  try {
+    readback = await runAccountRequest(() => {
+      authorizeAccountScope(preview.bonAccountId);
+      return tickTickClient(connection).getTask(projectId, taskId);
+    });
+  } catch { readback = null; }
+  // 回读核实（军师复审退回 R4）：逐端严格核实完整目标时段（起／止 instant）及全日／时区／标题／
+  // 清单；等价 UTC 与 +0800 表示通过；任一不符保号待查。回执日期＝列表截止日口径，与重开一致。
+  if (!verifyUpdateApplied(readback, taskId, projectId, title, target)) {
+    return pending();
+  }
+  const result = {
+    taskId, projectId, projectName: preview.target.projectName,
+    title: readback.title, date: target.endBasisDate, status: typeof readback.status === 'number' ? readback.status : 0,
+    startDate: readback.startDate, dueDate: readback.dueDate,
+    startMs: target.startMs, dueMs: target.dueMs,
+    timeZone: readback.timeZone ?? 'Asia/Shanghai', isAllDay: readback.isAllDay === true,
+  };
+  await finishPreview(preview, 'done', result);
+  await clearPendingOperation(binding, preview);
+  await retainCompletedOperation(preview, binding);
+  return previewOutcome(preview, scope);
+}
+
+// 待办删除（TEA-14558 原分工）：deleteTask 后回读确认原任务确已不存在才报完成；仍存在、读取失败
+// 或不确定一律转待核实保号、不再重建。删除只以「任务确不存在」为凭，读不到不得报完成。
+async function commitTodoDelete(preview: ActionPreview, scope: string, binding: WxBinding): Promise<BonlifeResponse> {
+  const connection = await readConnection(preview.bonAccountId);
+  if (!connection || connectionFingerprint(connection) !== preview.connectionId) {
+    await finishPreview(preview, 'failed', { code: 'CONNECTION_CHANGED' });
+    return bonlifeOk({ scope, state: 'conflict', result: { code: 'CONNECTION_CHANGED' } });
+  }
+  const taskId = String(preview.changes.taskId ?? '');
+  const projectId = preview.target.projectId;
+  if (!taskId || !projectId) {
+    await finishPreview(preview, 'failed', { code: 'INVALID' });
+    return bonlifeOk({ scope, state: 'conflict', result: { code: 'INVALID' } });
+  }
+  const pending = async (): Promise<BonlifeResponse> => {
+    await finishPreview(preview, 'uncertain', { code: 'PENDING_VERIFY', taskId, projectId });
+    await markPendingOperation(binding, preview);
+    return bonlifeOk({ scope, state: 'pending', result: { code: 'PENDING_VERIFY', taskId, projectId } });
+  };
+  // 军师复审退回 1：写前重读原清单与任务，对照预览快照的归属、内容、状态与完整时段逐项核对。
+  // 任务被改名/改日期/同日改时/标完成/移除，或读取失败（503 等）无法核实——一律 conflict（零上游写入）、提示刷新。
+  const before = (preview.before ?? {}) as Record<string, unknown>;
+  let snapshot: TickTickTask;
+  try {
+    snapshot = await runAccountRequest(() => {
+      authorizeAccountScope(preview.bonAccountId);
+      return tickTickClient(connection).getTask(projectId, taskId);
+    });
+  } catch {
+    await finishPreview(preview, 'failed', { code: 'TASK_UNVERIFIABLE' });
+    return bonlifeOk({ scope, state: 'conflict', result: { code: 'TASK_UNVERIFIABLE' } });
+  }
+  if (!snapshot || snapshot.id !== taskId || snapshot.projectId !== projectId
+      || String(snapshot.title ?? '') !== String(before.title ?? '')
+      || (typeof snapshot.status === 'number' ? snapshot.status : 0) !== (typeof before.status === 'number' ? before.status : 0)
+      || (typeof snapshot.startDate === 'string' ? snapshot.startDate : null) !== (typeof before.startDate === 'string' ? before.startDate : null)
+      || (typeof snapshot.dueDate === 'string' ? snapshot.dueDate : null) !== (typeof before.dueDate === 'string' ? before.dueDate : null)
+      || (typeof snapshot.timeZone === 'string' && snapshot.timeZone ? snapshot.timeZone : 'Asia/Shanghai') !== (typeof before.timeZone === 'string' && before.timeZone ? before.timeZone : 'Asia/Shanghai')
+      || (snapshot.isAllDay === true) !== (before.isAllDay === true)) {
+    await finishPreview(preview, 'failed', { code: 'TASK_CHANGED' });
+    return bonlifeOk({ scope, state: 'conflict', result: { code: 'TASK_CHANGED' } });
+  }
+  try {
+    await runAccountRequest(() => {
+      authorizeAccountScope(preview.bonAccountId);
+      return tickTickClient(connection).deleteTask(projectId, taskId);
+    });
+  } catch { return pending(); }
+  const gone = await readTaskGone(connection, projectId, taskId, preview.bonAccountId);
+  if (gone !== 'gone') return pending();
+  const result = { taskId, projectId, projectName: preview.target.projectName, deleted: true };
+  await finishPreview(preview, 'done', result);
+  await clearPendingOperation(binding, preview);
+  await retainCompletedOperation(preview, binding);
+  return previewOutcome(preview, scope);
 }
 
 interface AffectedCalendarEvent { title: string; start: string; end: string; taskId?: string }
@@ -1976,18 +2937,6 @@ async function evaluateWebReadback(
   return { webReadback: 'verified', webReadbackSource: 'plan-details' };
 }
 
-async function markPendingOperation(bindingId: string, previewId: string, module: 'orche' | 'done' | FiveModule, retainUntil: number) {
-  const current = await rawKv.get<{ previewId?: string; module?: string }>(pendingOpKey(bindingId));
-  if (current?.previewId === previewId && current.module === module) return;
-  const remaining = retainUntil - Date.now();
-  if (remaining <= 0) return;
-  await rawKv.set(pendingOpKey(bindingId), { previewId, module, updatedAt: iso(), retainUntil }, { px: remaining });
-}
-
-async function clearPendingOperation(bindingId: string, previewId: string) {
-  const current = await rawKv.get<{ previewId?: string }>(pendingOpKey(bindingId));
-  if (current?.previewId === previewId) await rawKv.del(pendingOpKey(bindingId));
-}
 
 async function commitOrche(preview: ActionPreview, scope: string, binding: WxBinding, planSeqAtCommit?: number): Promise<BonlifeResponse> {
   if (!preview.reserve || !preview.snapshot) {
@@ -2140,8 +3089,8 @@ async function commitOrche(preview: ActionPreview, scope: string, binding: WxBin
   const previewStatus: ActionPreview['status'] = state === 'completed' ? 'done'
     : state === 'partial' ? 'partial' : state === 'pending' ? 'uncertain' : 'failed';
   await finishPreview(preview, previewStatus, result);
-  if (state === 'pending' || state === 'partial') await markPendingOperation(binding.bindingId, preview.previewId, 'orche', preview.retainUntil ?? (Date.now() + OPERATION_RETAIN_SECONDS * 1000));
-  else await clearPendingOperation(binding.bindingId, preview.previewId);
+  if (state === 'pending' || state === 'partial') await markPendingOperation(binding, preview);
+  else await clearPendingOperation(binding, preview);
   // commit 回包与 result 同走归属校验：带原操作号、模块和原预留起止。
   return bonlifeOk({
     scope, state, ...orcheIdentityFields(preview), ...(state === 'pending' ? { progress: 'verifying' } : {}),
@@ -2177,7 +3126,7 @@ export async function bonlifeCancel(subject: string, params: Record<string, unkn
     ]);
   }
   const latest = await rawKv.get<ActionPreview>(bonlifePreviewKey(preview.previewId));
-  if (latest && latest.status === 'cancelled') await clearPendingOperation(binding.bindingId, latest.previewId);
+  if (latest && latest.status === 'cancelled') await clearPendingOperation(binding, latest);
   return latest ? previewOutcome(latest, scope) : bonlifeError('EXPIRED', 404, '预览不存在或已失效');
 }
 
@@ -2201,6 +3150,9 @@ export async function bonlifeResult(subject: string, params: Record<string, unkn
   // 不做独立表/账本回算，不写回 readbackVerified 等核实结论。
   if (isYimuReadonlyCard(preview)) {
     return bonlifeError('INVALID', 400, '收支流水仅由一木导入，旧流水卡不再回读');
+  }
+  if ((preview.retainUntil ?? 0) <= Date.now() && (preview.status === 'done' || preview.status === 'uncertain' || preview.status === 'partial')) {
+    return bonlifeError('EXPIRED', 404, '结果已超过保留期');
   }
   if (preview.kind === 'orche' && ['done', 'partial', 'uncertain'].includes(preview.status) && preview.result) {
     const result = { ...preview.result } as Record<string, unknown>;
@@ -2229,23 +3181,71 @@ export async function bonlifeResult(subject: string, params: Record<string, unkn
       const changed = nextStatus !== preview.status || JSON.stringify(nextResult) !== JSON.stringify(preview.result);
       if (changed) {
         const now = Date.now();
-        const retainUntil = preview.retainUntil ?? preview.expiresAt + 86_400_000;
+        const retainUntil = preview.retainUntil ?? (preview.expiresAt + 86_400_000);
         const remaining = retainUntil - now;
         if (remaining <= 0) {
           await rawKv.del(bonlifePreviewKey(preview.previewId));
-          await clearPendingOperation(binding.bindingId, preview.previewId);
+          await clearPendingOperation(binding, preview);
           return bonlifeError('EXPIRED', 404, '预览不存在或已失效');
         }
         preview.result = nextResult;
         preview.status = nextStatus;
         await rawKv.set(bonlifePreviewKey(preview.previewId), preview, { px: remaining });
-        if (preview.status === 'done' || preview.status === 'failed') await clearPendingOperation(binding.bindingId, preview.previewId);
-        else if (preview.status === 'partial' || preview.status === 'uncertain') await markPendingOperation(binding.bindingId, preview.previewId, 'orche', retainUntil);
+        if (preview.status === 'done' || preview.status === 'failed') await clearPendingOperation(binding, preview);
+        else if (preview.status === 'partial' || preview.status === 'uncertain') await markPendingOperation(binding, preview);
       }
     }
   }
   const resultModule = preview.module;
-  if (isFiveModule(resultModule) && preview.status === 'done') {
+  const wellKind = resultModule === 'well' && (String(preview.changes.resource ?? '') === 'mood' || String(preview.changes.resource ?? '') === 'eyes')
+    ? (String(preview.changes.resource) as WellKind) : null;
+  // 心情/眼睛（TEA-14557 fd932284；眼睛对齐前端 d888a3b0）原号回读：重读网页原数据 {kind}:日期 字段，核实 text 与版本。
+  // R1·两路回执：清空（delete）对外核实成功返回 record/readback=null；增改返回记录本体。
+  if (wellKind && preview.status === 'done') {
+    const date = String(preview.changes.date ?? '');
+    const operation = preview.action;
+    const baseResult = (preview.result ?? {}) as Record<string, unknown>;
+    const committedRevision = typeof baseResult.committedRevision === 'string' ? baseResult.committedRevision
+      : (typeof preview.changes.mutationId === 'string' ? String(preview.changes.mutationId) : '');
+    const submittedRecord = (baseResult.record ?? null) as { id: string; date: string; text: string } | null;
+    const expectedText = operation === 'delete' ? '' : (submittedRecord?.text ?? '');
+    const current = isRecordDate(date) ? await readMoodEntry(binding.bonAccountId, date, wellKind) : null;
+    const verified = Boolean(current && committedRevision && current.revision === committedRevision && current.text === expectedText);
+    const record = operation === 'delete' ? null : { id: date, date, text: current?.text ?? expectedText };
+    const readback = operation === 'delete' ? null : record;
+    const nextResult = { ...baseResult, recordId: date, record, readback, readbackVerified: verified };
+    if (JSON.stringify(nextResult) !== JSON.stringify(preview.result)) {
+      preview.result = nextResult;
+      const retainUntil = preview.retainUntil ?? (preview.expiresAt + 86_400_000);
+      const remaining = retainUntil - Date.now();
+      if (remaining > 0) await rawKv.set(bonlifePreviewKey(preview.previewId), preview, { px: remaining });
+    }
+  }
+  // R1·丢回包恢复（uncertain）：写后响应丢失但可能已落库——原号只读核对原日 {kind} 字段的版本与文本，
+  // 一致才转完成并清本号待查标记；不一致保持待查。全程只读，绝不补写。
+  if (wellKind && preview.status === 'uncertain') {
+    const date = String(preview.changes.date ?? '');
+    const operation = preview.action;
+    const mutationId = typeof preview.changes.mutationId === 'string' && preview.changes.mutationId
+      ? String(preview.changes.mutationId)
+      : (typeof (preview.result as Record<string, unknown> | undefined)?.mutationId === 'string'
+        ? String((preview.result as Record<string, unknown>).mutationId) : '');
+    const expectedText = operation === 'delete' ? ''
+      : String((preview.changes.fields as Record<string, string> | undefined)?.text ?? '');
+    const current = isRecordDate(date) && mutationId ? await readMoodEntry(binding.bonAccountId, date, wellKind) : null;
+    if (current && current.revision === mutationId && current.text === expectedText) {
+      const record = operation === 'delete' ? null : { id: date, date, text: current.text };
+      preview.result = { recordId: date, operation, module: 'well', resource: wellKind,
+        record, readback: record, readbackVerified: true, committedRevision: mutationId };
+      preview.status = 'done';
+      const retainUntil = preview.retainUntil ?? (preview.expiresAt + 86_400_000);
+      const remaining = retainUntil - Date.now();
+      if (remaining > 0) await rawKv.set(bonlifePreviewKey(preview.previewId), preview, { px: remaining });
+      await clearPendingOperation(binding, preview);
+      await retainCompletedOperation(preview, binding);
+    }
+  }
+  if (isFiveModule(resultModule) && preview.status === 'done' && !wellKind) {
     const resource = String(preview.changes.resource ?? '');
     const recordId = String(preview.changes.recordId ?? '');
     const spec = resourceSpec(resultModule, resource);
@@ -2272,9 +3272,88 @@ export async function bonlifeResult(subject: string, params: Record<string, unkn
       const nextResult = { ...baseResult, readback, readbackVerified };
       if (JSON.stringify(nextResult) !== JSON.stringify(preview.result)) {
         preview.result = nextResult;
-        const retainUntil = preview.retainUntil ?? preview.expiresAt + 86_400_000;
+        const retainUntil = preview.retainUntil ?? (preview.expiresAt + 86_400_000);
         const remaining = retainUntil - Date.now();
         if (remaining > 0) await rawKv.set(bonlifePreviewKey(preview.previewId), preview, { px: remaining });
+      }
+    }
+  }
+  // 微信内确认（新增/修改/删除待办）：写入已返回任务号但首次回读失败/不一致时预览为 uncertain。
+  // 原号查询在原授权和连接下按原清单、任务号只读核实：新增/修改恢复且内容（任务号/清单/标题/日期，
+  // 日期用 saveVerifyDateConsistent 按原待办查询时区口径、区分无日期与无法核实）一致才报完成；
+  // 删除以「原任务确已不存在」为凭（readTaskGone 确证 gone，读取失败或仍在不得报完成）。
+  // 无可靠依据（读取失败或不一致）继续待核实。待查标记在 commit 时已挂（单槽、按绑定）——本查询
+  // 既不重挂也不清除其他操作的标记，故查/清旧单不会挤掉新单待查号；重复查询/提交均不再创建。
+  // 保存结果与清标记是两次独立写入，不按同一事务认定。
+  if (preview.kind === 'action' && preview.module === 'done'
+      && (preview.action === 'add' || preview.action === 'update' || preview.action === 'delete')
+      && preview.status === 'uncertain' && preview.result) {
+    const baseResult = preview.result as Record<string, unknown>;
+    const taskId = typeof baseResult.taskId === 'string' ? baseResult.taskId : '';
+    const projectId = typeof baseResult.projectId === 'string' ? baseResult.projectId : '';
+    if (taskId && projectId) {
+      const connection = await readConnection(preview.bonAccountId);
+      const retainUntil = preview.retainUntil ?? (preview.expiresAt + 86_400_000);
+      const remaining = retainUntil - Date.now();
+      let verifiedResult: Record<string, unknown> | null = null;
+      if (connection && connectionFingerprint(connection) === preview.connectionId) {
+        if (preview.action === 'delete') {
+          const gone = await readTaskGone(connection, projectId, taskId, preview.bonAccountId);
+          if (gone === 'gone') {
+            verifiedResult = { taskId, projectId, projectName: preview.target.projectName, deleted: true };
+          }
+        } else if (preview.action === 'add') {
+          // 新增：按日期核实（原号查询与 commit 回读同口径，区分无日期与无法核实）。
+          const title = String(preview.changes.title ?? '').trim();
+          const date = typeof preview.changes.date === 'string' ? preview.changes.date : null;
+          let verified: TickTickTask | null = null;
+          try {
+            verified = await runAccountRequest(() => {
+              authorizeAccountScope(preview.bonAccountId);
+              return tickTickClient(connection).getTask(projectId, taskId);
+            });
+          } catch { verified = null; }
+          if (verified && verified.id === taskId && verified.projectId === projectId
+              && verified.title === title && saveVerifyDateConsistent(verified, date)) {
+            verifiedResult = {
+              taskId: verified.id, projectId: verified.projectId, projectName: preview.target.projectName,
+              title: verified.title, date, status: typeof verified.status === 'number' ? verified.status : 0,
+              startDate: verified.startDate, dueDate: verified.dueDate,
+              timeZone: verified.timeZone, isAllDay: verified.isAllDay === true,
+            };
+          }
+        } else {
+          // 修改（军师复审退回 R4）：原号核实与 commit 回读共用同一目标计算与逐端严格核实（等价
+          // UTC/+0800 通过）；回执日期＝列表截止日口径，与重开一致。
+          const title = String(preview.changes.title ?? '').trim();
+          const changeDate = typeof preview.changes.date === 'string' ? preview.changes.date : null;
+          const beforeRec = (preview.before ?? {}) as Record<string, unknown>;
+          const target = computeUpdateTarget(beforeRec, changeDate);
+          let verified: TickTickTask | null = null;
+          try {
+            verified = await runAccountRequest(() => {
+              authorizeAccountScope(preview.bonAccountId);
+              return tickTickClient(connection).getTask(projectId, taskId);
+            });
+          } catch { verified = null; }
+          if (target && verifyUpdateApplied(verified, taskId, projectId, title, target)) {
+            verifiedResult = {
+              taskId: verified.id, projectId: verified.projectId, projectName: preview.target.projectName,
+              title: verified.title, date: target.endBasisDate, status: typeof verified.status === 'number' ? verified.status : 0,
+              startDate: verified.startDate, dueDate: verified.dueDate,
+              startMs: target.startMs, dueMs: target.dueMs,
+              timeZone: verified.timeZone ?? 'Asia/Shanghai', isAllDay: verified.isAllDay === true,
+            };
+          }
+        }
+      }
+      if (verifiedResult) {
+        preview.result = verifiedResult;
+        preview.changes.receiptProof = verifiedResult;
+        preview.status = 'done';
+        if (remaining > 0) await rawKv.set(bonlifePreviewKey(preview.previewId), preview, { px: remaining });
+        await clearPendingOperation(binding, preview);
+        await retainCompletedOperation(preview, binding);
       }
     }
   }

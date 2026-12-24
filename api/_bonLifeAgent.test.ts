@@ -168,9 +168,12 @@ interface TickState {
   tasksByProject: Record<string, Array<Record<string, unknown>>>;
   created: Array<Record<string, unknown>>;
   writes: Array<{ method: string; path: string }>;
-  fail?: { path: string; status: number };
+  // 上游 GET 读计数（军师 R5：逐例读写次数按实测报告）。fail/failAfterWrites 注入的失败
+  // 响应在计数前返回，不计入。
+  reads: Array<{ method: string; path: string }>;
+  fail?: { path: string; status: number; body?: string };
   failWrite?: { taskId: string; status: number };
-  failAfterWrites?: { count: number; path: string; status: number };
+  failAfterWrites?: { count: number; path: string; status: number; body?: string };
   // 任务写入后的测试钩子（可选）：用于在确认中途模拟外部状态切换。
   onTaskWrite?: (taskId: string) => void | Promise<void>;
   // 单条任务回读前的测试钩子（可选）：在提交阶段首次单条核验的回读返回前触发，
@@ -191,6 +194,7 @@ function makeTickState(): TickState {
     },
     created: [],
     writes: [],
+    reads: [],
   };
 }
 
@@ -213,11 +217,12 @@ function installFetch() {
     const state = tickStates.get(token);
     if (!state) return new Response('unknown token', { status: 401 });
     const path = url.pathname.replace(/^\/open\/v1/, '');
-    if (state.fail && path === state.fail.path) return new Response('down', { status: state.fail.status });
+    if (state.fail && path === state.fail.path) return new Response(state.fail.body ?? 'down', { status: state.fail.status });
     if (state.failAfterWrites && state.writes.length >= state.failAfterWrites.count && path === state.failAfterWrites.path) {
-      return new Response('down', { status: state.failAfterWrites.status });
+      return new Response(state.failAfterWrites.body ?? 'down', { status: state.failAfterWrites.status });
     }
     const method = init?.method ?? 'GET';
+    if (method === 'GET') state.reads.push({ method, path });
     if (method !== 'GET' && !(method === 'POST' && ['/task/filter', '/task/completed', '/preference'].includes(path))) {
       state.writes.push({ method, path });
     }
@@ -246,7 +251,7 @@ function installFetch() {
     }
     if (method === 'POST' && path === '/task') {
       const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
-      const created = { ...body, id: `new-${state.created.length + 1}`, status: 0 };
+      const created = { timeZone: 'Asia/Shanghai', isAllDay: false, ...body, id: `new-${state.created.length + 1}`, status: 0 };
       state.created.push(created);
       const projectId = String(body.projectId);
       if (projectId === 'inbox') state.inbox.tasks.push(created);
@@ -270,6 +275,14 @@ function installFetch() {
           await state.onTaskWrite?.(taskId);
           return Response.json(next);
         }
+      }
+      return new Response('missing', { status: 404 });
+    }
+    if (method === 'DELETE' && /^\/project\/[^/]+\/task\/[^/]+$/.test(path)) {
+      const taskId = decodeURIComponent(path.split('/')[4]);
+      for (const list of [state.inbox.tasks, ...Object.values(state.tasksByProject)]) {
+        const index = list.findIndex(item => item.id === taskId);
+        if (index >= 0) { list.splice(index, 1); return new Response(null, { status: 204 }); }
       }
       return new Response('missing', { status: 404 });
     }
@@ -594,11 +607,12 @@ describe('BonLife 查询与来源', () => {
 });
 
 describe('BonLife 待办预览与保存事务', () => {
-  // D.1 第 2 步默认拒绝：合法服务身份、有效预览、正常请求格式下，无本人点击证明的
-  // commit 统一拒绝——零业务写入、零预览占用；查询、预览、取消与原号查结果保留。
-  // 隔离签发方注入仅证明门禁逻辑，生产注册表恒空——模拟不能证明放开真实入口。
-  it('D.1 默认拒绝：commit 纯 id/自报同意零业务写入零预览消费，本人确认后仅写一次，取消与结果查询保留', async () => {
-    const a = await seed(account('write-d1'));
+  // 微信内确认（bon 决定·队长 10:58·和 BonFit/TEA-14564 同一机制）：新增待办 commit 的确认链＝
+  // 微信已验签小工具主体＋服务端预览＋原子 claim（只消费一次），不再要求 D.1 独立证明。
+  // 本人确认恰好执行一次并有上游实收；重复零新增；取消/原号查结果保留；服务身份（非 miniTool）
+  // 在路由层被拒——不能凭服务身份加 id 直接写。
+  it('微信内确认：新增待办 commit 经 miniTool＋预览＋原子 claim 上游实收仅写一次，重复零新增，取消与结果查询保留，服务身份被拒', async () => {
+    const a = await seed(account('write-wechat-confirm'));
     await bindSite(uinA, a.cookie);
     const state = makeTickState();
     tickStates.set('token-w', state);
@@ -608,51 +622,1467 @@ describe('BonLife 待办预览与保存事务', () => {
       expect(result.status).toBe(200);
       return (result.body as { data: { id: string } }).data.id;
     };
-    const id = await previewAdd('D1 无点击');
-    const writesBefore = state.writes.length;
-    // 纯 id（旧客户端/合法服务无本人点击）与自报同意字段——统一拒绝。
-    const pure = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
-    expect(pure.status).toBe(403);
-    expect((pure.body as { error: { code: string } }).error.code).toBe('PERSONAL_CONFIRMATION');
-    const selfClaimed = await callAgent('commit', { id, agreed: true }, { wxUin: uinA, noConfirmation: true });
-    expect(selfClaimed.status).toBe(403);
-    expect((selfClaimed.body as { error: { code: string } }).error.code).toBe('PERSONAL_CONFIRMATION');
-    expect(JSON.stringify(pure.body)).not.toContain(id);
-    // 零业务写入、零预览消费：上游无任务创建，预览仍 pending 可由本人确认。
-    expect(state.created).toHaveLength(0);
-    expect(state.writes).toHaveLength(writesBefore);
-    const { kv } = await import('./_storage.js');
-    const { bonlifePreviewKey } = await import('./_bonfitBind.js');
-    expect((await kv.get<{ status: string }>(bonlifePreviewKey(id)))?.status).toBe('pending');
-    // 本人确认（隔离签发方注入）→ 恰好执行一次；重放零新增。
-    const confirmed = await callAgent('commit', { id }, { wxUin: uinA });
+    const id = await previewAdd('微信内确认新增待办');
+    expect(state.created).toHaveLength(0); // 预览不写上游
+    // 本人确认（微信小工具签名纯 id，无独立证明）→ 恰好执行一次，上游实收（任务创建）。
+    const confirmed = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
     expect(confirmed.status).toBe(200);
     expect(confirmed.body).toMatchObject({ ok: true, data: { state: 'completed' } });
     expect(state.created).toHaveLength(1);
-    const repeat = await callAgent('commit', { id }, { wxUin: uinA });
+    // 重放零新增（原子 claim 只消费一次）。
+    const repeat = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
     expect(repeat.body).toMatchObject({ data: { state: 'completed' } });
     expect(state.created).toHaveLength(1);
-    // 取消保留：新预览无证明取消成功、零写入（取消不属门禁面）。
-    const cancelId = await previewAdd('D1 取消保留');
+    // 取消保留：新预览取消成功、零写入。
+    const cancelId = await previewAdd('微信内确认取消保留');
     const cancelled = await callAgent('cancel', { id: cancelId }, { wxUin: uinA });
     expect(cancelled.body).toMatchObject({ ok: true, data: { state: 'cancelled' } });
     expect(state.created).toHaveLength(1);
-    // 原号查结果与查询保留（无需证明）。
-    const result = await callAgent('result', { id }, { wxUin: uinA });
-    expect(result.status).toBe(200);
-    const query = await callAgent('query', { module: 'done', resource: 'pending' }, { wxUin: uinA });
-    expect(query.status).toBe(200);
+    // 原号查结果与查询保留。
+    expect((await callAgent('result', { id }, { wxUin: uinA })).status).toBe(200);
+    expect((await callAgent('query', { module: 'done', resource: 'pending' }, { wxUin: uinA })).status).toBe(200);
+    // 服务身份（PA/agent 密钥，非 miniTool）commit 在路由层被拒——不能凭服务身份加 id 直接写。
+    const agentPreviewId = await previewAdd('微信内确认服务身份');
+    const agentSecret = randomBytes(32).toString('hex');
+    vi.stubEnv('BONFIT_AGENT_IDENTITY_SECRET', agentSecret);
+    const { signBonfitIdentity } = await import('./_bonfitAgentAuth.js');
+    const agentBody = { action: 'commit', appuin: APP_NEW, params: { id: agentPreviewId } };
+    const agentToken = signBonfitIdentity(agentSecret, uinA, agentBody, Math.floor(Date.now() / 1000))!;
+    const agentCommit = await call((await import('./auth.js')).default, request('POST', agentBody, { 'x-bonfit-identity': agentToken }, { app: 'bonlife-agent' }));
+    expect(agentCommit.status).toBe(401);
+    expect(state.created).toHaveLength(1); // 服务身份零写入
   });
 
-  // D.1 首审修正固化：新增待办对照——到期前/到期时/到期后的原号查询语义，
-  // 以及从未领取与已发出待核实、部分完成、已完成的区分（后三者不得误判过期）。
-  it('D.1 首审修正：新增待办到期边界——到期前 pending、到期时及到期后 expired、存储零写入，待核实/部分完成/已完成不误判', async () => {
-    const a = await seed(account('write-d1-expiry'));
+  // 军师首审退回 1（日期不一致仍报成功）：回读实际日期按原待办查询时区口径 taskLocalDate
+  // 核对，错位（含不设日期）不得报完成。模拟 TickTick 回读把起止错后一天。
+  it('微信内确认：新增待办回读日期错位不报完成，原号查询仍待核实，创建仅一次', async () => {
+    const a = await seed(account('write-date-mismatch'));
     await bindSite(uinA, a.cookie);
     const state = makeTickState();
     tickStates.set('token-w', state);
     await attachConnection(a.user.accountId, 'token-w');
-    const preview = await callAgent('preview', { module: 'done', action: 'add', target: 'p1', change: { title: 'D1 到期边界', date: null } }, { wxUin: uinA });
+    let gets = 0;
+    state.onTaskGet = async (taskId: string) => {
+      gets += 1;
+      const item = (state.tasksByProject.p1 ?? []).find(candidate => candidate.id === taskId);
+      if (item) { item.startDate = '2027-01-05T00:00:00.000+0800'; item.dueDate = '2027-01-05T00:00:00.000+0800'; }
+    };
+    try {
+      const preview = await callAgent('preview', { module: 'done', action: 'add', target: 'p1', change: { title: '日期错位待办', date: '2027-01-04' } }, { wxUin: uinA });
+      expect(preview.status).toBe(200);
+      const id = (preview.body as { data: { id: string } }).data.id;
+      const commit = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
+      // 回读日期（1 月 5 日）与预览（1 月 4 日）不一致——不得报完成，转待核实。
+      expect(commit.body).toMatchObject({ data: { state: 'pending' } });
+      expect((commit.body as { data: { result?: { code?: string } } }).data.result?.code).toBe('PENDING_VERIFY');
+      expect(state.created).toHaveLength(1); // 上游写 1 次（创建仅一次）
+      expect(gets).toBeGreaterThanOrEqual(1); // 回读发生（上游读 ≥1）
+      // 原号查询：仍读到错位日期——继续待核实、不报完成、不再创建。
+      const result = await callAgent('result', { id }, { wxUin: uinA });
+      expect(result.body).toMatchObject({ data: { state: 'pending' } });
+      expect(state.created).toHaveLength(1);
+      // 待查标记保留（重开 status 可找回原操作号）。
+      const status = await callAgent('status', {}, { wxUin: uinA });
+      expect(status.body).toMatchObject({ data: { pendingOperationId: id, pendingOperationModule: 'done' } });
+    } finally {
+      state.onTaskGet = undefined;
+    }
+  });
+
+  // 军师首审退回 2（首次回读失败后无法核实）：保留原操作号，恢复后原号只读核实，
+  // 一致才完成并清待查标记；重复查询/提交不再创建。
+  it('微信内确认：新增待办首读失败后原号可核实完成，重复查询提交不再创建', async () => {
+    const a = await seed(account('write-first-read-fail'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    let gets = 0;
+    state.onTaskGet = async () => { gets += 1; };
+    // 首次回读失败：创建已返回任务号（new-1），读取该任务 503。
+    state.fail = { path: '/project/p1/task/new-1', status: 503 };
+    try {
+      const preview = await callAgent('preview', { module: 'done', action: 'add', target: 'p1', change: { title: '首读失败待办', date: null } }, { wxUin: uinA });
+      expect(preview.status).toBe(200);
+      const id = (preview.body as { data: { id: string } }).data.id;
+      const commit = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
+      // 首读失败——转待核实（不报完成），创建已发生（上游写 1 次）。
+      expect(commit.body).toMatchObject({ data: { state: 'pending' } });
+      expect(state.created).toHaveLength(1);
+      expect(gets).toBe(0); // 失败的回读未成功返回（503 早退，不计成功回读）
+      // 重开 status 保留原操作号（修复前缺失）。
+      const statusPending = await callAgent('status', {}, { wxUin: uinA });
+      expect(statusPending.body).toMatchObject({ data: { pendingOperationId: id, pendingOperationModule: 'done' } });
+      // 重复提交不再创建（预览已非 pending）。
+      const repeatCommit = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
+      expect(repeatCommit.body).toMatchObject({ data: { state: 'pending' } });
+      expect(state.created).toHaveLength(1);
+      // 恢复后原号查询：只读核实任务（上游读 ≥1），内容一致才完成并清待查标记。
+      state.fail = undefined;
+      const result = await callAgent('result', { id }, { wxUin: uinA });
+      expect(result.body).toMatchObject({ data: { state: 'completed' } });
+      expect(gets).toBeGreaterThanOrEqual(1); // 原号查询确实回读原任务
+      expect(state.created).toHaveLength(1); // 核实不创建
+      // 待查标记已清（status 不再挂待查操作）。
+      const statusAfter = await callAgent('status', {}, { wxUin: uinA });
+      expect((statusAfter.body as { data: { pendingOperationId?: string } }).data.pendingOperationId).toBeUndefined();
+      // 重复查询不重复创建、仍报完成。
+      const resultAgain = await callAgent('result', { id }, { wxUin: uinA });
+      expect(resultAgain.body).toMatchObject({ data: { state: 'completed' } });
+      expect(state.created).toHaveLength(1);
+    } finally {
+      state.fail = undefined;
+      state.onTaskGet = undefined;
+    }
+  });
+
+  // 军师复审退回 1（查旧单挤掉新单待查号）：待查标记单槽按绑定，commit 时挂号；原号查询
+  // 不重挂、清标记只清本单——查/清旧单 A 不丢新单 B，重开能按 B 原号核实，重复查询零新增。
+  it('微信内确认：先后新增 A/B 首读均失败，查清 A 不丢 B 待查号，重开按 B 原号核实，共创建 2 次无重复', async () => {
+    const a = await seed(account('write-pending-evict'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const pendingIds = async () => ((await callAgent('status', {}, { wxUin: uinA })).body as { data: { pendingOperations: Array<{ id: string }> } }).data.pendingOperations.map(item => item.id);
+    try {
+      // 新增 A：首读 503 → 待核实、挂 A。
+      state.fail = { path: '/project/p1/task/new-1', status: 503 };
+      const previewA = await callAgent('preview', { module: 'done', action: 'add', target: 'p1', change: { title: 'A 待办', date: null } }, { wxUin: uinA });
+      expect(previewA.status).toBe(200);
+      const idA = (previewA.body as { data: { id: string } }).data.id;
+      expect((await callAgent('commit', { id: idA }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'pending' } });
+      expect(state.created).toHaveLength(1);
+      expect(await pendingIds()).toEqual([idA]);
+      // 新增 B：首读 503 → 待核实、挂 B（单槽，B 覆盖 A——既有行为）。上游共创建 2 次。
+      state.fail = { path: '/project/p1/task/new-2', status: 503 };
+      const previewB = await callAgent('preview', { module: 'done', action: 'add', target: 'p1', change: { title: 'B 待办', date: null } }, { wxUin: uinA });
+      expect(previewB.status).toBe(200);
+      const idB = (previewB.body as { data: { id: string } }).data.id;
+      expect((await callAgent('commit', { id: idB }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'pending' } });
+      expect(state.created).toHaveLength(2);
+      expect(await pendingIds()).toEqual(expect.arrayContaining([idA, idB]));
+      state.fail = { path: '/project/p1/task/new-1', status: 503 };
+      expect((await callAgent('result', { id: idA }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'pending' } });
+      expect(await pendingIds()).toEqual(expect.arrayContaining([idA, idB]));
+      // A 恢复并核实、收讫 A——不丢 B（清标记只清本单）。
+      state.fail = undefined;
+      expect((await callAgent('result', { id: idA }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'completed' } });
+      expect((await callAgent('ackResult', { id: idA }, { wxUin: uinA })).body).toMatchObject({ data: { id: idA, state: 'acked' } });
+      expect(await pendingIds()).toEqual([idB]);
+      // 重开能按 B 原号核实完成并清号。
+      expect((await callAgent('result', { id: idB }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'completed' } });
+      expect((await callAgent('ackResult', { id: idB }, { wxUin: uinA })).body).toMatchObject({ data: { id: idB, state: 'acked' } });
+      expect(await pendingIds()).toEqual([]);
+      // 重复查询零新增、不再创建。
+      expect((await callAgent('result', { id: idA }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'completed' } });
+      expect((await callAgent('result', { id: idB }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'completed' } });
+      expect(state.created).toHaveLength(2);
+    } finally {
+      state.fail = undefined;
+    }
+  });
+
+  // 军师复审退回 2（无法解析的日期被当成不设日期）·直接首读：dueDate 不可解析 ≠ 无日期，
+  // 不得报完成；转待核实并保留待查号。
+  it('微信内确认：预览不设日期而回读 dueDate 不可解析——不报完成、转待核实保留待查号', async () => {
+    const a = await seed(account('write-date-invalid'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    let gets = 0;
+    state.onTaskGet = async (taskId: string) => {
+      gets += 1;
+      const item = (state.tasksByProject.p1 ?? []).find(candidate => candidate.id === taskId);
+      if (item) { item.startDate = '2027-01-05T00:00:00.000+0800'; item.dueDate = 'invalid'; }
+    };
+    try {
+      const preview = await callAgent('preview', { module: 'done', action: 'add', target: 'p1', change: { title: '日期不可解析待办', date: null } }, { wxUin: uinA });
+      expect(preview.status).toBe(200);
+      const id = (preview.body as { data: { id: string } }).data.id;
+      const commit = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
+      // 回读 startDate 1 月 5 日、dueDate invalid——不可解析不得当成不设日期报完成。
+      expect(commit.body).toMatchObject({ data: { state: 'pending' } });
+      expect((commit.body as { data: { result?: { code?: string } } }).data.result?.code).toBe('PENDING_VERIFY');
+      expect(state.created).toHaveLength(1); // 上游写 1 次
+      expect(gets).toBeGreaterThanOrEqual(1); // 回读发生
+      const status = await callAgent('status', {}, { wxUin: uinA });
+      expect(status.body).toMatchObject({ data: { pendingOperationId: id, pendingOperationModule: 'done' } });
+    } finally {
+      state.onTaskGet = undefined;
+    }
+  });
+
+  // 军师复审退回 2·首读 503 后返回同一组不可解析字段：result 不得报完成并清号，须保号待查；
+  // 恢复且内容一致（还原无日期）才完成并清待查标记。
+  it('微信内确认：首读 503 后回读不可解析日期——result 保号待查不报完成，恢复一致才完成清号', async () => {
+    const a = await seed(account('write-date-invalid-503'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    let corrupt = true;
+    state.onTaskGet = async (taskId: string) => {
+      const item = (state.tasksByProject.p1 ?? []).find(candidate => candidate.id === taskId);
+      if (!item) return;
+      if (corrupt) { item.startDate = '2027-01-05T00:00:00.000+0800'; item.dueDate = 'invalid'; }
+      else { delete item.startDate; delete item.dueDate; }
+    };
+    try {
+      // 首读 503：创建已返回任务号、读取失败 → 待核实、挂号。
+      state.fail = { path: '/project/p1/task/new-1', status: 503 };
+      const preview = await callAgent('preview', { module: 'done', action: 'add', target: 'p1', change: { title: '首读失败日期不可解析', date: null } }, { wxUin: uinA });
+      expect(preview.status).toBe(200);
+      const id = (preview.body as { data: { id: string } }).data.id;
+      expect((await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'pending' } });
+      expect(state.created).toHaveLength(1);
+      // 恢复读取但返回同一组不可解析字段——result 仍待核实、保留待查号、不报完成。
+      state.fail = undefined;
+      expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'pending' } });
+      const statusCorrupt = await callAgent('status', {}, { wxUin: uinA });
+      expect(statusCorrupt.body).toMatchObject({ data: { pendingOperationId: id, pendingOperationModule: 'done' } });
+      expect(state.created).toHaveLength(1);
+      // 恢复且内容一致（还原无日期）——才报完成并清待查号。
+      corrupt = false;
+      expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'completed' } });
+      const statusFixed = await callAgent('status', {}, { wxUin: uinA });
+      expect((statusFixed.body as { data: { pendingOperationId?: string } }).data.pendingOperationId).toBeUndefined();
+      expect(state.created).toHaveLength(1); // 核实不创建
+    } finally {
+      state.fail = undefined;
+      state.onTaskGet = undefined;
+    }
+  });
+
+  // 军师复审退回 1（清 A 误删 B）：清号在存储端原子核对归属并删除。A 核实清号与 B 提交挂号
+  // 并发时，B 的待查号不丢；核实 B 后才清号，重复查询零新增，共创建 2 次。
+  it('微信内确认：A 核实清号与 B 提交并发——清 A 不误删 B 待查号，核实 B 后清号，共创建 2 次无重复', async () => {
+    const a = await seed(account('write-clear-race'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const pendingIds = async () => ((await callAgent('status', {}, { wxUin: uinA })).body as { data: { pendingOperations: Array<{ id: string }> } }).data.pendingOperations.map(item => item.id);
+    try {
+      // A 首读 503 → 待核实、挂 A。
+      state.fail = { path: '/project/p1/task/new-1', status: 503 };
+      const previewA = await callAgent('preview', { module: 'done', action: 'add', target: 'p1', change: { title: 'A 并发清号', date: null } }, { wxUin: uinA });
+      expect(previewA.status).toBe(200);
+      const idA = (previewA.body as { data: { id: string } }).data.id;
+      expect((await callAgent('commit', { id: idA }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'pending' } });
+      expect(state.created).toHaveLength(1);
+      // A 回读恢复、B 首读 503。并发：A 原号查询（核实＋清号）与 B 提交（503＋挂号）。
+      state.fail = { path: '/project/p1/task/new-2', status: 503 };
+      const previewB = await callAgent('preview', { module: 'done', action: 'add', target: 'p1', change: { title: 'B 并发清号', date: null } }, { wxUin: uinA });
+      expect(previewB.status).toBe(200);
+      const idB = (previewB.body as { data: { id: string } }).data.id;
+      const [resA, commitB] = await Promise.all([
+        callAgent('result', { id: idA }, { wxUin: uinA }),
+        callAgent('commit', { id: idB }, { wxUin: uinA, noConfirmation: true }),
+      ]);
+      expect(resA.body).toMatchObject({ data: { state: 'completed' } }); // A 核实成功
+      expect((await callAgent('ackResult', { id: idA }, { wxUin: uinA })).body).toMatchObject({ data: { id: idA, state: 'acked' } });
+      expect(commitB.body).toMatchObject({ data: { state: 'pending' } }); // B 首读 503 → 待核实
+      expect(state.created).toHaveLength(2); // 上游共创建 2 次
+      // B 未被误删：重开仍挂 B 待查号。
+      expect(await pendingIds()).toEqual([idB]);
+      // 恢复 B 回读、核实 B 后才清号；重复查询零新增。
+      state.fail = undefined;
+      expect((await callAgent('result', { id: idB }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'completed' } });
+      expect((await callAgent('ackResult', { id: idB }, { wxUin: uinA })).body).toMatchObject({ data: { id: idB, state: 'acked' } });
+      expect(await pendingIds()).toEqual([]);
+      expect((await callAgent('result', { id: idA }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'completed' } });
+      expect(state.created).toHaveLength(2);
+    } finally {
+      state.fail = undefined;
+    }
+  });
+
+  // 军师复审退回 2（日期只核了一部分）·变体一：正常到期日配 startDate=invalid——startDate 不可
+  // 解析不得因 dueDate 一致而放行；commit 与 result 两路都保号待查，恢复一致才完成。
+  it('微信内确认：正常 dueDate 配 startDate 不可解析——commit 与 result 均不报完成、保号待查，恢复一致才完成', async () => {
+    const a = await seed(account('write-date-partial-a'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    let corrupt = true;
+    state.onTaskGet = async (taskId: string) => {
+      const item = (state.tasksByProject.p1 ?? []).find(candidate => candidate.id === taskId);
+      if (!item) return;
+      item.startDate = corrupt ? 'invalid' : '2027-01-04T00:00:00.000+0800';
+    };
+    try {
+      const preview = await callAgent('preview', { module: 'done', action: 'add', target: 'p1', change: { title: '部分无效日期A', date: '2027-01-04' } }, { wxUin: uinA });
+      expect(preview.status).toBe(200);
+      const id = (preview.body as { data: { id: string } }).data.id;
+      // 首次回读：dueDate 一致但 startDate 不可解析——不得报完成。
+      expect((await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'pending' } });
+      expect(state.created).toHaveLength(1);
+      // 原号查询（仍不可解析）——保号待查、不报完成。
+      expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'pending' } });
+      expect((await callAgent('status', {}, { wxUin: uinA })).body).toMatchObject({ data: { pendingOperationId: id, pendingOperationModule: 'done' } });
+      expect(state.created).toHaveLength(1);
+      // 恢复一致（startDate 还原）——才完成并清号。
+      corrupt = false;
+      expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'completed' } });
+      expect(((await callAgent('status', {}, { wxUin: uinA })).body as { data: { pendingOperationId?: string } }).data.pendingOperationId).toBeUndefined();
+      expect(state.created).toHaveLength(1);
+    } finally {
+      state.onTaskGet = undefined;
+    }
+  });
+
+  // 军师复审退回 2·变体二：dueDate=2027-01-04T99:99:00Z（前缀合法但时间非法）——不得退回前缀
+  // 当成 2027-01-04 放行；commit 与 result 两路保号待查，恢复一致才完成。
+  it('微信内确认：dueDate 时间非法（T99:99:00Z）——commit 与 result 均不报完成、保号待查，恢复一致才完成', async () => {
+    const a = await seed(account('write-date-partial-b'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    let corrupt = true;
+    state.onTaskGet = async (taskId: string) => {
+      const item = (state.tasksByProject.p1 ?? []).find(candidate => candidate.id === taskId);
+      if (!item) return;
+      item.dueDate = corrupt ? '2027-01-04T99:99:00Z' : '2027-01-04T00:00:00.000+0800';
+    };
+    try {
+      const preview = await callAgent('preview', { module: 'done', action: 'add', target: 'p1', change: { title: '部分无效日期B', date: '2027-01-04' } }, { wxUin: uinA });
+      expect(preview.status).toBe(200);
+      const id = (preview.body as { data: { id: string } }).data.id;
+      expect((await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'pending' } });
+      expect(state.created).toHaveLength(1);
+      expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'pending' } });
+      expect((await callAgent('status', {}, { wxUin: uinA })).body).toMatchObject({ data: { pendingOperationId: id, pendingOperationModule: 'done' } });
+      expect(state.created).toHaveLength(1);
+      corrupt = false;
+      expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'completed' } });
+      expect(((await callAgent('status', {}, { wxUin: uinA })).body as { data: { pendingOperationId?: string } }).data.pendingOperationId).toBeUndefined();
+      expect(state.created).toHaveLength(1);
+    } finally {
+      state.onTaskGet = undefined;
+    }
+  });
+
+  // 合法 UTC 跨日换算保留：回读 2027-01-04T16:00:00Z（上海为 2027-01-05）与预览 2027-01-05 一致
+  // ——严格核实仍放行完成，不因换算误判无法核实。
+  it('微信内确认：合法 UTC 跨日（2027-01-04T16:00:00Z＝上海 01-05）与预览一致仍完成', async () => {
+    const a = await seed(account('write-date-utc-crossday'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    state.onTaskGet = async (taskId: string) => {
+      const item = (state.tasksByProject.p1 ?? []).find(candidate => candidate.id === taskId);
+      if (item) item.dueDate = '2027-01-04T16:00:00Z';
+    };
+    try {
+      const preview = await callAgent('preview', { module: 'done', action: 'add', target: 'p1', change: { title: 'UTC 跨日待办', date: '2027-01-05' } }, { wxUin: uinA });
+      expect(preview.status).toBe(200);
+      const id = (preview.body as { data: { id: string } }).data.id;
+      expect((await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'completed' } });
+      expect(state.created).toHaveLength(1);
+    } finally {
+      state.onTaskGet = undefined;
+    }
+  });
+
+  // 军师局部修订 R1·反例三（补测）：直接预览不存在的年月日（2027-02-29、2027-04-31、2027-13-01）
+  // 须拒绝、零上游写入；合法闰日 2028-02-29 对照可预览。修复前这些日期格式合法即放行（200）。
+  it('微信内确认：新增预览非法日期（2027-02-29/04-31/13-01）拒绝零写入，合法闰日 2028-02-29 可预览', async () => {
+    const a = await seed(account('write-preview-invalid-date'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    for (const date of ['2027-02-29', '2027-04-31', '2027-13-01']) {
+      const preview = await callAgent('preview', { module: 'done', action: 'add', target: 'p1', change: { title: `非法日期${date}`, date } }, { wxUin: uinA });
+      expect(preview.status).toBe(400);
+      expect((preview.body as { error?: { code?: string } }).error?.code).toBe('INVALID');
+    }
+    expect(state.created).toHaveLength(0); // 零上游写入
+    expect(state.writes).toHaveLength(0);
+    // 合法闰日对照：2028 是闰年，2028-02-29 可预览（200），仍不写上游。
+    const leap = await callAgent('preview', { module: 'done', action: 'add', target: 'p1', change: { title: '合法闰日', date: '2028-02-29' } }, { wxUin: uinA });
+    expect(leap.status).toBe(200);
+    expect((leap.body as { data: { date?: string } }).data.date).toBe('2028-02-29');
+    expect(state.created).toHaveLength(0);
+  });
+
+  // 军师局部修订 R1·反例三（旧预览）：修复前创建的预览可能带非法日期。首次写前（commit）再校验
+  // 真实年月日——无效即拒绝、零上游写入（连连接/清单读取都不发生）；已发出的操作不受影响。
+  it('微信内确认：旧预览带非法日期（修复前创建）commit 首次写前拒绝、零上游写入', async () => {
+    const a = await seed(account('write-old-preview-invalid'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const { kv } = await import('./_storage.js');
+    const { bonlifePreviewKey } = await import('./_bonfitBind.js');
+    // 先经 API 建一个合法预览（2027-01-04），再把存储中的 changes.date 改成非法的 2027-02-29，
+    // 模拟「修复前创建的旧预览」。
+    const preview = await callAgent('preview', { module: 'done', action: 'add', target: 'p1', change: { title: '旧预览非法日期', date: '2027-01-04' } }, { wxUin: uinA });
+    expect(preview.status).toBe(200);
+    const id = (preview.body as { data: { id: string } }).data.id;
+    const rec = await kv.get<Record<string, unknown>>(bonlifePreviewKey(id));
+    expect(rec).not.toBeNull();
+    const changes = rec!.changes as { title?: string; date?: string | null };
+    changes.date = '2027-02-29';
+    await kv.set(bonlifePreviewKey(id), rec, { ex: 600 });
+    // commit：首次写前校验拦截 → INVALID_DATE 冲突、零上游写入。
+    const commit = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
+    expect(commit.status).toBe(200);
+    expect(commit.body).toMatchObject({ ok: true, data: { state: 'conflict', result: { code: 'INVALID_DATE' } } });
+    expect(state.created).toHaveLength(0); // 零上游写入
+    expect(state.writes).toHaveLength(0);
+  });
+
+  // 军师局部修订 R1·剩余反例一：预览 1 月 4 日，回读 2027-01-04T99:99:00（无时区、时间非法）——
+  // 不得只取前缀放行；commit 与 result 两路保号待查，恢复一致才完成清号，全程创建一次。
+  it('微信内确认：回读浮动日期时间非法（2027-01-04T99:99:00 无时区）——commit 与 result 保号待查，恢复才完成', async () => {
+    const a = await seed(account('write-date-floating-badtime'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    let corrupt = true;
+    let gets = 0;
+    state.onTaskGet = async (taskId: string) => {
+      gets += 1;
+      const item = (state.tasksByProject.p1 ?? []).find(candidate => candidate.id === taskId);
+      if (!item) return;
+      item.dueDate = corrupt ? '2027-01-04T99:99:00' : '2027-01-04T00:00:00.000+0800';
+    };
+    try {
+      const preview = await callAgent('preview', { module: 'done', action: 'add', target: 'p1', change: { title: '浮动非法时间', date: '2027-01-04' } }, { wxUin: uinA });
+      expect(preview.status).toBe(200);
+      const id = (preview.body as { data: { id: string } }).data.id;
+      // 首次回读：时间非法（99:99）不得取前缀放行——保号待查。
+      expect((await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'pending' } });
+      expect(state.created).toHaveLength(1); // 上游写 1 次
+      expect(gets).toBeGreaterThanOrEqual(1); // 回读发生（上游读 ≥1）
+      // 原号查询（仍非法）——保号待查、不报完成、不再创建。
+      expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'pending' } });
+      expect((await callAgent('status', {}, { wxUin: uinA })).body).toMatchObject({ data: { pendingOperationId: id, pendingOperationModule: 'done' } });
+      expect(state.created).toHaveLength(1);
+      // 恢复一致——才完成并清号；重复查询零新增。
+      corrupt = false;
+      expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'completed' } });
+      expect(((await callAgent('status', {}, { wxUin: uinA })).body as { data: { pendingOperationId?: string } }).data.pendingOperationId).toBeUndefined();
+      expect(state.created).toHaveLength(1); // 核实不创建
+    } finally {
+      state.onTaskGet = undefined;
+    }
+  });
+
+  // 军师局部修订 R1·剩余反例二：预览 3 月 1 日，回读不存在的 2027-02-29T00:00:00Z——不得自动
+  // 进位到 3 月 1 日放行；commit 与 result 两路保号待查，恢复一致才完成清号。
+  it('微信内确认：回读不存在日期（2027-02-29Z）不被自动进位掩盖——commit 与 result 保号待查，恢复才完成', async () => {
+    const a = await seed(account('write-date-nonexistent'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    let corrupt = true;
+    let gets = 0;
+    state.onTaskGet = async (taskId: string) => {
+      gets += 1;
+      const item = (state.tasksByProject.p1 ?? []).find(candidate => candidate.id === taskId);
+      if (!item) return;
+      item.dueDate = corrupt ? '2027-02-29T00:00:00Z' : '2027-03-01T00:00:00.000+0800';
+    };
+    try {
+      const preview = await callAgent('preview', { module: 'done', action: 'add', target: 'p1', change: { title: '不存在日期', date: '2027-03-01' } }, { wxUin: uinA });
+      expect(preview.status).toBe(200);
+      const id = (preview.body as { data: { id: string } }).data.id;
+      expect((await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'pending' } });
+      expect(state.created).toHaveLength(1); // 上游写 1 次
+      expect(gets).toBeGreaterThanOrEqual(1);
+      expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'pending' } });
+      expect((await callAgent('status', {}, { wxUin: uinA })).body).toMatchObject({ data: { pendingOperationId: id, pendingOperationModule: 'done' } });
+      expect(state.created).toHaveLength(1);
+      corrupt = false;
+      expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'completed' } });
+      expect(((await callAgent('status', {}, { wxUin: uinA })).body as { data: { pendingOperationId?: string } }).data.pendingOperationId).toBeUndefined();
+      expect(state.created).toHaveLength(1);
+    } finally {
+      state.onTaskGet = undefined;
+    }
+  });
+
+  // 军师局部修订 R1·补测：不设日期时回读异常类型（false/0/数字）——不得误报完成（修复前真值
+  // 判断跳过）、不得 503（修复前数字触发 value.slice 抛异常）；保号待查，恢复一致才完成清号。
+  it('微信内确认：无日期预览回读异常类型（false/0/数字）——不误报完成、不 503、保号待查', async () => {
+    const a = await seed(account('write-nodate-wrongtype'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    let bad: unknown = false;
+    let gets = 0;
+    state.onTaskGet = async (taskId: string) => {
+      gets += 1;
+      const item = (state.tasksByProject.p1 ?? []).find(candidate => candidate.id === taskId);
+      if (item) item.dueDate = bad;
+    };
+    try {
+      const preview = await callAgent('preview', { module: 'done', action: 'add', target: 'p1', change: { title: '无日期异常类型', date: null } }, { wxUin: uinA });
+      expect(preview.status).toBe(200);
+      const id = (preview.body as { data: { id: string } }).data.id;
+      // 回读 dueDate=false（异常类型，非「无日期」）——不得误报完成，转待核实保号。
+      expect((await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'pending' } });
+      expect(state.created).toHaveLength(1); // 上游写 1 次
+      expect(gets).toBeGreaterThanOrEqual(1);
+      expect((await callAgent('status', {}, { wxUin: uinA })).body).toMatchObject({ data: { pendingOperationId: id, pendingOperationModule: 'done' } });
+      // 回读 dueDate=0——同样不得误报完成。
+      bad = 0;
+      expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'pending' } });
+      // 回读数字 12345——不得 503（修复前抛异常），保号待查、不创建。
+      bad = 12345;
+      const numeric = await callAgent('result', { id }, { wxUin: uinA });
+      expect(numeric.status).toBe(200);
+      expect(numeric.body).toMatchObject({ data: { state: 'pending' } });
+      expect(state.created).toHaveLength(1); // 核实不创建
+      // 恢复（还原无日期）——才完成并清号。
+      bad = undefined;
+      expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'completed' } });
+      expect(((await callAgent('status', {}, { wxUin: uinA })).body as { data: { pendingOperationId?: string } }).data.pendingOperationId).toBeUndefined();
+      expect(state.created).toHaveLength(1);
+    } finally {
+      state.onTaskGet = undefined;
+    }
+  });
+
+  // 军师局部修订 R1·通过条件：合法闰日与本地时间写法回读一致仍完成——严格判定放行合法日期，
+  // 不因换算误判无法核实（与无日期、UTC 跨日、A/B 交错一并构成合法/并发回归）。
+  it('微信内确认：合法闰日 2028-02-29 与本地时间（+08:00）回读一致仍完成', async () => {
+    const a = await seed(account('write-leapday-local-valid'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    let zoned = '2028-02-29T00:00:00.000+0800';
+    state.onTaskGet = async (taskId: string) => {
+      const item = (state.tasksByProject.p1 ?? []).find(candidate => candidate.id === taskId);
+      if (!item) return;
+      item.dueDate = zoned;
+      item.startDate = zoned;
+    };
+    try {
+      // 合法闰日 2028-02-29（2028 闰年）：预览→commit→回读一致 → 完成。
+      const preview = await callAgent('preview', { module: 'done', action: 'add', target: 'p1', change: { title: '合法闰日', date: '2028-02-29' } }, { wxUin: uinA });
+      expect(preview.status).toBe(200);
+      const id = (preview.body as { data: { id: string } }).data.id;
+      expect((await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'completed' } });
+      expect(state.created).toHaveLength(1); // 上游写 1 次
+      // 本地时间写法（+08:00 带冒号）同样放行。
+      zoned = '2028-02-29T00:00:00+08:00';
+      const preview2 = await callAgent('preview', { module: 'done', action: 'add', target: 'p1', change: { title: '本地时间写法', date: '2028-02-29' } }, { wxUin: uinA });
+      expect(preview2.status).toBe(200);
+      const id2 = (preview2.body as { data: { id: string } }).data.id;
+      expect((await callAgent('commit', { id: id2 }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'completed' } });
+      expect(state.created).toHaveLength(2);
+    } finally {
+      state.onTaskGet = undefined;
+    }
+  });
+
+  // 待办改删（TEA-14558 原分工）：修改/删除已有待办，与新增同一微信内确认链。逐例记录上游读写次数。
+  it('微信内确认：待办修改 commit 经预览＋原子 claim 只写一次，回读一致才完成，重开与网页一致，重复零新增', async () => {
+    const a = await seed(account('write-todo-update'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '改后标题', date: '2027-01-05' } }, { wxUin: uinA });
+    expect(preview.status).toBe(200);
+    expect((preview.body as { data: { before: { title: string } } }).data.before.title).toBe('今日排期待办');
+    expect(state.writes).toHaveLength(0); // 预览不写上游
+    const id = (preview.body as { data: { id: string } }).data.id;
+    const commit = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
+    expect(commit.body).toMatchObject({ ok: true, data: { state: 'completed' } });
+    expect(state.writes).toHaveLength(1); // 上游写 1 次（updateTask）
+    // 重开与网页一致：任务确已更新；改日期按任务时区平移、保留当地时刻（S 原 01:00–02:00 UTC＝上海 09:00–10:00，
+    // 改到 5 日仍为当地 09:00–10:00，写成等价 UTC instant）。
+    const task = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    expect(task?.title).toBe('改后标题');
+    expect(task?.dueDate).toBe('2027-01-05T02:00:00.000Z');
+    expect(task?.startDate).toBe('2027-01-05T01:00:00.000Z');
+    // 重复提交零新增（原子 claim 只消费一次）。
+    const repeat = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
+    expect(repeat.body).toMatchObject({ data: { state: 'completed' } });
+    expect(state.writes).toHaveLength(1);
+  });
+
+  // 待办修改回读不一致：写前重读一致（任务未变）→ updateTask 后回读标题被改坏→保号待查、不重写；
+  // 恢复一致才完成清号。用 onTaskWrite 在写入完成后才置坏回读，写前重读不受污染。
+  it('微信内确认：待办修改回读标题不一致保号待查，恢复一致才完成清号，不重写', async () => {
+    const a = await seed(account('write-todo-update-mismatch'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    let afterWrite = false;
+    let corrupt = true;
+    state.onTaskWrite = async () => { afterWrite = true; };
+    state.onTaskGet = async (taskId: string) => {
+      const item = (state.tasksByProject.p1 ?? []).find(candidate => candidate.id === taskId);
+      if (item && taskId === 'S' && afterWrite) item.title = corrupt ? '错误标题' : '改后标题';
+    };
+    try {
+      const preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '改后标题', date: '2027-01-05' } }, { wxUin: uinA });
+      expect(preview.status).toBe(200);
+      const id = (preview.body as { data: { id: string } }).data.id;
+      // 写前重读一致 → updateTask 执行（写 1 次）→ 回读标题被改坏 → 保号待查。
+      expect((await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'pending' } });
+      expect(state.writes).toHaveLength(1); // updateTask 已发生
+      expect((await callAgent('status', {}, { wxUin: uinA })).body).toMatchObject({ data: { pendingOperationId: id, pendingOperationModule: 'done' } });
+      corrupt = false;
+      expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'completed' } });
+      expect(((await callAgent('status', {}, { wxUin: uinA })).body as { data: { pendingOperationId?: string } }).data.pendingOperationId).toBeUndefined();
+      expect(state.writes).toHaveLength(1); // 核实不重写
+    } finally {
+      state.onTaskGet = undefined;
+      state.onTaskWrite = undefined;
+    }
+  });
+
+  // 待办删除：deleteTask 后回读确证任务不存在才完成；重复零新增。
+  it('微信内确认：待办删除 commit 经预览＋原子 claim 只删一次，回读确证不存在才完成，重复零新增', async () => {
+    const a = await seed(account('write-todo-delete'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const preview = await callAgent('preview', { module: 'done', action: 'delete', target: 'S' }, { wxUin: uinA });
+    expect(preview.status).toBe(200);
+    expect((preview.body as { data: { after: unknown } }).data.after).toBeNull();
+    expect((preview.body as { data: { before: { title: string } } }).data.before.title).toBe('今日排期待办');
+    expect(state.writes).toHaveLength(0);
+    const id = (preview.body as { data: { id: string } }).data.id;
+    const commit = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
+    expect(commit.body).toMatchObject({ ok: true, data: { state: 'completed' } });
+    expect(state.writes).toHaveLength(1); // 上游写 1 次（DELETE）
+    expect((state.tasksByProject.p1 ?? []).find(item => item.id === 'S')).toBeUndefined(); // 任务确已不存在
+    const repeat = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
+    expect(repeat.body).toMatchObject({ data: { state: 'completed' } });
+    expect(state.writes).toHaveLength(1); // 重复零新增
+  });
+
+  // 待办删除写入成功但回读读取失败（非 404）→ 未知保号待查；恢复确证不存在才完成清号、不重建。
+  it('微信内确认：待办删除回读读取失败保号待查，恢复确证不存在才完成清号，不重建', async () => {
+    const a = await seed(account('write-todo-delete-readfail'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const preview = await callAgent('preview', { module: 'done', action: 'delete', target: 'S' }, { wxUin: uinA });
+    expect(preview.status).toBe(200);
+    const id = (preview.body as { data: { id: string } }).data.id;
+    // DELETE 先发生（writes 计 1），其后回读 getTask 命中失败路径（503，非 404）→ 未知 → 保号待查。
+    state.failAfterWrites = { count: 1, path: '/project/p1/task/S', status: 503 };
+    expect((await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'pending' } });
+    expect(state.writes).toHaveLength(1); // DELETE 已发生
+    expect((await callAgent('status', {}, { wxUin: uinA })).body).toMatchObject({ data: { pendingOperationId: id, pendingOperationModule: 'done' } });
+    // 恢复读取：任务确已不存在（404）→ 完成清号、不重建。
+    state.failAfterWrites = undefined;
+    expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'completed' } });
+    expect(((await callAgent('status', {}, { wxUin: uinA })).body as { data: { pendingOperationId?: string } }).data.pendingOperationId).toBeUndefined();
+    expect(state.writes).toHaveLength(1); // 核实不重建
+  });
+
+  // 待办改删零写入与目标校验：未确认零写入、取消零写入、目标待办不存在拒绝零写入。
+  it('微信内确认：待办改删未确认/取消零写入，目标待办不存在拒绝零写入', async () => {
+    const a = await seed(account('write-todo-zero'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: 'X标题', date: '2027-01-05' } }, { wxUin: uinA });
+    expect(preview.status).toBe(200);
+    expect(state.writes).toHaveLength(0); // 未确认零写入
+    const id = (preview.body as { data: { id: string } }).data.id;
+    const cancelled = await callAgent('cancel', { id }, { wxUin: uinA });
+    expect(cancelled.body).toMatchObject({ ok: true, data: { state: 'cancelled' } });
+    expect(state.writes).toHaveLength(0); // 取消零写入
+    const missing = await callAgent('preview', { module: 'done', action: 'delete', target: 'NOPE' }, { wxUin: uinA });
+    expect(missing.status).toBe(400);
+    expect((missing.body as { error?: { code?: string } }).error?.code).toBe('INVALID');
+    expect(state.writes).toHaveLength(0); // 目标不存在零写入
+  });
+
+  // 军师复审退回 2：删除回读只认原任务 GET 的实际 HTTP 404；503 正文含「TickTick 404」不得从正文误判已删除。
+  it('微信内确认：待办删除回读 503 正文含 TickTick 404 不误判已删除，保号待查；恢复实际 404 才完成', async () => {
+    const a = await seed(account('write-todo-delete-404body'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const preview = await callAgent('preview', { module: 'done', action: 'delete', target: 'S' }, { wxUin: uinA });
+    expect(preview.status).toBe(200);
+    const id = (preview.body as { data: { id: string } }).data.id;
+    // deleteTask 成功（写 1 次）后回读 getTask 返 503、正文含「TickTick 404」——只认状态码前缀 503，不据此判已删除。
+    state.failAfterWrites = { count: 1, path: '/project/p1/task/S', status: 503, body: 'upstream TickTick 404 not found' };
+    expect((await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'pending' } });
+    expect(state.writes).toHaveLength(1);
+    expect((await callAgent('status', {}, { wxUin: uinA })).body).toMatchObject({ data: { pendingOperationId: id, pendingOperationModule: 'done' } });
+    // 恢复：任务确已不存在（实际 404）→ 才报完成清号；核实不再删。
+    state.failAfterWrites = undefined;
+    expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'completed' } });
+    expect(((await callAgent('status', {}, { wxUin: uinA })).body as { data: { pendingOperationId?: string } }).data.pendingOperationId).toBeUndefined();
+    expect(state.writes).toHaveLength(1);
+  });
+
+  // 军师复审退回 1：写前重读原清单与任务，对照预览快照的归属/内容/状态/完整时段。预览后目标被改名、
+  // 标完成，或原任务读取 503 无法核实——一律 conflict、零上游写入（updateTask/deleteTask 都不发出）。
+  it('微信内确认：待办修改写前复核——预览后目标被改名，commit 冲突 TASK_CHANGED 零写入', async () => {
+    const a = await seed(account('write-todo-prewrite-rename'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '新标题', date: '2027-01-05' } }, { wxUin: uinA });
+    expect(preview.status).toBe(200);
+    const id = (preview.body as { data: { id: string } }).data.id;
+    (state.tasksByProject.p1 ?? []).find(item => item.id === 'S')!.title = '别人改的标题';
+    const commit = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
+    expect(commit.body).toMatchObject({ data: { state: 'conflict', result: { code: 'TASK_CHANGED' } } });
+    expect(state.writes).toHaveLength(0);
+    expect(state.created).toHaveLength(0);
+  });
+
+  it('微信内确认：待办删除写前复核——预览后目标被标完成，commit 冲突 TASK_CHANGED 零写入', async () => {
+    const a = await seed(account('write-todo-prewrite-complete'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const preview = await callAgent('preview', { module: 'done', action: 'delete', target: 'S' }, { wxUin: uinA });
+    expect(preview.status).toBe(200);
+    const id = (preview.body as { data: { id: string } }).data.id;
+    (state.tasksByProject.p1 ?? []).find(item => item.id === 'S')!.status = 2;
+    const commit = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
+    expect(commit.body).toMatchObject({ data: { state: 'conflict', result: { code: 'TASK_CHANGED' } } });
+    expect(state.writes).toHaveLength(0);
+    expect((state.tasksByProject.p1 ?? []).find(item => item.id === 'S')).toBeTruthy(); // 任务仍在（未删）
+  });
+
+  it('微信内确认：待办改删写前复核——原任务读取 503 无法核实，commit 冲突 TASK_UNVERIFIABLE 零写入', async () => {
+    const a = await seed(account('write-todo-prewrite-503'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '新标题', date: '2027-01-05' } }, { wxUin: uinA });
+    expect(preview.status).toBe(200);
+    const id = (preview.body as { data: { id: string } }).data.id;
+    state.fail = { path: '/project/p1/task/S', status: 503 };
+    const commit = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
+    expect(commit.body).toMatchObject({ data: { state: 'conflict', result: { code: 'TASK_UNVERIFIABLE' } } });
+    expect(state.writes).toHaveLength(0);
+    state.fail = undefined;
+  });
+
+  // 军师复审退回 3：区分保留与改日期。传原日期＝保留（时段不变、不转全天）；传 null＝保留原日期，
+  // 预览如实提示「日期保留」、commit 按原日期核后完成（不再「持续待查」）。
+  it('微信内确认：待办修改日期语义——传原日期保留时段不转全天，传 null 保留原日期且完成', async () => {
+    const a = await seed(account('write-todo-date-semantics'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    // S 原日期 2027-01-04（dueDate 02:00 UTC＝上海 10:00），时段 01:00–02:00 UTC。
+    const preview1 = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '新标题', date: '2027-01-04' } }, { wxUin: uinA });
+    expect(preview1.status).toBe(200);
+    expect((preview1.body as { data: { after: { datePreserved: boolean } } }).data.after.datePreserved).toBe(true);
+    expect((preview1.body as { data: { impact: string } }).data.impact).toContain('日期保留');
+    const id1 = (preview1.body as { data: { id: string } }).data.id;
+    expect((await callAgent('commit', { id: id1 }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'completed' } });
+    const s1 = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    expect(s1?.title).toBe('新标题');
+    expect(s1?.dueDate).toBe('2027-01-04T02:00:00.000+0000'); // 时段不变，未被改成全天
+    expect(s1?.startDate).toBe('2027-01-04T01:00:00.000+0000');
+    // 传 null：保留原日期，完成（不回退「标题不变」误提示、不持续待查）。
+    state.writes.length = 0;
+    const preview2 = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '又改名', date: null } }, { wxUin: uinA });
+    expect((preview2.body as { data: { after: { datePreserved: boolean } } }).data.after.datePreserved).toBe(true);
+    const id2 = (preview2.body as { data: { id: string } }).data.id;
+    expect((await callAgent('commit', { id: id2 }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'completed' } });
+    const s2 = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    expect(s2?.title).toBe('又改名');
+    expect(s2?.dueDate).toBe('2027-01-04T02:00:00.000+0000');
+  });
+
+  // 军师复审退回 R3-1：改期按任务时区平移、保留当地时刻与跨日。UTC 起／止跨日的任务改到次日，
+  // 写成当地时刻保留的正确 instant，绝不因 UTC 日期与前缀替换写错一天。
+  it('微信内确认：待办改期按任务时区平移——UTC 跨日任务改到次日保留当地时刻不写错一天', async () => {
+    const a = await seed(account('write-todo-shift-crossday'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    // S 原为上海 01-04 07:30–08:30（UTC 2027-01-03T23:30Z 至 2027-01-04T00:30Z，UTC 起／止跨日）。
+    const s = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    s.startDate = '2027-01-03T23:30:00.000Z';
+    s.dueDate = '2027-01-04T00:30:00.000Z';
+    s.timeZone = 'Asia/Shanghai';
+    s.isAllDay = false;
+    const preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '改期任务', date: '2027-01-05' } }, { wxUin: uinA });
+    expect(preview.status).toBe(200);
+    const id = (preview.body as { data: { id: string } }).data.id;
+    expect((await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'completed' } });
+    expect(state.writes).toHaveLength(1);
+    // 实际写出上海 1 月 5 日 07:30–08:30（2027-01-04T23:30Z 至 2027-01-05T00:30Z），不是 6 日。
+    const t = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    expect(t?.startDate).toBe('2027-01-04T23:30:00.000Z');
+    expect(t?.dueDate).toBe('2027-01-05T00:30:00.000Z');
+  });
+
+  // 军师复审退回 R3-2：写前复核须比较已存的时区和全日标记。仅改时区或仅改全日，修改与删除均冲突零写。
+  it('微信内确认：待办改删写前复核——预览后仅改时区或仅改全日标记，修改与删除均冲突零写入', async () => {
+    const a = await seed(account('write-todo-prewrite-tz-allday'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const s = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    s.timeZone = 'Asia/Shanghai';
+    s.isAllDay = false;
+    // 仅将上海时区换为洛杉矶：修改预览后 commit → TASK_CHANGED 冲突、零写入。
+    const previewU = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '改后标题', date: null } }, { wxUin: uinA });
+    expect(previewU.status).toBe(200);
+    const idU = (previewU.body as { data: { id: string } }).data.id;
+    s.timeZone = 'America/Los_Angeles';
+    expect((await callAgent('commit', { id: idU }, { wxUin: uinA, noConfirmation: true })).body)
+      .toMatchObject({ data: { state: 'conflict', result: { code: 'TASK_CHANGED' } } });
+    expect(state.writes).toHaveLength(0);
+    // 仅把定时改为全天：删除预览后 commit → TASK_CHANGED 冲突、零写入、任务仍在。
+    const previewD = await callAgent('preview', { module: 'done', action: 'delete', target: 'S' }, { wxUin: uinA });
+    const idD = (previewD.body as { data: { id: string } }).data.id;
+    s.isAllDay = true;
+    expect((await callAgent('commit', { id: idD }, { wxUin: uinA, noConfirmation: true })).body)
+      .toMatchObject({ data: { state: 'conflict', result: { code: 'TASK_CHANGED' } } });
+    expect(state.writes).toHaveLength(0);
+    expect((state.tasksByProject.p1 ?? []).find(item => item.id === 'S')).toBeTruthy();
+  });
+
+  // 军师复审退回 R3-3：回读核完整目标时段及属性。改期后回读被改成同日他时→保号待查；恢复等价
+  // UTC/+0800 表示（同一 instant）→通过完成清号，不重写。
+  it('微信内确认：待办修改回读时段不符保号待查，等价 UTC/+0800 表示通过完成', async () => {
+    const a = await seed(account('write-todo-readback-range'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const s = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    s.timeZone = 'Asia/Shanghai';
+    s.isAllDay = false;
+    let mode: 'wrong' | 'equivalent' = 'wrong';
+    // 只在写入发生后才置坏回读（写前重读时 writes 仍为 0，不受污染）。
+    state.onTaskGet = async (taskId: string) => {
+      const item = (state.tasksByProject.p1 ?? []).find(candidate => candidate.id === taskId);
+      if (!item || taskId !== 'S' || !state.writes.length) return;
+      if (mode === 'wrong') { item.startDate = '2027-01-04T15:00:00.000Z'; item.dueDate = '2027-01-04T16:00:00.000Z'; }
+      else { item.startDate = '2027-01-05T09:00:00.000+0800'; item.dueDate = '2027-01-05T10:00:00.000+0800'; }
+    };
+    try {
+      const preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '改后标题', date: '2027-01-05' } }, { wxUin: uinA });
+      expect(preview.status).toBe(200);
+      const id = (preview.body as { data: { id: string } }).data.id;
+      // 目标为上海 01-05 09:00–10:00（UTC 01:00–02:00）；回读被改成 15:00–16:00 → 时段不符 → 保号待查。
+      expect((await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'pending' } });
+      expect(state.writes).toHaveLength(1);
+      expect((await callAgent('status', {}, { wxUin: uinA })).body).toMatchObject({ data: { pendingOperationId: id, pendingOperationModule: 'done' } });
+      // 恢复：回读返回等价 +0800 表示（2027-01-05T09:00+0800＝01:00Z，同一 instant）→ 通过、完成清号、不重写。
+      mode = 'equivalent';
+      expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'completed' } });
+      expect(((await callAgent('status', {}, { wxUin: uinA })).body as { data: { pendingOperationId?: string } }).data.pendingOperationId).toBeUndefined();
+      expect(state.writes).toHaveLength(1);
+    } finally {
+      state.onTaskGet = undefined;
+    }
+  });
+
+  // 军师复审退回 R4-1：按任务当地时间改期——洛杉矶春令时（2027-03-14 02:00→03:00）与秋令时
+  // （2027-11-07 02:00→01:00）改到次日都保留当地墙钟 09:00–10:00，不再固定加 24 小时写成
+  // 10:00–11:00／08:00–09:00；计算只依赖任务时区，与进程时区无关（两种进程时区下回归一致）。
+  it('微信内确认：待办改期洛杉矶跨 DST——当地墙钟保留，实际起止为正确 instant', async () => {
+    const a = await seed(account('write-todo-la-dst'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const s = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    s.timeZone = 'America/Los_Angeles';
+    s.isAllDay = false;
+    // 春令时：3/13（PST）09:00–10:00 → 3/14，目标当地 09:00–10:00＝PDT 16:00Z/17:00Z（不是 10:00–11:00）。
+    s.startDate = '2027-03-13T09:00:00.000-08:00';
+    s.dueDate = '2027-03-13T10:00:00.000-08:00';
+    let preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '春令时改期', date: '2027-03-14' } }, { wxUin: uinA });
+    expect(preview.status).toBe(200);
+    let id = (preview.body as { data: { id: string } }).data.id;
+    expect((await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'completed' } });
+    expect(state.writes).toHaveLength(1);
+    let t = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    expect(t?.startDate).toBe('2027-03-14T16:00:00.000Z');
+    expect(t?.dueDate).toBe('2027-03-14T17:00:00.000Z');
+    // 秋令时：11/6（PDT）09:00–10:00 → 11/7，目标当地 09:00–10:00＝PST 17:00Z/18:00Z（不是 08:00–09:00）。
+    state.writes.length = 0;
+    s.startDate = '2027-11-06T09:00:00.000-07:00';
+    s.dueDate = '2027-11-06T10:00:00.000-07:00';
+    preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '秋令时改期', date: '2027-11-07' } }, { wxUin: uinA });
+    expect(preview.status).toBe(200);
+    id = (preview.body as { data: { id: string } }).data.id;
+    expect((await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'completed' } });
+    expect(state.writes).toHaveLength(1);
+    t = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    expect(t?.startDate).toBe('2027-11-07T17:00:00.000Z');
+    expect(t?.dueDate).toBe('2027-11-07T18:00:00.000Z');
+  });
+
+  // 军师复审退回 R4-1：上海无偏移串按任务时区解释墙钟——进程 TZ=UTC 或 Asia/Shanghai 都保留
+  // 09:00–10:00（修前 TZ=UTC 会写成上海 17:00），floating 样式保留、不变成固定 instant。
+  it('微信内确认：待办改期上海无偏移串——按任务时区保留墙钟，回执日期与写入一致', async () => {
+    const a = await seed(account('write-todo-floating-sh'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const s = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    s.timeZone = 'Asia/Shanghai';
+    s.isAllDay = false;
+    s.startDate = '2027-01-04T09:00:00';
+    s.dueDate = '2027-01-04T10:00:00';
+    const preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '浮空改期', date: '2027-01-05' } }, { wxUin: uinA });
+    expect(preview.status).toBe(200);
+    const id = (preview.body as { data: { id: string } }).data.id;
+    const commit = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
+    expect(commit.body).toMatchObject({ ok: true, data: { state: 'completed', result: { date: '2027-01-05' } } });
+    expect(state.writes).toHaveLength(1);
+    const t = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    expect(t?.startDate).toBe('2027-01-05T09:00:00.000');
+    expect(t?.dueDate).toBe('2027-01-05T10:00:00.000');
+  });
+
+  // 军师复审退回 R4-2：统一跨夜日期——列表取截止日口径（dueDate 优先），改期预览／写入／回执沿用
+  // 同一口径。上海 1/4 23:30 至 1/5 00:30 改到 6 日：预览展示完整目标起止，提交与回执为 6 日，
+  // 重开列表口径也是 6 日（修前回执 6 日、重开列表却是 7 日）。
+  it('微信内确认：待办跨夜改期统一截止日口径——预览完整起止、回执与重开一致', async () => {
+    const a = await seed(account('write-todo-cross-midnight'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const s = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    s.timeZone = 'Asia/Shanghai';
+    s.isAllDay = false;
+    s.startDate = '2027-01-04T23:30:00.000+08:00';
+    s.dueDate = '2027-01-05T00:30:00.000+08:00';
+    const preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '跨夜改期', date: '2027-01-06' } }, { wxUin: uinA });
+    expect(preview.status).toBe(200);
+    const data = (preview.body as { data: { after: { targetStart: string | null; targetEnd: string | null }; impact: string } }).data;
+    expect(data.after.targetStart).toContain('2027-01-05 23:30:00');
+    expect(data.after.targetEnd).toContain('2027-01-06 00:30:00');
+    expect(data.impact).toContain('2027-01-06 00:30:00');
+    const id = (preview.body as { data: { id: string } }).data.id;
+    const commit = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
+    expect(commit.body).toMatchObject({ ok: true, data: { state: 'completed', result: { date: '2027-01-06' } } });
+    expect(state.writes).toHaveLength(1);
+    const t = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    expect(t?.startDate).toBe('2027-01-05T15:30:00.000Z');
+    expect(t?.dueDate).toBe('2027-01-05T16:30:00.000Z');
+    // 重开列表口径（截止日，任务时区墙钟）＝回执＝6 日。
+    const listDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' })
+      .format(new Date(String(t?.dueDate)));
+    expect(listDate).toBe('2027-01-06');
+  });
+
+  // 军师复审退回 R4-3：区分缺失和非法——无效时区 Bad/Zone、目标当地墙钟不存在（LA 春令时缺口
+  // 3/14 02:30）或歧义（LA 秋令时 11/7 01:30 出现两次，无法唯一确定）一律预览拒绝、零上游写入。
+  it('微信内确认：待办改期非法时区/墙钟缺口/歧义——预览拒绝零写入', async () => {
+    const a = await seed(account('write-todo-invalid-tz'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const s = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    s.timeZone = 'Bad/Zone';
+    s.startDate = '2027-01-04T09:00:00.000+08:00';
+    s.dueDate = '2027-01-04T10:00:00.000+08:00';
+    let preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '非法时区改期', date: '2027-01-05' } }, { wxUin: uinA });
+    expect(preview.status).toBe(400);
+    // LA 春令时缺口：3/14 当地 02:30 不存在（02:00 直接拨到 03:00）。
+    s.timeZone = 'America/Los_Angeles';
+    s.startDate = '2027-03-13T02:30:00';
+    s.dueDate = '2027-03-13T03:30:00';
+    preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '缺口改期', date: '2027-03-14' } }, { wxUin: uinA });
+    expect(preview.status).toBe(400);
+    // LA 秋令时歧义：11/7 当地 01:30 出现两次，无法唯一确定 instant。
+    s.startDate = '2027-11-06T01:30:00';
+    s.dueDate = '2027-11-06T02:30:00';
+    preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '歧义改期', date: '2027-11-07' } }, { wxUin: uinA });
+    expect(preview.status).toBe(400);
+    expect(state.writes).toHaveLength(0);
+    expect(state.created).toHaveLength(0);
+  });
+
+  // 军师复审退回 R4-3：旧修改预览（修复前创建）带不存在的 2027-02-29——commit 写前严格校验目标
+  // 日期（V8 的 Date.parse 会把 2027-02-29 静默进位成 03-01，不再依赖），拒绝、零上游写入。
+  it('微信内确认：旧修改预览带不存在日期 2027-02-29——commit 拒绝、零上游写入', async () => {
+    const a = await seed(account('write-todo-stale-invalid-date'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const { kv } = await import('./_storage.js');
+    const { bonlifePreviewKey } = await import('./_bonfitBind.js');
+    const s = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    s.timeZone = 'Asia/Shanghai';
+    s.isAllDay = false;
+    const preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '旧预览改期', date: '2027-01-05' } }, { wxUin: uinA });
+    expect(preview.status).toBe(200);
+    const id = (preview.body as { data: { id: string } }).data.id;
+    const rec = await kv.get<Record<string, unknown>>(bonlifePreviewKey(id));
+    expect(rec).not.toBeNull();
+    const changes = rec!.changes as { title?: string; date?: string | null };
+    changes.date = '2027-02-29';
+    await kv.set(bonlifePreviewKey(id), rec, { ex: 600 });
+    const commit = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
+    expect(commit.status).toBe(200);
+    expect(commit.body).toMatchObject({ ok: true, data: { state: 'conflict', result: { code: 'INVALID_DATE_RANGE' } } });
+    expect(state.writes).toHaveLength(0);
+  });
+
+  // 军师复审退回 R4-3：无日期任务仅改标题——回读 dueDate=invalid 不得误报完成（缺端核仍缺）；
+  // 首读 503 保号后按原号查询仍保号，恢复（仍无日期）才完成清号、不重写。
+  it('微信内确认：无日期任务仅改标题——回读 dueDate=invalid 保号待查，恢复仍无日期才完成', async () => {
+    const a = await seed(account('write-todo-nodate-invalid'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const s = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    delete s.startDate;
+    delete s.dueDate;
+    let mode: 'invalid' | 'clean' = 'invalid';
+    // 只在写入发生后置坏回读（写前重读时 writes 仍为 0，不受污染）。
+    state.onTaskGet = async (taskId: string) => {
+      const item = (state.tasksByProject.p1 ?? []).find(candidate => candidate.id === taskId);
+      if (!item || taskId !== 'S' || !state.writes.length) return;
+      if (mode === 'invalid') item.dueDate = 'invalid';
+      else { delete item.dueDate; delete item.startDate; }
+    };
+    try {
+      const preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '仅改标题', date: null } }, { wxUin: uinA });
+      expect(preview.status).toBe(200);
+      const id = (preview.body as { data: { id: string } }).data.id;
+      // 首读 503 → 保号待查。
+      state.failAfterWrites = { count: 1, path: '/project/p1/task/S', status: 503 };
+      expect((await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'pending' } });
+      expect(state.writes).toHaveLength(1);
+      expect((await callAgent('status', {}, { wxUin: uinA })).body).toMatchObject({ data: { pendingOperationId: id, pendingOperationModule: 'done' } });
+      // 先 503 后查询：回读 dueDate=invalid（应无日期）→ 不得误报完成、保号。
+      state.failAfterWrites = undefined;
+      expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'pending' } });
+      expect(state.writes).toHaveLength(1);
+      // 恢复：回读仍无日期 → 完成清号、不重写。
+      mode = 'clean';
+      expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'completed' } });
+      expect(((await callAgent('status', {}, { wxUin: uinA })).body as { data: { pendingOperationId?: string } }).data.pendingOperationId).toBeUndefined();
+      expect(state.writes).toHaveLength(1);
+    } finally {
+      state.onTaskGet = undefined;
+    }
+  });
+
+  // 军师复审退回 R4-3：改期到 3 月 1 日，回读被改成不存在的 2 月 29 日——严格校验拒绝进位、
+  // 保号待查；恢复写入值后原号查询完成清号、不重写。
+  it('微信内确认：待办改期 3 月 1 日回成不存在的 2 月 29 日——保号待查，恢复才完成', async () => {
+    const a = await seed(account('write-todo-feb29-readback'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const s = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    s.timeZone = 'Asia/Shanghai';
+    s.isAllDay = false;
+    s.startDate = '2027-02-28T09:00:00.000+08:00';
+    s.dueDate = '2027-02-28T10:00:00.000+08:00';
+    let corrupt = true;
+    state.onTaskGet = async (taskId: string) => {
+      const item = (state.tasksByProject.p1 ?? []).find(candidate => candidate.id === taskId);
+      if (!item || taskId !== 'S' || !state.writes.length) return;
+      if (corrupt) {
+        item.startDate = '2027-02-29T00:00:00.000+08:00';
+        item.dueDate = '2027-02-29T00:00:00.000+08:00';
+      } else {
+        item.startDate = '2027-03-01T01:00:00.000Z';
+        item.dueDate = '2027-03-01T02:00:00.000Z';
+      }
+    };
+    try {
+      const preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '改期到 3 月 1 日', date: '2027-03-01' } }, { wxUin: uinA });
+      expect(preview.status).toBe(200);
+      const id = (preview.body as { data: { id: string } }).data.id;
+      expect((await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'pending' } });
+      expect(state.writes).toHaveLength(1);
+      expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'pending' } });
+      corrupt = false;
+      expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'completed' } });
+      expect(((await callAgent('status', {}, { wxUin: uinA })).body as { data: { pendingOperationId?: string } }).data.pendingOperationId).toBeUndefined();
+      expect(state.writes).toHaveLength(1);
+    } finally {
+      state.onTaskGet = undefined;
+    }
+  });
+
+  // 军师复审退回 R4-3：仅有截止时间的任务只改标题——回读一致应完成（修前持续 pending），
+  // 缺起点按「仍缺」核对；仅截止日原样保留。
+  it('微信内确认：仅截止时间的任务只改标题——回读一致完成，缺起点核仍缺', async () => {
+    const a = await seed(account('write-todo-dueonly-title'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const s = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    s.timeZone = 'Asia/Shanghai';
+    s.isAllDay = false;
+    delete s.startDate;
+    s.dueDate = '2027-01-04T10:00:00.000+08:00';
+    const preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '仅改标题', date: null } }, { wxUin: uinA });
+    expect(preview.status).toBe(200);
+    const id = (preview.body as { data: { id: string } }).data.id;
+    expect((await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'completed' } });
+    expect(state.writes).toHaveLength(1);
+    const t = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    expect(t?.title).toBe('仅改标题');
+    expect(t?.dueDate).toBe('2027-01-04T10:00:00.000+08:00');
+    expect(t?.startDate).toBeUndefined();
+  });
+
+  // 军师复审退回 R5-1：洛杉矶 2027-11-07 回拨日，原任务 08:45Z→09:15Z 实长 30 分钟（当地
+  // 01:45 PDT→01:15 PST）。改到 8 日墙钟平移后目标倒置（当地 01:45→01:15＝09:45Z→09:15Z，
+  // 止早于起）——新预览拒绝；旧预览（修复前建的记录）commit 首次写前再次拦截。均零上游写入；
+  // 起止以模拟上游收到的请求及回读为准（列表仅返回任务号、标题和日期）。
+  it('微信内确认：待办改期洛杉矶回拨目标时段倒置——新旧预览写前零写入', async () => {
+    const a = await seed(account('write-todo-la-fallback-inverted'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const s = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    const { kv } = await import('./_storage.js');
+    const { bonlifePreviewKey } = await import('./_bonfitBind.js');
+    // 先用原任务建一条正常预览记录（模拟修复前旧版为该 LA 任务建下的预览），再改写快照。
+    const stale = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '旧预览改期', date: '2027-01-05' } }, { wxUin: uinA });
+    expect(stale.status).toBe(200);
+    const staleId = (stale.body as { data: { id: string } }).data.id;
+    // LA 2027-11-07：08:45Z＝当地 01:45 PDT、09:15Z＝当地 01:15 PST（回拨日），实长 30 分钟。
+    s.timeZone = 'America/Los_Angeles';
+    s.isAllDay = false;
+    s.startDate = '2027-11-07T08:45:00.000Z';
+    s.dueDate = '2027-11-07T09:15:00.000Z';
+    // 新预览：改到 8 日目标倒置（止早于起）→ 拒绝。
+    const preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '倒置改期', date: '2027-11-08' } }, { wxUin: uinA });
+    expect(preview.status).toBe(400);
+    expect(state.writes).toHaveLength(0);
+    // 旧预览：commit 首次写前再次拦截 → INVALID_DATE_RANGE 冲突、零上游写入、零上游读。
+    const rec = await kv.get<Record<string, unknown>>(bonlifePreviewKey(staleId));
+    expect(rec).not.toBeNull();
+    const before = rec!.before as Record<string, unknown>;
+    before.timeZone = 'America/Los_Angeles';
+    before.startDate = '2027-11-07T08:45:00.000Z';
+    before.dueDate = '2027-11-07T09:15:00.000Z';
+    before.date = '2027-11-07';
+    (rec!.changes as { date?: string | null }).date = '2027-11-08';
+    await kv.set(bonlifePreviewKey(staleId), rec, { ex: 600 });
+    const reads0 = state.reads.length;
+    const commit = await callAgent('commit', { id: staleId }, { wxUin: uinA, noConfirmation: true });
+    expect(commit.body).toMatchObject({ ok: true, data: { state: 'conflict', result: { code: 'INVALID_DATE_RANGE' } } });
+    expect(state.writes).toHaveLength(0);
+    expect(state.reads.length - reads0).toBe(0);
+  });
+
+  // 军师复审退回 R5-1：上海原本倒置的 10:00 至 09:00（止早于起）也写 1 次并报完成。两端都有
+  // 值时按实际时间先后核对——原时段倒置拒绝预览；旧预览 commit 写前再次拦截，零写入。
+  it('微信内确认：待办改期上海原时段倒置——新旧预览写前零写入', async () => {
+    const a = await seed(account('write-todo-sh-inverted'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const s = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    const { kv } = await import('./_storage.js');
+    const { bonlifePreviewKey } = await import('./_bonfitBind.js');
+    const stale = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '旧预览改期', date: '2027-01-05' } }, { wxUin: uinA });
+    expect(stale.status).toBe(200);
+    const staleId = (stale.body as { data: { id: string } }).data.id;
+    // 原任务即倒置：当地 10:00 起、09:00 止。
+    s.timeZone = 'Asia/Shanghai';
+    s.isAllDay = false;
+    s.startDate = '2027-01-04T10:00:00.000+08:00';
+    s.dueDate = '2027-01-04T09:00:00.000+08:00';
+    const preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '倒置改期', date: '2027-01-05' } }, { wxUin: uinA });
+    expect(preview.status).toBe(400);
+    expect(state.writes).toHaveLength(0);
+    const rec = await kv.get<Record<string, unknown>>(bonlifePreviewKey(staleId));
+    expect(rec).not.toBeNull();
+    const before = rec!.before as Record<string, unknown>;
+    before.timeZone = 'Asia/Shanghai';
+    before.startDate = '2027-01-04T10:00:00.000+08:00';
+    before.dueDate = '2027-01-04T09:00:00.000+08:00';
+    before.date = '2027-01-04';
+    (rec!.changes as { date?: string | null }).date = '2027-01-05';
+    await kv.set(bonlifePreviewKey(staleId), rec, { ex: 600 });
+    const reads0 = state.reads.length;
+    const commit = await callAgent('commit', { id: staleId }, { wxUin: uinA, noConfirmation: true });
+    expect(commit.body).toMatchObject({ ok: true, data: { state: 'conflict', result: { code: 'INVALID_DATE_RANGE' } } });
+    expect(state.writes).toHaveLength(0);
+    expect(state.reads.length - reads0).toBe(0);
+  });
+
+  // 军师复审退回 R5-2：startDate=false 被当成「缺失」，写 1 次才转待查。仅 null 或未提供才
+  // 算缺失；预览、写前重读和结果核实统一校验类型——新预览拒绝、任务被改成非法类型后旧预览
+  // 写前重读拦截、快照存了非法类型的旧记录兜底拦截，均零写入。
+  it('微信内确认：待办日期字段非法类型（startDate=false）——新旧预览写前零写入', async () => {
+    const a = await seed(account('write-todo-false-type'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const s = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    const { kv } = await import('./_storage.js');
+    const { bonlifePreviewKey } = await import('./_bonfitBind.js');
+    s.timeZone = 'Asia/Shanghai';
+    s.isAllDay = false;
+    delete s.startDate; // 仅截止：快照起点按「缺失」存（旧版同）。
+    // (1) 旧预览场景：预览后任务起点被改成 false → 写前重读类型校验 → TASK_CHANGED 冲突、零写入。
+    const pb = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '改期', date: '2027-01-05' } }, { wxUin: uinA });
+    expect(pb.status).toBe(200);
+    const idB = (pb.body as { data: { id: string } }).data.id;
+    s.startDate = false;
+    const reads0 = state.reads.length;
+    expect((await callAgent('commit', { id: idB }, { wxUin: uinA, noConfirmation: true })).body)
+      .toMatchObject({ ok: true, data: { state: 'conflict', result: { code: 'TASK_CHANGED' } } });
+    expect(state.writes).toHaveLength(0);
+    expect(state.reads.length - reads0).toBe(1); // 写前重读拦截：上游读 1、写 0。
+    // (2) 新预览：任务起点已是 false → 预览拒绝、零写入。
+    expect((await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '类型非法', date: '2027-01-05' } }, { wxUin: uinA })).status).toBe(400);
+    expect(state.writes).toHaveLength(0);
+    // (3) 快照存了非法类型的旧记录（统一校验兜底）→ INVALID_DATE_RANGE、零写入、零上游读。
+    s.startDate = '2027-01-04T01:00:00.000+0000';
+    const pc = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '旧记录', date: '2027-01-05' } }, { wxUin: uinA });
+    expect(pc.status).toBe(200);
+    const idC = (pc.body as { data: { id: string } }).data.id;
+    const rec = await kv.get<Record<string, unknown>>(bonlifePreviewKey(idC));
+    expect(rec).not.toBeNull();
+    (rec!.before as Record<string, unknown>).startDate = false;
+    await kv.set(bonlifePreviewKey(idC), rec, { ex: 600 });
+    const reads1 = state.reads.length;
+    expect((await callAgent('commit', { id: idC }, { wxUin: uinA, noConfirmation: true })).body)
+      .toMatchObject({ ok: true, data: { state: 'conflict', result: { code: 'INVALID_DATE_RANGE' } } });
+    expect(state.writes).toHaveLength(0);
+    expect(state.reads.length - reads1).toBe(0);
+  });
+
+  // 军师 R5 复审／队长：类型检查前移——四例非法输入（截止值为数字或对象、无截止时起始值为
+  // 数字或 true）须在预览即 400、零写入，不得漏进 taskLocalDate/calendarDateInTimeZone 误报
+  // 503 UPSTREAM；真实上游故障（读取失败）仍按原语义 503 处理。
+  it('微信内确认：待办修改预览非法类型前移拦截——数字/对象/true 均 400 零写入，上游故障仍 503', async () => {
+    const a = await seed(account('write-todo-type-check-forward'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const s = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    s.timeZone = 'Asia/Shanghai';
+    s.isAllDay = false;
+    // (1) 截止值为数字：400、零写入。
+    delete s.startDate;
+    s.dueDate = 123 as unknown as string;
+    expect((await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '数字截止', date: '2027-01-05' } }, { wxUin: uinA })).status).toBe(400);
+    expect(state.writes).toHaveLength(0);
+    // (2) 截止值为对象：400、零写入。
+    s.dueDate = { bad: 'object' } as unknown as string;
+    expect((await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '对象截止', date: '2027-01-05' } }, { wxUin: uinA })).status).toBe(400);
+    expect(state.writes).toHaveLength(0);
+    // (3) 无截止时起始值为数字：400、零写入。
+    delete s.dueDate;
+    s.startDate = 456 as unknown as string;
+    expect((await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '数字起始', date: '2027-01-05' } }, { wxUin: uinA })).status).toBe(400);
+    expect(state.writes).toHaveLength(0);
+    // (4) 无截止时起始值为 true：400、零写入。
+    s.startDate = true as unknown as string;
+    expect((await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: 'true 起始', date: '2027-01-05' } }, { wxUin: uinA })).status).toBe(400);
+    expect(state.writes).toHaveLength(0);
+    // (5) 真实上游故障（读取失败）仍按原语义 503 SOURCE_INCOMPLETE，不受类型检查前移影响。
+    s.dueDate = '2027-01-04T09:00:00.000+08:00';
+    state.fail = { path: '/project', status: 503 };
+    expect((await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '上游故障', date: '2027-01-05' } }, { wxUin: uinA })).status).toBe(503);
+    expect(state.writes).toHaveLength(0);
+    state.fail = undefined;
+    // 恢复后正常预览可建（类型检查前移不影响合法任务）：起点须是合法字符串。
+    s.startDate = '2027-01-04T08:00:00.000+08:00';
+    expect((await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '恢复正常', date: '2027-01-05' } }, { wxUin: uinA })).status).toBe(200);
+    expect(state.writes).toHaveLength(0);
+  });
+
+  // 军师复审退回 R5-2：偏移 +25:00 写 1 次并报完成（旧版拒绝且零写）。偏移范围与旧版
+  // strictCalendarDateInTimeZone 一致（时≤23、分≤59）：新预览拒绝；旧预览快照里的 +25:00 原值
+  // 在 commit 首次写前同样拦截，零写入。
+  it('微信内确认：待办日期偏移 +25:00 越界——新旧预览写前零写入', async () => {
+    const a = await seed(account('write-todo-offset-25'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const s = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    const { kv } = await import('./_storage.js');
+    const { bonlifePreviewKey } = await import('./_bonfitBind.js');
+    const stale = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '旧预览改期', date: '2027-01-05' } }, { wxUin: uinA });
+    expect(stale.status).toBe(200);
+    const staleId = (stale.body as { data: { id: string } }).data.id;
+    s.timeZone = 'Asia/Shanghai';
+    s.isAllDay = false;
+    s.startDate = '2027-01-04T08:00:00.000+08:00';
+    s.dueDate = '2027-01-04T09:00:00.000+25:00';
+    const preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '偏移非法', date: '2027-01-05' } }, { wxUin: uinA });
+    expect(preview.status).toBe(400);
+    expect(state.writes).toHaveLength(0);
+    const rec = await kv.get<Record<string, unknown>>(bonlifePreviewKey(staleId));
+    expect(rec).not.toBeNull();
+    const before = rec!.before as Record<string, unknown>;
+    before.timeZone = 'Asia/Shanghai';
+    before.startDate = '2027-01-04T08:00:00.000+08:00';
+    before.dueDate = '2027-01-04T09:00:00.000+25:00';
+    before.date = '2027-01-04';
+    (rec!.changes as { date?: string | null }).date = '2027-01-05';
+    await kv.set(bonlifePreviewKey(staleId), rec, { ex: 600 });
+    const reads0 = state.reads.length;
+    expect((await callAgent('commit', { id: staleId }, { wxUin: uinA, noConfirmation: true })).body)
+      .toMatchObject({ ok: true, data: { state: 'conflict', result: { code: 'INVALID_DATE_RANGE' } } });
+    expect(state.writes).toHaveLength(0);
+    expect(state.reads.length - reads0).toBe(0);
+  });
+
+  // 军师复审退回 R5-2 兼容回退：旧版可改的 `09:00+0800` 和 `17:00Z` 现返回 400。允许省略秒
+  // 并按零秒核对；floating 省秒输出保留原样式（墙钟语义不变）。
+  it('微信内确认：待办省秒格式改期——09:00+0800 与 17:00Z 正常，浮动省秒保留样式', async () => {
+    const a = await seed(account('write-todo-omit-seconds'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    // commit 后 mock 会替换任务对象（旧引用失效），改值前重新取当前对象。
+    const setS = (patch: Record<string, unknown>) => {
+      const item = (state.tasksByProject.p1 ?? []).find(candidate => candidate.id === 'S');
+      expect(item).toBeTruthy();
+      if (item) Object.assign(item, patch);
+    };
+    // (1) 09:00+0800（省秒）：改到 5 日 → 当地 08:00–09:00 保留＝2027-01-05T00:00Z–01:00Z。
+    setS({ timeZone: 'Asia/Shanghai', isAllDay: false, startDate: '2027-01-04T08:00+0800', dueDate: '2027-01-04T09:00+0800' });
+    let preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '省秒改期', date: '2027-01-05' } }, { wxUin: uinA });
+    expect(preview.status).toBe(200);
+    let id = (preview.body as { data: { id: string } }).data.id;
+    const reads0 = state.reads.length;
+    let commit = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
+    expect(commit.body).toMatchObject({ ok: true, data: { state: 'completed', result: { date: '2027-01-05' } } });
+    expect(state.writes).toHaveLength(1);
+    expect(state.reads.length - reads0).toBe(2); // 写前重读＋回读。
+    let t = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    expect(t?.startDate).toBe('2027-01-05T00:00:00.000Z');
+    expect(t?.dueDate).toBe('2027-01-05T01:00:00.000Z');
+    // (2) 17:00Z（省秒）：当地 01-05 00:00–01:00 改到 6 日＝2027-01-05T16:00Z–17:00Z（UTC 跨日）。
+    state.writes.length = 0;
+    setS({ startDate: '2027-01-04T16:00Z', dueDate: '2027-01-04T17:00Z' });
+    preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: 'Z 省秒改期', date: '2027-01-06' } }, { wxUin: uinA });
+    expect(preview.status).toBe(200);
+    id = (preview.body as { data: { id: string } }).data.id;
+    commit = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
+    expect(commit.body).toMatchObject({ ok: true, data: { state: 'completed', result: { date: '2027-01-06' } } });
+    expect(state.writes).toHaveLength(1);
+    t = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    expect(t?.startDate).toBe('2027-01-05T16:00:00.000Z');
+    expect(t?.dueDate).toBe('2027-01-05T17:00:00.000Z');
+    // (3) 浮动省秒：输出保留省秒样式。
+    state.writes.length = 0;
+    setS({ startDate: '2027-01-04T09:00', dueDate: '2027-01-04T10:00' });
+    preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '浮动省秒', date: '2027-01-05' } }, { wxUin: uinA });
+    expect(preview.status).toBe(200);
+    id = (preview.body as { data: { id: string } }).data.id;
+    commit = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
+    expect(commit.body).toMatchObject({ ok: true, data: { state: 'completed', result: { date: '2027-01-05' } } });
+    expect(state.writes).toHaveLength(1);
+    t = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    expect(t?.startDate).toBe('2027-01-05T09:00');
+    expect(t?.dueDate).toBe('2027-01-05T10:00');
+  });
+
+  // 队长 R5 核验项：异常回读（非法偏移／非法类型）保号待查、只查不补写——恢复后只查原任务
+  // 一次、核实清号、不重写（写累计保持 1）。
+  it('微信内确认：待办修改回读非法偏移/非法类型——保号待查，恢复只查原号清号不重写', async () => {
+    const a = await seed(account('write-todo-r5-bad-readback'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const s = (state.tasksByProject.p1 ?? []).find(item => item.id === 'S');
+    s.timeZone = 'Asia/Shanghai';
+    s.isAllDay = false;
+    let mode: 'badOffset' | 'badType' | 'clean' = 'badOffset';
+    // 只在写入发生后才置坏回读（写前重读时 writes 仍为 0，不受污染）。
+    state.onTaskGet = async (taskId: string) => {
+      const item = (state.tasksByProject.p1 ?? []).find(candidate => candidate.id === taskId);
+      if (!item || taskId !== 'S' || !state.writes.length) return;
+      if (mode === 'badOffset') {
+        item.startDate = '2027-01-05T01:00:00.000+25:00';
+        item.dueDate = '2027-01-05T02:00:00.000+25:00';
+      } else if (mode === 'badType') {
+        item.startDate = false;
+      } else {
+        item.startDate = '2027-01-05T01:00:00.000Z';
+        item.dueDate = '2027-01-05T02:00:00.000Z';
+      }
+    };
+    try {
+      const preview = await callAgent('preview', { module: 'done', action: 'update', target: 'S', change: { title: '改期核实', date: '2027-01-05' } }, { wxUin: uinA });
+      expect(preview.status).toBe(200);
+      const id = (preview.body as { data: { id: string } }).data.id;
+      const reads0 = state.reads.length;
+      expect((await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true })).body).toMatchObject({ data: { state: 'pending' } });
+      expect(state.writes).toHaveLength(1);
+      expect(state.reads.length - reads0).toBe(2); // 写前重读＋回读。
+      expect((await callAgent('status', {}, { wxUin: uinA })).body).toMatchObject({ data: { pendingOperationId: id, pendingOperationModule: 'done' } });
+      // 异常回读（非法偏移 +25:00）：保号、只查不补写。
+      expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'pending' } });
+      expect(state.writes).toHaveLength(1);
+      // 异常回读（非法类型 false）：仍保号、仍只查不补写。
+      mode = 'badType';
+      expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'pending' } });
+      expect(state.writes).toHaveLength(1);
+      // 恢复：回读与写入值一致 → 原号查询完成清号、不重写（写累计仍 1、只查原任务一次）。
+      mode = 'clean';
+      const reads1 = state.reads.length;
+      expect((await callAgent('result', { id }, { wxUin: uinA })).body).toMatchObject({ data: { state: 'completed' } });
+      expect(state.reads.length - reads1).toBe(1);
+      expect(((await callAgent('status', {}, { wxUin: uinA })).body as { data: { pendingOperationId?: string } }).data.pendingOperationId).toBeUndefined();
+      expect(state.writes).toHaveLength(1);
+    } finally {
+      state.onTaskGet = undefined;
+    }
+  });
+
+  // 微信内确认固化：新增待办到期边界——到期前/到期时/到期后的原号查询语义，以及到期 commit
+  // 经原子 claim 到期分支返 expired、零上游写入。待核实/部分完成/已完成不得误判过期。
+  it('微信内确认：新增待办到期边界——到期前 pending、到期时及到期后 expired，到期 commit 零上游写入，待核实/部分完成/已完成不误判', async () => {
+    const a = await seed(account('write-wechat-expiry'));
+    await bindSite(uinA, a.cookie);
+    const state = makeTickState();
+    tickStates.set('token-w', state);
+    await attachConnection(a.user.accountId, 'token-w');
+    const preview = await callAgent('preview', { module: 'done', action: 'add', target: 'p1', change: { title: '微信内确认到期边界', date: null } }, { wxUin: uinA });
     expect(preview.status).toBe(200);
     const id = (preview.body as { data: { id: string } }).data.id;
     const { kv } = await import('./_storage.js');
@@ -673,13 +2103,13 @@ describe('BonLife 待办预览与保存事务', () => {
     expect(await readState()).toBe('expired');
     await kv.set(key, { ...record, expiresAt: Date.now() - 60_000 });
     expect(await readState()).toBe('expired');
-    // 到期后无证明 commit 仍统一拒绝（零消费），且不因到期改存储状态。
+    // 到期后 commit（微信小工具签名纯 id）——经原子 claim 到期分支返 expired、零上游写入、
+    // 存储按既有 claim 到期语义标 expired（非本次改动新引入）。
     const commit = await callAgent('commit', { id }, { wxUin: uinA, noConfirmation: true });
-    expect(commit.status).toBe(403);
-    expect((commit.body as { error: { code: string } }).error.code).toBe('PERSONAL_CONFIRMATION');
+    expect(commit.body).toMatchObject({ ok: true, data: { state: 'expired' } });
     expect(state.created).toHaveLength(0);
     expect(state.writes).toHaveLength(0);
-    expect((await kv.get<{ status: string }>(key))?.status).toBe('pending');
+    expect((await kv.get<{ status: string }>(key))?.status).toBe('expired');
     // 已发出待核实（uncertain）、部分完成（partial）、已完成（done）——同样到期条件下
     // 一律不误判过期（对外状态维持既有映射）。
     for (const [stored, external] of [['uncertain', 'pending'], ['partial', 'partial'], ['done', 'completed']] as const) {
@@ -1702,6 +3132,25 @@ describe('Orche 今日视图与重排试算', () => {
     expect(state.writes.filter(item => item.method === 'POST' && /^\/task\/[^/]+$/.test(item.path))).toHaveLength(freshOffer.changes.length);
   });
 
+  // 微信内确认（bon 决定·队长 10:58·和 BonFit/TEA-14564 同一机制）：确认重排的本人确认＝
+  // 微信小工具签名纯 id（无独立证明）经 miniTool＋预览＋原子 claim 执行，上游实收、只写一次。
+  it('微信内确认：确认重排 commit 经 miniTool＋预览＋原子上游实收只写一次，重复零新增', async () => {
+    const { state } = await seedOrche();
+    const preview = await callAgent('preview', { module: 'orche', action: 'replan', date: TODAY, timezone: 'Asia/Shanghai', change: { reserveMinutes: 30 } }, { wxUin: uinA });
+    expect(preview.status).toBe(200);
+    const offer = (preview.body as { data: { id: string; changes: unknown[] } }).data;
+    expect(state.writes).toHaveLength(0); // 试算/预览零写入
+    const taskWrites = () => state.writes.filter(item => item.method === 'POST' && /^\/task\/[^/]+$/.test(item.path));
+    // 本人确认（微信小工具签名纯 id，无独立证明）→ 执行，上游实收：任务时段更新写入 TickTick。
+    const commit = await callAgent('commit', { id: offer.id }, { wxUin: uinA, noConfirmation: true });
+    expect(commit.status).toBe(200);
+    expect(commit.body).toMatchObject({ data: { state: 'pending', webReadback: 'pending', failures: [] } });
+    expect(taskWrites()).toHaveLength(offer.changes.length);
+    // 重复零新增（原子 claim 只消费一次）。
+    await callAgent('commit', { id: offer.id }, { wxUin: uinA, noConfirmation: true });
+    expect(taskWrites()).toHaveLength(offer.changes.length);
+  });
+
   it('两任务互换或缺少逐项时段证据时不算已核对；任务源读取失败保持待核对', async () => {
     const { a, state } = await seedOrche();
     const preview = await callAgent('preview', { module: 'orche', action: 'replan', date: TODAY, timezone: 'Asia/Shanghai', change: { reserveMinutes: 30 } }, { wxUin: uinA });
@@ -2317,17 +3766,15 @@ describe('Orche 今日视图与重排试算', () => {
     }));
   });
 
-  it('保留确认期限：过预览期后确认被拒且零写入，查结果仍可找回原操作', async () => {
+  it('保留确认期限：过预览期后确认不执行（claim 到期分支返 expired）且零写入，查结果仍可找回原操作', async () => {
     const { state } = await seedOrche();
     const preview = await callAgent('preview', { module: 'orche', action: 'replan', date: TODAY, timezone: 'Asia/Shanghai', change: { reserveMinutes: 30 } }, { wxUin: uinA });
     const id = (preview.body as { data: { id: string } }).data.id;
     vi.setSystemTime(new Date('2027-01-04T04:11:00Z'));
-    // D.1 首审修正：过预览期后旧确认失效——commit 仍统一拒绝（PERSONAL_CONFIRMATION、
-    // 403，零写入、拒绝发生在 claim 之前）；原号查询恢复过期语义：从未领取且已到期的
-    // pending 返回 expired（纯计算、零写入，存储状态如实仍为 pending）。
+    // 微信内确认（bon 决定·队长 10:58）：过预览期后 commit 经原子 claim 的到期分支返 expired、
+    // 零上游写入（claim 既有到期语义，非本次新引入）；原号查询仍恢复过期语义找回原操作。
     const commit = await callAgent('commit', { id }, { wxUin: uinA });
-    expect(commit.status).toBe(403);
-    expect((commit.body as { error: { code: string } }).error.code).toBe('PERSONAL_CONFIRMATION');
+    expect(commit.body).toMatchObject({ ok: true, data: { state: 'expired' } });
     expect(state.writes).toHaveLength(0);
     const result = await callAgent('result', { id }, { wxUin: uinA });
     expect(result.body).toMatchObject({ ok: true, data: { state: 'expired' } });

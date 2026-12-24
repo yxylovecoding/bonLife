@@ -26,8 +26,21 @@ export const STORAGE_SCRIPT_IDS = {
   'ee777d2617f5ee956cad6e3207e68a18b46a3da6a7eaabe3126059476f700780': 'consume-bonfit-bind', // CONSUME_BONFIT_BIND
   '78be33d3b5604da58bcfd4b313e5567adbbaa889a2b93205034a55649ac8333d': 'revoke-bonfit-bind', // REVOKE_BONFIT_BIND
   'eac5f28e7eae4d3858034247a72640fe53a44bc54d3bd0d2194d3fc27b7d531e': 'consume-site-bind', // CONSUME_SITE_BIND
-  'a940574fbbbe806edbc80d776121e984607afafdda15ec292422ac55ffc7062c': 'update-bonlife-preview', // UPDATE_BONLIFE_PREVIEW
+  'bfa16de1a0e026b7d1c71fbacdf1b2c49a53d2563734eb313909744087cae055': 'update-bonlife-preview', // legacy before R1/E1
+  '93eda6a46a02639fec827bb50898306c671dc5df56da6a2bcaed58496b9bd11f': 'update-bonlife-preview', // before third-key index guard fix
+  '7469d918fcef6cd37d3c0b3ef4b1993e15397c36831653e6784595e97ae48bca': 'update-bonlife-preview', // delete-only receipt first slice
+  '4c3142d7ca804033d9eb82be475ac3c0ebae1fe5acb232d0082c6db4b5af1742': 'update-bonlife-preview', // before receipt proof persistence
+  '860fabbc677a569a5c363adc8888c10579b37a2c85b233ca7112bde79420b8ec': 'update-bonlife-preview', // all todo operations, eyes add only
   '5956642aa45d2cde5c289b959fd10af2121d7159cc9e9668993f58d393ccd8d0': 'write-bonlife-record', // WRITE_BONLIFE_RECORD (_bonLifeRecords.ts)
+  '75836cc93e54c7d52497fad57a6cf9b9c038b7d0ad4cff112a92c4ab026e1156': 'clear-pending-op', // CLEAR_PENDING_OP (_bonfitBind.ts)
+  'b1aae71d96d4851e0ebd4b5b485b3b4b7ad9f53daf9341dffe89ecc36ce472f4': 'register-bonlife-pending', // REGISTER_BONLIFE_PENDING
+  '077f4afaa12c0452e55782129e0fd9f6556ffe9780cda1d2376eb3ea557f2527': 'ack-bonlife-pending', // before durable idempotency receipt
+  'ea5c40e16bb0d24e8c0ad52d673221a42e1e99374d375dbf4845817bf58ca9ac': 'ack-bonlife-pending', // before receipt TTL preservation fix
+  '3dcc307e51d87c49b3f0ab7d53577cda8b6bef8ceb91ac8a4b19805cc28e99b1': 'ack-bonlife-pending', // delete-only receipt first slice
+  '77b517e6dbdcc55ace0e2360df2b5f31b660dcd0657fdf17cb177bf0d8762dd7': 'ack-bonlife-pending', // before strict receipt ownership checks
+  '1aea878ca1cc766cfcd50553c0b6c88b34f4da654f1988dfdebad042c30d8f1b': 'ack-bonlife-pending', // before no-date add receipt support
+  '1dd8469b0ffab741b6f7cf8d0e7dfcd20760f2f19fd295292aa4036d14f98112': 'ack-bonlife-pending', // before null and undefined missing-slot handling
+  '7e7c890135f91c2ae404f70029ae6f856d9d37c61f8e52b9335027185d61ee9c': 'ack-bonlife-pending', // ACK_BONLIFE_PENDING
 } as const;
 export type StorageOperation = typeof STORAGE_SCRIPT_IDS[keyof typeof STORAGE_SCRIPT_IDS];
 export function storageOperation(script: string): StorageOperation {

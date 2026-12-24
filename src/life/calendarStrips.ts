@@ -1,26 +1,11 @@
-import { SKIN_STATES } from '../utils/lifeSkin';
-import { SYMPTOM_AREAS, SYMPTOM_STATES, symptomObservations } from '../utils/lifeSymptoms';
-import type { LifeEntry, LifeKind, TrainingRecord } from '../utils/bonLife';
+import type { CalendarStripItem } from '../utils/lifeCalendarStrips.js';
+export { lifeCalendarStripItems } from '../utils/lifeCalendarStrips.js';
+export type { CalendarStripItem };
 
-export interface CalendarStripItem { key: string; label: string; resolved?: boolean }
 export interface CalendarStripSegment extends CalendarStripItem {
   lane: number;
   starts: boolean;
   ends: boolean;
-}
-
-export function lifeCalendarStripItems(kind: LifeKind, entry?: LifeEntry, training?: TrainingRecord, trainingNames = new Map<string, string>()): CalendarStripItem[] {
-  if (kind === 'skin') return [
-    ...(entry?.skin?.status ? [{ key: `skin:${entry.skin.status}`, label: SKIN_STATES[entry.skin.status],
-      ...(entry.skin.status === 'acne' && entry.skin.acneProgress === 'resolved' ? { resolved: true, label: '痤疮 · 消失' } : {}) }] : []),
-    ...(entry?.skin?.acneMarks ? [{ key: 'skin:acneMarks', label: '痘印' }] : []),
-  ];
-  if (kind === 'eyes' || kind === 'discomfort') return Object.entries(symptomObservations(kind, entry?.[kind])).map(([key, item]) => ({
-    key, label: `${kind === 'discomfort' ? `${SYMPTOM_AREAS[item.area]} · ` : ''}${item.name} · ${SYMPTOM_STATES[item.status]}`,
-    ...(item.status === 'resolved' ? { resolved: true } : {}),
-  }));
-  if (kind === 'training') return (training?.projects ?? []).map((key) => ({ key: `training:${key}`, label: trainingNames.get(key) ?? key }));
-  return [];
 }
 
 /**
@@ -51,12 +36,12 @@ export function calendarStripSegments(cells: (string | null)[], itemsByDate: Map
         if (group && group.at(-1)! + 1 === day) group.push(day);
         else groups.push([day]);
       }
-      return groups.map((group) => ({ item, days: group, start: group[0], end: group.at(-1)! }));
+      return groups.map(group => ({ item, days: group, start: group[0], end: group.at(-1)! }));
     }).sort((a, b) => a.start - b.start || a.item.key.localeCompare(b.item.key));
 
     const laneEnds: number[] = [];
     for (const run of runs) {
-      let lane = laneEnds.findIndex((end) => end < run.start);
+      let lane = laneEnds.findIndex(end => end < run.start);
       if (lane < 0) lane = laneEnds.length;
       laneEnds[lane] = run.end;
       run.days.forEach((day, index) => {

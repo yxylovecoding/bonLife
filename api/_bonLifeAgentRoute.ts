@@ -1,10 +1,9 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authenticateBonfitAgent } from './_bonfitAgentAuth.js';
 import {
-  bonlifeBindConfirm, bonlifeBindPreview, bonlifeCancel, bonlifeCommit, bonlifeError, bonlifePreviewAction,
+  bonlifeAckResult, bonlifeBindConfirm, bonlifeBindPreview, bonlifeCancel, bonlifeCommit, bonlifeError, bonlifePreviewAction,
   bonlifeQuery, bonlifeResult, bonlifeStatus, toolSubject,
 } from './_bonLifeAgent.js';
-import { proofShapeIsValid } from './_personalConfirmation.js';
 
 function jsonBody(req: VercelRequest): Record<string, unknown> | null {
   if (!req.headers['content-type']?.toLowerCase().startsWith('application/json')) return null;
@@ -56,13 +55,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         // 微信只传 {id}。是否为首次全站码绑定由服务端预览决定，不能由请求指定。
         result = await bonlifeBindConfirm(caller, appuin, params);
         break;
-      case 'commit': {
-        if (!proofShapeIsValid(params.confirmation)) {
-          return res.status(403).json({ ok: false, error: { code: 'PERSONAL_CONFIRMATION' } });
-        }
+      case 'commit':
+        // 微信内确认（bon 决定·队长 10:58·和 BonFit/TEA-14564 同一机制）：Orche 新增待办、
+        // 确认重排的确认链＝微信已验签小工具主体（上方 AUTH 门禁，服务身份/PA 在此已被拒）
+        // ＋服务端预览归属/状态/期限门禁＋原子 claim（只消费一次）。裸 id 无有效 pending
+        // 预览由业务函数返 404；D.1 独立证明门禁不再适用于这些类别（五模块仍 FORBIDDEN、
+        // 一木流水仍只读）。绑定接口与绑定校验不在本次改动范围。
         result = await bonlifeCommit(subject, params);
         break;
-      }
       case 'query':
         result = await bonlifeQuery(subject, params);
         break;
@@ -74,6 +74,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         break;
       case 'result':
         result = await bonlifeResult(subject, params);
+        break;
+      case 'ackResult':
+        result = await bonlifeAckResult(subject, params);
         break;
       default:
         return res.status(400).json({ ok: false, error: { code: 'INVALID' } });

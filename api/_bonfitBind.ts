@@ -159,14 +159,48 @@ if mode == 'claim' then
   local b = cjson.decode(braw)
   if b.status ~= 'active' or b.bindingId ~= ARGV[4] or tonumber(b.authVersion or 1) ~= tonumber(ARGV[5]) then return {4, raw} end
   if rec.bindingId ~= ARGV[4] then return {4, raw} end
+  -- 整版复审返修：五模块预览在 claim 内按当前绑定复核读/写权（与 libSQL 端口一致）。
+  -- 预览后仅撤写权（版本不变）时上方校验仍通过；此处缺权返回 4、保持 pending、零业务写。
+  if rec.module == 'fit' or rec.module == 'well' or rec.module == 'bills'
+      or rec.module == 'clothes' or rec.module == 'log' or rec.module == 'done' then
+    local hasRead, hasWrite = false, false
+    for _, m in ipairs(b.modules or {}) do if m == rec.module then hasRead = true end end
+    for _, m in ipairs(b.writeModules or {}) do if m == rec.module then hasWrite = true end end
+    if not hasRead or not hasWrite then return {4, raw} end
+  end
   rec.status = 'committing'
   rec.updatedAt = ARGV[3]
+  if #KEYS >= 3 and (rec.module == 'done'
+      or rec.module == 'well' and rec.action == 'add' and rec.changes.resource == 'eyes') then
+    if type(rec.retainUntil) ~= 'number' or rec.retainUntil <= tonumber(ARGV[2]) then return {5, raw} end
+    local index = { previewId = rec.previewId, module = rec.module, action = rec.action, retainUntil = rec.retainUntil }
+    redis.call('HSET', KEYS[3], rec.previewId, cjson.encode(index))
+    local old = redis.call('PTTL', KEYS[3])
+    if old < 0 or rec.retainUntil - tonumber(ARGV[2]) > old then
+      redis.call('PEXPIRE', KEYS[3], rec.retainUntil - tonumber(ARGV[2]))
+    end
+  end
   return {1, save(rec)}
 elseif mode == 'finish' then
   if rec.status ~= 'committing' then return {2, raw} end
   rec.status = ARGV[6]
   rec.updatedAt = ARGV[3]
-  if ARGV[7] ~= '' then rec.result = cjson.decode(ARGV[7]) end
+  if ARGV[7] ~= '' then
+    rec.result = cjson.decode(ARGV[7])
+    if rec.module == 'done' and ARGV[6] == 'done' then
+      rec.changes = rec.changes or {}
+      rec.changes.receiptProof = rec.result
+    end
+  end
+  if #KEYS >= 3 and ARGV[6] ~= 'uncertain' and (rec.module == 'done'
+      or rec.module == 'well' and rec.action == 'add' and rec.changes.resource == 'eyes') then
+    local index = { previewId = rec.previewId, module = rec.module, action = rec.action, retainUntil = rec.retainUntil }
+    redis.call('HSET', KEYS[3], rec.previewId, cjson.encode(index))
+    local old = redis.call('PTTL', KEYS[3])
+    if old < 0 or rec.retainUntil - tonumber(ARGV[2]) > old then
+      redis.call('PEXPIRE', KEYS[3], rec.retainUntil - tonumber(ARGV[2]))
+    end
+  end
   return {1, save(rec)}
 elseif mode == 'cancel' then
   if rec.status == 'cancelled' then return {1, raw} end
@@ -176,6 +210,113 @@ elseif mode == 'cancel' then
   return {1, save(rec)}
 end
 return {-1, ''}
+`.trim();
+
+// 待查标记原子清号（军师复审退回 1）：核对归属与删除在同一事务内完成，查/清旧单不会
+// 误删随后挂上的新单待查号。仅当标记 previewId 与 ARGV[1] 一致才删除，返回 1/0。
+export const CLEAR_PENDING_OP = `
+local raw = redis.call('GET', KEYS[1])
+if not raw or raw == '' then return 0 end
+local rec = cjson.decode(raw)
+if rec.previewId ~= ARGV[1] then return 0 end
+redis.call('DEL', KEYS[1])
+return 1
+`.trim();
+
+// R1＋E1 逐笔索引：每个操作号独立占一个 hash field。登记与授权核对同事务；
+// 收讫只删除本次操作号，不能清掉同时恢复的其他待办／眼睛记录。索引只引用原预览。
+export const REGISTER_BONLIFE_PENDING = `
+local braw = redis.call('GET', KEYS[2])
+if not braw or braw == '' then return 0 end
+local b = cjson.decode(braw)
+local praw = redis.call('GET', KEYS[3])
+if not praw or praw == '' then return 0 end
+local p = cjson.decode(praw)
+if b.status ~= 'active' or b.bindingId ~= ARGV[1] or b.bonAccountId ~= ARGV[2]
+    or tonumber(b.authVersion or 1) ~= tonumber(ARGV[3]) then return 0 end
+if p.previewId ~= ARGV[4] or p.bindingId ~= ARGV[1] or p.bonAccountId ~= ARGV[2]
+    or tonumber(p.authVersion or 1) ~= tonumber(ARGV[3]) then return 0 end
+if p.module ~= ARGV[5] or p.action ~= ARGV[6] then return 0 end
+local hasRead, hasWrite = false, false
+for _, m in ipairs(b.modules or {}) do if m == p.module then hasRead = true end end
+for _, m in ipairs(b.writeModules or {}) do if m == p.module then hasWrite = true end end
+if not hasRead or not hasWrite then return 0 end
+if p.retainUntil ~= ARGV[7] or tonumber(p.retainUntil) <= tonumber(ARGV[8]) then return 0 end
+local index = { previewId = ARGV[4], module = ARGV[5], action = ARGV[6], retainUntil = ARGV[7] }
+redis.call('HSET', KEYS[1], ARGV[4], cjson.encode(index))
+local old = redis.call('PTTL', KEYS[1])
+if old < 0 or tonumber(ARGV[7]) - tonumber(ARGV[8]) > old then
+  redis.call('PEXPIRE', KEYS[1], tonumber(ARGV[7]) - tonumber(ARGV[8]))
+end
+return 1
+`.trim();
+
+export const ACK_BONLIFE_PENDING = `
+local braw = redis.call('GET', KEYS[2])
+if not braw or braw == '' then return 0 end
+local b = cjson.decode(braw)
+local praw = redis.call('GET', KEYS[3])
+if not praw or praw == '' then return 0 end
+local p = cjson.decode(praw)
+if b.status ~= 'active' or b.bindingId ~= ARGV[1] or b.bonAccountId ~= ARGV[2]
+    or tonumber(b.authVersion or 1) ~= tonumber(ARGV[3]) then return 0 end
+if p.previewId ~= ARGV[4] or p.bindingId ~= ARGV[1] or p.bonAccountId ~= ARGV[2]
+    or tonumber(p.authVersion or 1) ~= tonumber(ARGV[3]) then return 0 end
+local hasRead = false
+for _, m in ipairs(b.modules or {}) do if m == p.module then hasRead = true end end
+if not hasRead then return 0 end
+local raw = redis.call('HGET', KEYS[1], ARGV[4])
+if not raw or raw == '' then return 0 end
+local index = cjson.decode(raw)
+if index.module ~= p.module or index.action ~= p.action
+    or tonumber(index.retainUntil or 0) <= tonumber(ARGV[5]) then return 0 end
+if p.status == 'done' then
+  local result = p.result or {}
+  if p.module == 'well' then
+    if p.action ~= 'add' or not p.changes or p.changes.resource ~= 'eyes' or result.readbackVerified ~= true then return 0 end
+  elseif p.module == 'done' then
+    if p.action == 'delete' and result.deleted ~= true then return 0 end
+    if p.action ~= 'delete' and p.action ~= 'update' and p.action ~= 'add' then return 0 end
+    if p.action ~= 'delete' then
+      local expected = p.changes.receiptProof
+      if not expected then return 0 end
+      if result.deleted == true or expected.deleted == true then return 0 end
+      if result.taskId ~= expected.taskId or result.projectId ~= expected.projectId
+          or result.projectName ~= expected.projectName or result.title ~= expected.title or result.date ~= expected.date then return 0 end
+      if p.action == 'update' and (result.taskId ~= p.changes.taskId or result.title ~= p.changes.title) then return 0 end
+      if p.action == 'add' and (result.title ~= p.changes.title or result.date ~= p.changes.date
+          or result.projectId ~= p.target.projectId or result.projectName ~= p.target.projectName) then return 0 end
+      if p.action == 'add' then
+        if p.changes.date == nil then
+          if result.startDate ~= nil or result.dueDate ~= nil then return 0 end
+        else
+          if type(result.startDate) ~= 'string' or type(result.dueDate) ~= 'string' then return 0 end
+        end
+        if type(result.timeZone) ~= 'string' or type(result.isAllDay) ~= 'boolean' then return 0 end
+      end
+      if p.action == 'update' then
+        local target = p.changes.expectedUpdate
+        if not target or result.timeZone ~= expected.timeZone or result.isAllDay ~= expected.isAllDay then return 0 end
+        if result.timeZone ~= target.timeZone or result.isAllDay ~= target.isAllDay then return 0 end
+        if target.startMs == nil and result.startMs ~= nil then return 0 end
+        if target.dueMs == nil and result.dueMs ~= nil then return 0 end
+        if target.startMs ~= nil and (type(result.startDate) ~= 'string' or result.startDate ~= expected.startDate or result.startMs ~= expected.startMs or expected.startMs ~= target.startMs) then return 0 end
+        if target.dueMs ~= nil and (type(result.dueDate) ~= 'string' or result.dueDate ~= expected.dueDate or result.dueMs ~= expected.dueMs or expected.dueMs ~= target.dueMs) then return 0 end
+      end
+    end
+  else
+    return 0
+  end
+end
+if p.status ~= 'done' and p.status ~= 'uncertain' and p.status ~= 'committing' then return 0 end
+redis.call('HDEL', KEYS[1], ARGV[4])
+if #KEYS >= 4 then
+  local oldTtl = redis.call('PTTL', KEYS[4])
+  if oldTtl < 0 then
+    redis.call('SET', KEYS[4], ARGV[6], 'PX', tonumber(p.retainUntil) - tonumber(ARGV[5]))
+  end
+end
+return 1
 `.trim();
 
 export function isBonAccountId(value: unknown): value is string {

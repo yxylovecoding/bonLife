@@ -20,11 +20,12 @@ const ACCOUNT_ID = 'a1'.repeat(16);
 const BINDING_ID = '11111111-2222-4333-8444-555555555555';
 const OLD_PREVIEW_ID = '44444444-5555-4666-7777-888888888888';
 
-// 关闭面：五模块 17 类记录中除 bills·transaction（只读接回）外的 16 类。
+// 关闭面：五模块 17 类记录中除 bills·transaction（只读接回）与 well·mood（按 TEA-14557 fd932284
+// 接入网页原数据，见 _bonLifeAgent 心情分支）外的 15 类。
 const CLOSED_TYPES: Array<[string, string]> = [
   ['log', 'record'],
   ['fit', 'project'], ['fit', 'record'], ['fit', 'plan'],
-  ['well', 'body'], ['well', 'mood'], ['well', 'symptom'], ['well', 'care'], ['well', 'cycle'],
+  ['well', 'body'], ['well', 'symptom'], ['well', 'care'], ['well', 'cycle'],
   ['bills', 'budget'], ['bills', 'balance'], ['bills', 'asset'], ['bills', 'wish'], ['bills', 'trip'],
   ['clothes', 'item'], ['clothes', 'outfit'],
 ];
@@ -180,5 +181,349 @@ describe('BonLife 五模块独立记录表服务端关闭（正式候选）', ()
       oldPreview: { commit: 'FORBIDDEN', cancel: 'FORBIDDEN', result: 'FORBIDDEN',
         businessWrites: counts.business, previewStateWrites: counts.previewState, statusStill: 'pending' },
     }));
+  });
+
+  // 心情（well·mood）按 TEA-14557 fd932284 接入网页原数据：查询不再关闭；增改清空经 SAVE_WELL
+  // 写 bonlife:entries:v1:${年} 哈希 mood:日期 字段（写一次回执＋逐版本核对），回读核实 text 与版本。
+  // 仅本地内存合成库，无真实外部写入。
+  it('心情接入网页原数据：查询非关闭、增改清空经 SAVE_WELL 只写一次、回读核实', async () => {
+    const subject = await seedBinding();
+    const { bonlifeQuery, bonlifePreviewAction, bonlifeCommit, bonlifeResult, bonlifeCancel } = await import('./_bonLifeAgent.js');
+    const { runAccountRequest, authorizeAccountScope } = await import('./_accountScope.js');
+    const { kv: accountKv } = await import('./_accountKv.js');
+    const { entriesKey } = await import('./_bonLife.js');
+    const date = '2027-01-04';
+    const year = Number(date.slice(0, 4));
+    const readMood = () => runAccountRequest(() => {
+      authorizeAccountScope(ACCOUNT_ID);
+      return accountKv.hget<{ text: string; revision: string }>(entriesKey(year), `mood:${date}`);
+    });
+    // 业务写入计数：心情写入只经 SAVE_WELL（accountKv.eval → rawKv.eval，首键为账号前缀后的
+    // bonlife:entries:v1:${年}）；claim/finish/clear 等 eval 首键非此，不计入。预览仅写预览记录。
+    const counts = { wellEval: 0 };
+    const { kv: storageKv } = await import('./_storage.js');
+    const originalEval = (storageKv as Record<string, (...args: unknown[]) => unknown>).eval;
+    (storageKv as Record<string, unknown>).eval = (...args: unknown[]) => {
+      const firstKey = Array.isArray(args[1]) ? String(args[1][0] ?? '') : '';
+      if (firstKey.includes('bonlife:entries')) counts.wellEval += 1;
+      return originalEval(...args);
+    };
+    try {
+      // 查询：未关闭，空账号该日 0 条（completeness complete）。
+      const q0 = await bonlifeQuery(subject, { module: 'well', resource: 'mood', date, timezone: 'Asia/Shanghai' });
+      expect(q0.status).toBe(200);
+      expect((q0.body as { data: { completeness: string; records: unknown[] } }).data).toMatchObject({
+        completeness: 'complete', records: [],
+      });
+      expect(await readMood()).toBeNull();
+
+      // 新增：预览零业务写入 → 确认只写一次 → 查询 1 条。
+      const addPreview = await bonlifePreviewAction(subject, WX_UIN, APPUIN, {
+        module: 'well', resource: 'mood', action: 'add', date, timezone: 'Asia/Shanghai',
+        change: { date, text: '平静' },
+      });
+      expect(addPreview.status).toBe(200);
+      const addId = (addPreview.body as { data: { id: string } }).data.id;
+      expect(counts.wellEval).toBe(0); // 预览零业务写入。
+      const addCommit = await bonlifeCommit(subject, { id: addId });
+      expect(addCommit.body).toMatchObject({ ok: true, data: { state: 'completed' } });
+      expect(counts.wellEval).toBe(1); // 确认经 SAVE_WELL 写一次。
+      const stored1 = await readMood();
+      expect(stored1).toMatchObject({ text: '平静' });
+      expect(stored1!.revision).toBeTruthy();
+      const q1 = await bonlifeQuery(subject, { module: 'well', resource: 'mood', date, timezone: 'Asia/Shanghai' });
+      expect((q1.body as { data: { records: Array<{ id: string; date: string; text: string }> } }).data.records)
+        .toEqual([{ id: date, date, text: '平静' }]);
+      // 重复确认：原子 claim 后非 pending，不再执行 SAVE_WELL（只写一次）。
+      const evalsBefore = counts.wellEval;
+      const addRepeat = await bonlifeCommit(subject, { id: addId });
+      expect(addRepeat.body).toMatchObject({ ok: true });
+      expect(counts.wellEval).toBe(evalsBefore);
+      // 回读核实：text 与版本一致。
+      const addResult = await bonlifeResult(subject, { id: addId });
+      expect((addResult.body as { data: { result?: { readbackVerified?: boolean } } }).data.result)
+        .toMatchObject({ readbackVerified: true });
+
+      // 修改：预览取版本基线 → 确认写新值 → 查询更新。
+      const updPreview = await bonlifePreviewAction(subject, WX_UIN, APPUIN, {
+        module: 'well', resource: 'mood', action: 'update', target: date, date, timezone: 'Asia/Shanghai',
+        change: { date, text: '愉悦' },
+      });
+      expect(updPreview.status).toBe(200);
+      const updId = (updPreview.body as { data: { id: string } }).data.id;
+      expect((updPreview.body as { data: { before: { text: string } | null } }).data.before).toMatchObject({ text: '平静' });
+      const updCommit = await bonlifeCommit(subject, { id: updId });
+      expect(updCommit.body).toMatchObject({ ok: true, data: { state: 'completed' } });
+      expect(await readMood()).toMatchObject({ text: '愉悦' });
+
+      // 清空（delete）：经 SAVE_WELL 置空 text、保留字段与新版本；昨日/他日不受影响。
+      const delPreview = await bonlifePreviewAction(subject, WX_UIN, APPUIN, {
+        module: 'well', resource: 'mood', action: 'delete', target: date, date, timezone: 'Asia/Shanghai',
+        change: { date },
+      });
+      expect(delPreview.status).toBe(200);
+      const delId = (delPreview.body as { data: { id: string } }).data.id;
+      const delCommit = await bonlifeCommit(subject, { id: delId });
+      expect(delCommit.body).toMatchObject({ ok: true, data: { state: 'completed' } });
+      const storedDel = await readMood();
+      expect(storedDel).toMatchObject({ text: '' });
+      expect(storedDel!.revision).toBeTruthy();
+
+      // 取消：预览后取消，零业务写入、字段不变。
+      const cancelPreview = await bonlifePreviewAction(subject, WX_UIN, APPUIN, {
+        module: 'well', resource: 'mood', action: 'add', date: '2027-01-05', timezone: 'Asia/Shanghai',
+        change: { date: '2027-01-05', text: '取消测试' },
+      });
+      expect(cancelPreview.status).toBe(200);
+      const cancelId = (cancelPreview.body as { data: { id: string } }).data.id;
+      const evalsBeforeCancel = counts.wellEval;
+      const cancelled = await bonlifeCancel(subject, { id: cancelId });
+      expect(cancelled.body).toMatchObject({ ok: true, data: { state: 'cancelled' } });
+      expect(counts.wellEval).toBe(evalsBeforeCancel); // 取消零业务写入。
+      expect(await runAccountRequest(() => {
+        authorizeAccountScope(ACCOUNT_ID);
+        return accountKv.hget(entriesKey(2027), 'mood:2027-01-05');
+      })).toBeNull();
+    } finally {
+      (storageKv as Record<string, unknown>).eval = originalEval;
+    }
+    // eslint-disable-next-line no-console
+    console.info('BONLIFE_MOOD_PACKET ' + JSON.stringify({ wellEval: counts.wellEval }));
+  });
+
+  // 心情跨端 R1：清空再新增沿用空值当前版本（不再 REVISION_CONFLICT）、已有非空拒绝新增（保护原内容）、
+  // 清空对外核实成功返回 record/readback=null、写后丢回包原号只读恢复不补写。仅本地内存合成库。
+  it('心情 R1：清空再新增、非空保护、清空回执置空、丢回包原号只读恢复', async () => {
+    const subject = await seedBinding();
+    const { bonlifeQuery, bonlifePreviewAction, bonlifeCommit, bonlifeResult } = await import('./_bonLifeAgent.js');
+    const { runAccountRequest, authorizeAccountScope } = await import('./_accountScope.js');
+    const { kv: accountKv } = await import('./_accountKv.js');
+    const { kv: storageKv } = await import('./_storage.js');
+    const { entriesKey } = await import('./_bonLife.js');
+    const { bonlifePreviewKey } = await import('./_bonfitBind.js');
+    const counts = { wellEval: 0 };
+    const originalEval = (storageKv as Record<string, (...args: unknown[]) => unknown>).eval;
+    (storageKv as Record<string, unknown>).eval = (...args: unknown[]) => {
+      const firstKey = Array.isArray(args[1]) ? String(args[1][0] ?? '') : '';
+      if (firstKey.includes('bonlife:entries')) counts.wellEval += 1;
+      return originalEval(...args);
+    };
+    const previewId = (res: { body: unknown }) => (res.body as { data: { id: string } }).data.id;
+    try {
+      // 先新增再清空（delete）：清空对外核实成功返回 record/readback=null。
+      const add = await bonlifePreviewAction(subject, WX_UIN, APPUIN, {
+        module: 'well', resource: 'mood', action: 'add', date: '2027-01-04', timezone: 'Asia/Shanghai',
+        change: { date: '2027-01-04', text: '初始' },
+      });
+      expect(add.status).toBe(200);
+      // R1·两路回执（commit 路）：回显外层操作号与内层 recordId/record/readbackVerified。
+      const addCommit = await bonlifeCommit(subject, { id: previewId(add) });
+      expect((addCommit.body as { data: { id?: string; state: string; result?: { recordId?: string; record?: { text: string } | null; readbackVerified?: boolean } } }).data)
+        .toMatchObject({ id: previewId(add), state: 'completed',
+          result: { recordId: '2027-01-04', record: { text: '初始' }, readbackVerified: true } });
+      const del = await bonlifePreviewAction(subject, WX_UIN, APPUIN, {
+        module: 'well', resource: 'mood', action: 'delete', target: '2027-01-04', date: '2027-01-04',
+        timezone: 'Asia/Shanghai', change: { date: '2027-01-04' },
+      });
+      expect(del.status).toBe(200);
+      const delCommit = await bonlifeCommit(subject, { id: previewId(del) });
+      expect((delCommit.body as { data: { result?: { record?: unknown; readback?: unknown; readbackVerified?: boolean } } }).data.result)
+        .toMatchObject({ record: null, readback: null, readbackVerified: true });
+      // 清空再新增：同日再新增须沿用空值当前版本，成功（不再 REVISION_CONFLICT）。
+      const readd = await bonlifePreviewAction(subject, WX_UIN, APPUIN, {
+        module: 'well', resource: 'mood', action: 'add', date: '2027-01-04', timezone: 'Asia/Shanghai',
+        change: { date: '2027-01-04', text: '再新增' },
+      });
+      expect(readd.status).toBe(200);
+      expect((await bonlifeCommit(subject, { id: previewId(readd) })).body)
+        .toMatchObject({ ok: true, data: { state: 'completed' } });
+      const q = await bonlifeQuery(subject, { module: 'well', resource: 'mood', date: '2027-01-04', timezone: 'Asia/Shanghai' });
+      expect((q.body as { data: { records: Array<{ id: string; date: string; text: string }> } }).data.records)
+        .toEqual([{ id: '2027-01-04', date: '2027-01-04', text: '再新增' }]);
+      // 已有非空心情时拒绝新增（保护原内容，应改用修改或先清空）。
+      const dup = await bonlifePreviewAction(subject, WX_UIN, APPUIN, {
+        module: 'well', resource: 'mood', action: 'add', date: '2027-01-04', timezone: 'Asia/Shanghai',
+        change: { date: '2027-01-04', text: '覆盖' },
+      });
+      expect(dup.status).toBe(400);
+      // 丢回包恢复：新增 2027-01-06 后模拟 SAVE_WELL 已落库但响应丢失（预览置 uncertain、挂待查号）。
+      const lost = await bonlifePreviewAction(subject, WX_UIN, APPUIN, {
+        module: 'well', resource: 'mood', action: 'add', date: '2027-01-06', timezone: 'Asia/Shanghai',
+        change: { date: '2027-01-06', text: '丢包' },
+      });
+      const lostId = previewId(lost);
+      const lostRec = await storageKv.get<Record<string, unknown>>(bonlifePreviewKey(lostId));
+      const lostMutation = (lostRec!.changes as { mutationId: string }).mutationId;
+      await runAccountRequest(() => {
+        authorizeAccountScope(ACCOUNT_ID);
+        return accountKv.hset(entriesKey(2027), { 'mood:2027-01-06': JSON.stringify({ text: '丢包', revision: lostMutation }) });
+      });
+      lostRec!.status = 'uncertain';
+      lostRec!.result = { code: 'PENDING_VERIFY', mutationId: lostMutation };
+      await storageKv.set(bonlifePreviewKey(lostId), lostRec);
+      const evalsBefore = counts.wellEval;
+      const recovered = await bonlifeResult(subject, { id: lostId });
+      expect((recovered.body as { data: { state: string; result?: { readbackVerified?: boolean; record?: { text: string } | null } } }).data)
+        .toMatchObject({ state: 'completed', result: { readbackVerified: true, record: { text: '丢包' } } });
+      expect(counts.wellEval).toBe(evalsBefore); // 恢复只读核对，不补写。
+      const recovered2 = await bonlifeResult(subject, { id: lostId });
+      expect((recovered2.body as { data: { state: string } }).data.state).toBe('completed');
+      expect(counts.wellEval).toBe(evalsBefore);
+    } finally {
+      (storageKv as Record<string, unknown>).eval = originalEval;
+    }
+    // eslint-disable-next-line no-console
+    console.info('BONLIFE_MOOD_R1_PACKET ' + JSON.stringify({ wellEval: counts.wellEval }));
+  });
+
+  // 眼睛新增（well·eyes，对齐前端 d888a3b0、队长 01a2a580 纠正）：经 SAVE_WELL 写网页原数据
+  // entries 哈希 eyes:日期 字段＋症状索引，保留其他分区与共享妆容；隔离双账号核本人确认一次、他号零写。
+  it('眼睛新增经 SAVE_WELL 写症状索引、保留其他分区与共享妆容、双账号隔离', async () => {
+    const subject = await seedBinding();
+    const { bonlifeQuery, bonlifePreviewAction, bonlifeCommit, bonlifeResult } = await import('./_bonLifeAgent.js');
+    const { runAccountRequest, authorizeAccountScope } = await import('./_accountScope.js');
+    const { kv: accountKv } = await import('./_accountKv.js');
+    const { entriesKey } = await import('./_bonLife.js');
+    const date = '2027-01-04';
+    const year = Number(date.slice(0, 4));
+    const readField = (field: string) => runAccountRequest(() => {
+      authorizeAccountScope(ACCOUNT_ID);
+      return accountKv.hget<{ text: string; revision: string }>(entriesKey(year), field);
+    });
+    // 预置：同日已有心情与共享妆容，核眼睛写入不触及它们。
+    await runAccountRequest(() => {
+      authorizeAccountScope(ACCOUNT_ID);
+      return accountKv.hset(entriesKey(year), {
+        [`mood:${date}`]: JSON.stringify({ text: '原有心情', revision: 'mood-rev-1' }),
+        [`makeup:${date}`]: JSON.stringify({ text: '', revision: 'makeup-rev-1', makeup: { face: true, eyes: false, revision: 'makeup-rev-1' } }),
+      });
+    });
+    const counts = { wellEval: 0 };
+    const { kv: storageKv } = await import('./_storage.js');
+    const originalEval = (storageKv as Record<string, (...args: unknown[]) => unknown>).eval;
+    (storageKv as Record<string, unknown>).eval = (...args: unknown[]) => {
+      const firstKey = Array.isArray(args[1]) ? String(args[1][0] ?? '') : '';
+      if (firstKey.includes('bonlife:entries')) counts.wellEval += 1;
+      return originalEval(...args);
+    };
+    try {
+      // 预览「今天眼睛有点干」：目标回「眼睛」、before=null、零业务写入。
+      const pv = await bonlifePreviewAction(subject, WX_UIN, APPUIN, {
+        module: 'well', resource: 'eyes', action: 'add', date, timezone: 'Asia/Shanghai',
+        change: { date, text: '今天眼睛有点干' },
+      });
+      expect(pv.status).toBe(200);
+      expect((pv.body as { data: { target: string; resource: string; module: string; before: unknown } }).data)
+        .toMatchObject({ target: '眼睛', resource: 'eyes', module: 'well', before: null });
+      expect(counts.wellEval).toBe(0);
+      // 确认：经 SAVE_WELL 写一次→entries 哈希 eyes 字段＋症状索引同步；心情与共享妆容保留。
+      const cm = await bonlifeCommit(subject, { id: (pv.body as { data: { id: string } }).data.id });
+      expect((cm.body as { data: { state: string; result?: { record?: { text: string } | null; readbackVerified?: boolean } } }).data)
+        .toMatchObject({ state: 'completed', result: { record: { text: '今天眼睛有点干' }, readbackVerified: true } });
+      expect(counts.wellEval).toBe(1);
+      const eyesField = await readField(`eyes:${date}`);
+      expect(eyesField).toMatchObject({ text: '今天眼睛有点干' });
+      // 症状索引同步（eyes 写入 LIFE_SYMPTOM_ENTRIES_KEY）。
+      const symptomIndexed = await runAccountRequest(() => {
+        authorizeAccountScope(ACCOUNT_ID);
+        return accountKv.hget<{ text: string }>('bonlife:symptom-entries:v1', `eyes:${date}`);
+      });
+      expect(symptomIndexed).toMatchObject({ text: '今天眼睛有点干' });
+      // 其他分区与共享妆容保留（未被眼睛写入触及）。
+      expect(await readField(`mood:${date}`)).toMatchObject({ text: '原有心情', revision: 'mood-rev-1' });
+      expect(await readField(`makeup:${date}`)).toMatchObject({ revision: 'makeup-rev-1' });
+      // 查询：该日眼睛 1 条。
+      const q = await bonlifeQuery(subject, { module: 'well', resource: 'eyes', date, timezone: 'Asia/Shanghai' });
+      expect((q.body as { data: { records: Array<{ id: string; text: string }> } }).data.records)
+        .toEqual([{ id: date, date, text: '今天眼睛有点干' }]);
+      // 回读核实。
+      const rs = await bonlifeResult(subject, { id: (pv.body as { data: { id: string } }).data.id });
+      expect((rs.body as { data: { result?: { readbackVerified?: boolean } } }).data.result).toMatchObject({ readbackVerified: true });
+      // 隔离双账号：他号（ACCOUNT_ID 之外）查不到本号眼睛（账号隔离 KV）。
+      const otherId = 'b2'.repeat(16);
+      const otherSeen = await runAccountRequest(() => {
+        authorizeAccountScope(otherId);
+        return accountKv.hget(entriesKey(year), `eyes:${date}`);
+      });
+      expect(otherSeen).toBeNull();
+    } finally {
+      (storageKv as Record<string, unknown>).eval = originalEval;
+    }
+    // eslint-disable-next-line no-console
+    console.info('BONLIFE_EYES_PACKET ' + JSON.stringify({ wellEval: counts.wellEval }));
+  });
+
+  // 眼睛 R1（军师 d27b698→294ffd8 首审修正）：①commit/result/同日冲突回包统一回显已核实的原号、模块、动作；
+  // ②SAVE_WELL 已落库但丢回包——原号 result 只读原日眼睛一次、核实为真、清号、累计写 1，绝不补写。
+  it('眼睛 R1：原号回显与冲突回包带号、丢回包原号只读恢复不补写', async () => {
+    const subject = await seedBinding();
+    const { bonlifePreviewAction, bonlifeCommit, bonlifeResult } = await import('./_bonLifeAgent.js');
+    const { runAccountRequest, authorizeAccountScope } = await import('./_accountScope.js');
+    const { kv: accountKv } = await import('./_accountKv.js');
+    const { kv: storageKv } = await import('./_storage.js');
+    const { entriesKey } = await import('./_bonLife.js');
+    const { bonlifePreviewKey } = await import('./_bonfitBind.js');
+    const counts = { wellEval: 0 };
+    const originalEval = (storageKv as Record<string, (...args: unknown[]) => unknown>).eval;
+    (storageKv as Record<string, unknown>).eval = (...args: unknown[]) => {
+      const firstKey = Array.isArray(args[1]) ? String(args[1][0] ?? '') : '';
+      if (firstKey.includes('bonlife:entries')) counts.wellEval += 1;
+      return originalEval(...args);
+    };
+    const pid = (res: { body: unknown }) => (res.body as { data: { id: string } }).data.id;
+    try {
+      // ① commit 与 result 回显外层原号；result 内层 recordId/resource/readbackVerified。
+      const pv = await bonlifePreviewAction(subject, WX_UIN, APPUIN, {
+        module: 'well', resource: 'eyes', action: 'add', date: '2027-01-04', timezone: 'Asia/Shanghai',
+        change: { date: '2027-01-04', text: '眼睛干' },
+      });
+      const id1 = pid(pv);
+      const cm = await bonlifeCommit(subject, { id: id1 });
+      expect((cm.body as { data: { id?: string; state: string } }).data).toMatchObject({ id: id1, state: 'completed' });
+      const rs = await bonlifeResult(subject, { id: id1 });
+      expect((rs.body as { data: { id?: string; state: string; result?: { recordId?: string; resource?: string; readbackVerified?: boolean } } }).data)
+        .toMatchObject({ id: id1, state: 'completed', result: { recordId: '2027-01-04', resource: 'eyes', readbackVerified: true } });
+      // ① 同日两份预览先后确认：后者拒写，冲突回包带原号/模块/动作（错号仍拒）。
+      const pvA = await bonlifePreviewAction(subject, WX_UIN, APPUIN, {
+        module: 'well', resource: 'eyes', action: 'add', date: '2027-01-05', timezone: 'Asia/Shanghai',
+        change: { date: '2027-01-05', text: '第一份' },
+      });
+      const pvB = await bonlifePreviewAction(subject, WX_UIN, APPUIN, {
+        module: 'well', resource: 'eyes', action: 'add', date: '2027-01-05', timezone: 'Asia/Shanghai',
+        change: { date: '2027-01-05', text: '第二份' },
+      });
+      await bonlifeCommit(subject, { id: pid(pvA) });
+      const conflict = await bonlifeCommit(subject, { id: pid(pvB) });
+      expect((conflict.body as { data: { id?: string; state: string; module?: string; action?: string; result?: { code?: string } } }).data)
+        .toMatchObject({ id: pid(pvB), state: 'conflict', module: 'well', action: 'add', result: { code: 'REVISION_CONFLICT' } });
+      // ② 丢回包恢复：模拟 SAVE_WELL 已落库但响应丢失（预览置 uncertain、挂待查号由 commit 真实路径完成），
+      // 原号 result 只读原日眼睛一次→completed、核实真、清号，累计写 1（恢复不再写）。
+      const lost = await bonlifePreviewAction(subject, WX_UIN, APPUIN, {
+        module: 'well', resource: 'eyes', action: 'add', date: '2027-01-06', timezone: 'Asia/Shanghai',
+        change: { date: '2027-01-06', text: '丢包眼' },
+      });
+      const lostId = pid(lost);
+      const lostRec = await storageKv.get<Record<string, unknown>>(bonlifePreviewKey(lostId));
+      const lostMutation = (lostRec!.changes as { mutationId: string }).mutationId;
+      await runAccountRequest(() => {
+        authorizeAccountScope(ACCOUNT_ID);
+        return accountKv.hset(entriesKey(2027), { 'eyes:2027-01-06': JSON.stringify({ text: '丢包眼', revision: lostMutation }) });
+      });
+      lostRec!.status = 'uncertain';
+      lostRec!.result = { code: 'PENDING_VERIFY', mutationId: lostMutation };
+      await storageKv.set(bonlifePreviewKey(lostId), lostRec);
+      const evalsBefore = counts.wellEval;
+      const recovered = await bonlifeResult(subject, { id: lostId });
+      expect((recovered.body as { data: { id?: string; state: string; result?: { readbackVerified?: boolean; record?: { text: string } | null } } }).data)
+        .toMatchObject({ id: lostId, state: 'completed', result: { readbackVerified: true, record: { text: '丢包眼' } } });
+      expect(counts.wellEval).toBe(evalsBefore); // 恢复只读核对，不补写。
+      const recovered2 = await bonlifeResult(subject, { id: lostId });
+      expect((recovered2.body as { data: { state: string } }).data.state).toBe('completed');
+      expect(counts.wellEval).toBe(evalsBefore);
+    } finally {
+      (storageKv as Record<string, unknown>).eval = originalEval;
+    }
+    // eslint-disable-next-line no-console
+    console.info('BONLIFE_EYES_R1_PACKET ' + JSON.stringify({ wellEval: counts.wellEval }));
   });
 });

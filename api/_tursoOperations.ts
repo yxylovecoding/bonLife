@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { verifiedTodoReceipt } from './_bonLifeReceiptProof.js';
 import type { StorageOperation } from './_storageScriptIds.js';
 import type { StorageTransaction } from './_tursoTransaction.js';
 import { WELL_KINDS, type WellDay, type WellEdit, type WellEntries } from '../src/utils/lifeWell.js';
@@ -21,6 +22,51 @@ export async function runStorageOperation(tx: StorageTransaction, operation: Sto
     case 'release-email': {
       const raw = await tx.get(key);
       return raw && json(raw).attempt === args[0] ? tx.remove(key) : 0;
+    }
+    case 'clear-pending-op': {
+      // 待查标记原子清号：核对归属与删除同一事务，仅 previewId 相符才删除（军师复审退回 1）。
+      const raw = await tx.get(key);
+      return raw && json(raw).previewId === args[0] ? tx.remove(key) : 0;
+    }
+    case 'register-bonlife-pending':
+    case 'ack-bonlife-pending': {
+      const bindingRaw = await tx.get(second);
+      const previewRaw = await tx.get(third);
+      if (!bindingRaw || !previewRaw) return 0;
+      const binding = json(bindingRaw), preview = json(previewRaw);
+      const [bindingId, accountId, authVersion, previewId] = args;
+      if (binding.status !== 'active' || binding.bindingId !== bindingId || binding.bonAccountId !== accountId
+        || Number(binding.authVersion || 1) !== Number(authVersion)
+        || preview.previewId !== previewId || preview.bindingId !== bindingId
+        || preview.bonAccountId !== accountId || Number(preview.authVersion || 1) !== Number(authVersion)) return 0;
+      const modules = Array.isArray(binding.modules) ? binding.modules : [];
+      if (!modules.includes(preview.module)) return 0;
+      if (operation === 'register-bonlife-pending') {
+        const writeModules = Array.isArray(binding.writeModules) ? binding.writeModules : [];
+        if (!writeModules.includes(preview.module) || preview.module !== args[4] || preview.action !== args[5]
+          || String(preview.retainUntil) !== args[6] || Number(preview.retainUntil) <= tx.now) return 0;
+        await tx.hset(key, { [previewId]: JSON.stringify({ previewId, module: preview.module, action: preview.action, retainUntil: preview.retainUntil }) });
+        const entry = await tx.key(key);
+        const expiry = Number(preview.retainUntil);
+        if (entry?.expiresAt === null || entry.expiresAt > expiry) await tx.expire(key, Math.floor((expiry - tx.now) / 1000));
+        return 1;
+      }
+      const raw = await tx.hget(key, previewId);
+      if (!raw) return 0;
+      const index = json(raw), result = preview.result || {};
+      if (index.module !== preview.module || index.action !== preview.action || Number(index.retainUntil) <= tx.now) return 0;
+      if (preview.status === 'done') {
+        const receiptVerified = preview.module === 'done' ? verifiedTodoReceipt(preview)
+          : preview.module === 'well' && preview.action === 'add' && preview.changes?.resource === 'eyes' && result.readbackVerified === true;
+        if (!receiptVerified) return 0;
+      }
+      if (!['done', 'uncertain', 'committing'].includes(preview.status)) return 0;
+      await tx.hdel(key, [previewId]);
+      if (fourth) {
+        const receipt = await tx.key(fourth);
+        if (!receipt) await tx.set(fourth, args[5], { px: Math.max(1, Number(preview.retainUntil) - tx.now) });
+      }
+      return 1;
     }
     case 'compare-set':
       if (await tx.get(key) !== args[0]) return 0;
@@ -340,15 +386,42 @@ export async function runStorageOperation(tx: StorageTransaction, operation: Sto
         if (binding.status !== 'active' || binding.bindingId !== args[3]
           || Number(binding.authVersion || 1) !== Number(args[4])) return [4, raw];
         if (rec.bindingId !== args[3]) return [4, raw];
+        // 整版复审返修：五模块预览在 claim 内按当前绑定复核读/写权（与 Lua UPDATE_BONLIFE_PREVIEW 一致）。
+        // 预览后仅撤写权（版本不变）时上方校验仍通过；此处缺权返回 4、保持 pending、零业务写。
+        if (rec.module === 'fit' || rec.module === 'well' || rec.module === 'bills'
+          || rec.module === 'clothes' || rec.module === 'log' || rec.module === 'done') {
+          const modules = Array.isArray(binding.modules) ? binding.modules : [];
+          const writeModules = Array.isArray(binding.writeModules) ? binding.writeModules : [];
+          if (!modules.includes(rec.module) || !writeModules.includes(rec.module)) return [4, raw];
+        }
         rec.status = 'committing';
         rec.updatedAt = args[2];
+        if (third && (rec.module === 'done'
+          || rec.module === 'well' && rec.action === 'add' && rec.changes?.resource === 'eyes')) {
+          if (typeof rec.retainUntil !== 'number' || rec.retainUntil <= Number(args[1])) return [5, raw];
+          await tx.hset(third, { [rec.previewId]: JSON.stringify({ previewId: rec.previewId, module: rec.module, action: rec.action, retainUntil: rec.retainUntil }) });
+          const indexKey = await tx.key(third);
+          if (indexKey?.expiresAt === null || indexKey.expiresAt > rec.retainUntil) await tx.expire(third, Math.floor((rec.retainUntil - tx.now) / 1000));
+        }
         return [1, await writeRecord(rec) ?? ''];
       }
       if (mode === 'finish') {
         if (rec.status !== 'committing') return [2, raw];
         rec.status = args[5];
         rec.updatedAt = args[2];
-        if (args[6]) rec.result = json(args[6]);
+        if (args[6]) {
+          rec.result = json(args[6]);
+          if (rec.module === 'done' && args[5] === 'done') {
+            rec.changes = rec.changes || {};
+            rec.changes.receiptProof = rec.result;
+          }
+        }
+        if (third && args[5] !== 'uncertain' && (rec.module === 'done'
+          || rec.module === 'well' && rec.action === 'add' && rec.changes?.resource === 'eyes')) {
+          await tx.hset(third, { [rec.previewId]: JSON.stringify({ previewId: rec.previewId, module: rec.module, action: rec.action, retainUntil: rec.retainUntil }) });
+          const indexKey = await tx.key(third);
+          if (indexKey?.expiresAt === null || indexKey.expiresAt > rec.retainUntil) await tx.expire(third, Math.floor((rec.retainUntil - tx.now) / 1000));
+        }
         return [1, await writeRecord(rec) ?? ''];
       }
       if (mode === 'cancel') {
