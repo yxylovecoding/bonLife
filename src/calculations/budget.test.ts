@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { budgetCalendarTags, budgetSwingsForWindow, normalizeBudgetSwings, rollBudgetMonths } from './budget';
+import { alignBudgetSwingDate, alignBudgetSwingsToWindow, budgetCalendarTags, budgetSwingDateBounds, budgetSwingsForWindow, normalizeBudgetSwings, rollBudgetMonths } from './budget';
 import type { BudgetSwing, DailyTag } from '../models/types';
 import { resolveAllIncomeForMonth } from '../utils/payroll';
 import { dailyLivingAmount } from '../utils/cityLiving';
@@ -107,5 +107,22 @@ describe('预算波动', () => {
     expect(budgetSwingsForWindow(swings, windows[0]).map((item) => item.id)).toEqual(['past', 'today']);
     expect(budgetSwingsForWindow(swings, { yearMonth: '2026-12', fromDate: '2026-12-02' }).map((item) => item.id)).toEqual(['today']);
     expect(rollBudgetMonths(adjusted).map((month) => month.balance)).toEqual([770, 1620.5, 2390.5]);
+  });
+
+  it('跨年时把落在预算月份的日期归入对应年月，收入计入后月', () => {
+    const today = new Date(2026, 11, 24);
+    expect(budgetSwingDateBounds(today)).toEqual({ min: '2026-12-01', max: '2027-02-28' });
+    expect(alignBudgetSwingDate('2026-02-24', today)).toBe('2027-02-24');
+    expect(alignBudgetSwingDate('2026-01-15', today)).toBe('2027-01-15');
+    expect(alignBudgetSwingDate('2026-12-30', today)).toBe('2026-12-30');
+    expect(alignBudgetSwingDate('2027-02-24', today)).toBe('2027-02-24');
+    expect(alignBudgetSwingDate('2026-03-01', today)).toBe('2026-03-01');
+    expect(alignBudgetSwingDate('2026-02-31', today)).toBe('2027-02-28');
+    const aligned = alignBudgetSwingsToWindow([
+      swing({ id: 'scholarship', date: '2026-02-24', direction: 'income', amount: 7000, note: '奖学金' }),
+    ], today);
+    expect(aligned[0].date).toBe('2027-02-24');
+    expect(budgetSwingsForWindow(aligned, { yearMonth: '2027-02' })).toEqual(aligned);
+    expect(budgetSwingsForWindow(aligned, { yearMonth: '2026-12' })).toEqual([]);
   });
 });

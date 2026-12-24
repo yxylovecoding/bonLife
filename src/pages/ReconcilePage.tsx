@@ -19,7 +19,7 @@ import { useBillDetailStore } from '../stores/billDetailStore';
 import { useExpenseScopeOverrideStore } from '../stores/expenseScopeOverrideStore';
 import { useTripStore } from '../stores/tripStore';
 import { usePrefsStore } from '../stores/prefsStore';
-import { budgetCalendarTags, budgetSwingsForWindow, calcBudget, normalizeBudgetSwings, rollBudgetMonths } from '../calculations/budget';
+import { alignBudgetSwingDate, alignBudgetSwingsToWindow, budgetCalendarTags, budgetSwingDateBounds, budgetSwingsForWindow, calcBudget, normalizeBudgetSwings, rollBudgetMonths } from '../calculations/budget';
 import { calculateLivingTransfer, calculateRaiseSavings, calculateEssentialTransfers, resolveRaiseSavingsSettings, resolveRecurringIncomeBaseline, TRANSFER_KEYS, type TransferKey } from '../calculations/reconcileTransfers';
 import { calcHistoryStats } from '../calculations/history';
 import { calcAllocationRatios, calcRebalance, calcAdditionalRebalance } from '../calculations/rebalance';
@@ -850,6 +850,13 @@ export default function ReconcilePage() {
   };
 
   const [allowRebalanceSell, setAllowRebalanceSell] = useState(false);
+  useEffect(() => {
+    const current = normalizeBudgetSwings(config.budgetSwings);
+    const aligned = alignBudgetSwingsToWindow(current, new Date());
+    if (aligned.some((swing, index) => swing.date !== current[index]?.date)) {
+      setConfig({ budgetSwings: aligned });
+    }
+  }, [config.budgetSwings, setConfig]);
 
   // 理财持仓本地编辑
   const [localHoldings, setLocalHoldings] = useState<Record<InvestKey, string>>(
@@ -1510,8 +1517,9 @@ export default function ReconcilePage() {
     }
     return [...grouped].map(([label, value]) => ({ icon: value.icon, label, amount: Math.round(value.amount), note: `${value.days}天`, isLivingExpense: true }));
   };
-  const budgetSwingEntries = normalizeBudgetSwings(config.budgetSwings);
+  const budgetSwingEntries = alignBudgetSwingsToWindow(normalizeBudgetSwings(config.budgetSwings), today);
   const todayKey = formatDateKey(today);
+  const swingDateBounds = budgetSwingDateBounds(today);
   const swingDetails = (window: BudgetKey) => {
     const yearMonth = window === 'monthly' ? curYM
       : window === 'beyond' ? `${nextYear}-${String(nextMonth + 1).padStart(2, '0')}`
@@ -2607,8 +2615,10 @@ export default function ReconcilePage() {
                   className="reconcile-swing-date"
                   type="date"
                   aria-label={`${swingLabel}日期`}
+                  min={swingDateBounds.min}
+                  max={swingDateBounds.max}
                   value={swing.date}
-                  onChange={(event) => patchBudgetSwing(swing.id, { date: event.target.value })}
+                  onChange={(event) => patchBudgetSwing(swing.id, { date: alignBudgetSwingDate(event.target.value, today) })}
                 />
                 <select
                   className="reconcile-swing-direction"

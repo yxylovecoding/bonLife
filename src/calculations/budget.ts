@@ -53,6 +53,37 @@ export function normalizeBudgetSwings(value: unknown): BudgetSwing[] {
   return swings;
 }
 
+export function budgetSwingWindowMonths(today: Date): [string, string, string] {
+  return [0, 1, 2].map((offset) => {
+    const date = new Date(today.getFullYear(), today.getMonth() + offset, 1);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+  }) as [string, string, string];
+}
+
+export function budgetSwingDateBounds(today: Date): { min: string; max: string } {
+  const [current, , following] = budgetSwingWindowMonths(today);
+  const lastDay = new Date(Number(following.slice(0, 4)), Number(following.slice(5, 7)), 0).getDate();
+  return { min: `${current}-01`, max: `${following}-${String(lastDay).padStart(2, '0')}` };
+}
+
+/** 月份落在本月、次月或后月时，改用该预算月的年份；日超出当月天数时收到月末。 */
+export function alignBudgetSwingDate(date: string, today: Date): string {
+  if (!BUDGET_SWING_DATE.test(date)) return date;
+  const month = date.slice(5, 7);
+  const yearMonth = budgetSwingWindowMonths(today).find((item) => item.slice(5, 7) === month);
+  if (!yearMonth) return date;
+  const lastDay = new Date(Number(yearMonth.slice(0, 4)), Number(yearMonth.slice(5, 7)), 0).getDate();
+  const day = Math.min(Math.max(Number(date.slice(8, 10)), 1), lastDay);
+  return `${yearMonth}-${String(day).padStart(2, '0')}`;
+}
+
+export function alignBudgetSwingsToWindow(swings: readonly BudgetSwing[], today: Date): BudgetSwing[] {
+  return swings.map((swing) => {
+    const date = alignBudgetSwingDate(swing.date, today);
+    return date === swing.date ? swing : { ...swing, date };
+  });
+}
+
 /** 日期落在本月、次月或后月时计入该月。金额为零或三个月以外的日期不进入收支。 */
 export function budgetSwingsForWindow(
   swings: readonly BudgetSwing[],
