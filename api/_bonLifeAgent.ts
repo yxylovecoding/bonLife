@@ -1546,6 +1546,7 @@ export async function bonlifePreviewAction(subject: string, wxUin: string, appui
         return bonlifeOk({
           scope, id: previewId, operation: 'add', account: accountLabel(binding),
           target: project.label, date: change.date, before: null, after: change.title,
+          targetObject: record.target, afterObject: record.after,
           impact, expiresAt: record.expiresAt,
         });
       }
@@ -1653,6 +1654,7 @@ export async function bonlifePreviewAction(subject: string, wxUin: string, appui
           scope, id: previewId, operation: params.action, account: accountLabel(binding),
           ...(params.action === 'delete' ? { action: params.action, module: 'done' } : {}),
           target: projectName, date: params.action === 'update' && change ? change.date : currentDate,
+          targetObject: record.target, afterObject: record.after,
           before, after, impact, expiresAt: record.expiresAt,
         });
       }
