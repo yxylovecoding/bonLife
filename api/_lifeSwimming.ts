@@ -148,6 +148,7 @@ export async function postponeSwimmingTasks(api: TickTickApi, tasks: TickTickTas
   return updated;
 }
 
+export const SWIMMING_RULE_UNCONFIRMED = 'TickTick 游泳待办顺延失败，请查看规则前序与执行状态';
 export async function syncSwimmingSchedule(options: { lockHeld?: boolean; refreshPeriods?: boolean } = {}) {
   if (options.refreshPeriods) {
     const calendar = await kv.get<LifeConnection>(LIFE_CONNECTION_KEY);
@@ -158,7 +159,7 @@ export async function syncSwimmingSchedule(options: { lockHeld?: boolean; refres
     .catch(error => { throw new Error('TickTick 游泳待办顺延失败，请重新同步', { cause: error }); });
   if (result.busy) throw new Error('TickTick 正在同步，游泳待办稍后重试');
   const rule = result.rules?.results.find(item => item.id === 'swimming');
-  if (rule && (rule.status !== 'success' || rule.deferred)) throw new Error('TickTick 游泳待办顺延失败，请查看规则前序与执行状态');
+  if (rule && (rule.status !== 'success' || rule.deferred)) throw new Error(SWIMMING_RULE_UNCONFIRMED);
   return { updated: result.updated ?? 0 };
 }
 

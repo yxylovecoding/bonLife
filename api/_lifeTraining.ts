@@ -6,7 +6,7 @@ import { decryptTickTickToken, readAllTickTickTasks, routineRecurrence, TICKTICK
 import { isCalendarDate } from '../src/utils/outlookCalendar.js';
 import { DEFAULT_TRAINING_SETTINGS, isTrainingTask, parseTrainingSettings, swimmingTrainingDates, trainingName, trainingProjectKey, trainingLibrary, type TrainingCompletion, type TrainingPlan, type TrainingSettings, type TrainingSource, type TrainingTask } from '../src/utils/lifeTraining.js';
 import { DEFAULT_CYCLE, type CycleSettings, type LifeEntries, type LifeYear } from '../src/utils/bonLife.js';
-import { readHairWashSchedule, syncSwimmingSchedule } from './_lifeSwimming.js';
+import { readHairWashSchedule, syncSwimmingSchedule, SWIMMING_RULE_UNCONFIRMED } from './_lifeSwimming.js';
 import { isHairWashSource, type HairWashSchedule } from '../src/utils/lifeSwimming.js';
 import { entriesKey, LIFE_CONNECTION_KEY, LIFE_SETTINGS_KEY, LIFE_TRAINING_ENTRIES_KEY, readPeriodWindow, type LifeConnection } from './_bonLife.js';
 import { collectCompleted, shanghaiDay } from './_lifeDone.js';
@@ -177,11 +177,20 @@ export function trainingCompletions(tasks: TickTickTask[], today: string): Train
 export async function syncTrainingSource(year: number, options: {
   lockHeld?: boolean; api?: TickTickApi; publish?: boolean;
   confirmed?: { tasks: TickTickTask[]; history: DailyPlanState };
-} = {}): Promise<TrainingSource> {
+} = {}): Promise<TrainingSource & { swimmingError?: string }> {
   const requestedAt = Date.now();
   const connection = await kv.get<TickTickConnection>(TICKTICK_CONNECTION_KEY);
   if (!connection) return readTrainingSource(year);
-  if (!options.lockHeld) await syncSwimmingSchedule();
+  // A deferred swimming rule need not block reading confirmed TickTick tasks.
+  // Still stop on contention or an unknown write outcome.
+  let swimmingError: string | undefined;
+  if (!options.lockHeld) {
+    try { await syncSwimmingSchedule(); }
+    catch (error) {
+      if (!(error instanceof Error) || error.message !== SWIMMING_RULE_UNCONFIRMED) throw error;
+      swimmingError = error.message;
+    }
+  }
   let stage = '读取运动待办';
   try {
     const token = decryptTickTickToken(connection.encryptedToken, (process.env.SYNC_SECRET || '').trim());
@@ -222,7 +231,7 @@ export async function syncTrainingSource(year: number, options: {
       return 1
     `, [TICKTICK_CONNECTION_KEY, TRAINING_SOURCE_KEY], [connection.encryptedToken.data, JSON.stringify(snapshot), String(requestedAt)]);
     if (stored !== 1) throw new Error('连接或计划已更新');
-    return source;
+    return swimmingError ? { ...source, swimmingError } : source;
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
     const reason = ['运动日期无效', '运动重复规则暂不支持', '运动重复日期过多', '运动完成日期无效',

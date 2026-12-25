@@ -5,6 +5,7 @@ import { entriesKey, LIFE_SETTINGS_KEY, LIFE_TRAINING_ENTRIES_KEY } from './_bon
 import { createHash } from 'node:crypto';
 import { DAILY_PLAN_KEY } from './_ticktickDailyPlan';
 import { DEFAULT_CYCLE } from '../src/utils/bonLife';
+import * as swimming from './_lifeSwimming';
 import { CALENDAR_TRAINING_KEY } from './_lifeCalendarTraining';
 
 const { data, evalMock } = vi.hoisted(() => ({ data: new Map<string, any>(), evalMock: vi.fn() }));
@@ -88,6 +89,18 @@ describe('TickTick 训练来源', () => {
       expect(() => trainingTask(task({ repeatFlag }), 2026)).toThrow();
     }
     expect(() => trainingTask(task({ timeZone: 'invalid' }), 2026)).toThrow();
+  });
+  it('游泳规则暂缓时仍同步实际运动任务并返回提示，锁冲突仍停止', async () => {
+    const sync = vi.spyOn(swimming, 'syncSwimmingSchedule');
+    try {
+      sync.mockRejectedValueOnce(new Error(swimming.SWIMMING_RULE_UNCONFIRMED));
+      const result = await syncTrainingSource(2026);
+      expect(result.swimmingError).toBe(swimming.SWIMMING_RULE_UNCONFIRMED);
+      expect(result.tasks).toHaveLength(1);
+      expect(data.get(TRAINING_SOURCE_KEY).tasks[0].title).toBe(title);
+      sync.mockRejectedValueOnce(new Error('TickTick 正在同步'));
+      await expect(syncTrainingSource(2026)).rejects.toThrow('TickTick 正在同步');
+    } finally { sync.mockRestore(); }
   });
   it('没有经期游泳冲突时只读 TickTick，合并清单详情，保存最小快照', async () => {
     const result = await syncTrainingSource(2026, { lockHeld: true });

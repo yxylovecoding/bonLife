@@ -26,8 +26,11 @@ export function useLifeTraining(year: number, active: boolean, onExpired: () => 
       if (request.signal.aborted) return;
       if (!snapshot) setData(cached);
       if (needsTrainingSync(app, cached, force)) {
-        const result = await lifeRequest<TrainingSource>('POST', { action: 'sync-training', year }, request.signal);
-        if (!request.signal.aborted) setData(result);
+        const result = await lifeRequest<TrainingSource & { swimmingError?: string }>('POST', { action: 'sync-training', year }, request.signal);
+        if (!request.signal.aborted) {
+          setData(result);
+          if (result.swimmingError) setError(result.swimmingError);
+        }
       }
     } catch (cause) {
       if (request.signal.aborted) return;
