@@ -10,7 +10,7 @@ import {
 } from './_bonfitBind.js';
 import type { BonfitAgentAuth } from './_bonfitAgentAuth.js';
 import { proofShapeIsValid, verifyPersonalConfirmation } from './_personalConfirmation.js';
-import { queryBonfit } from './_bonfitTraining.js';
+import { queryBonfit, readBonfitProjectNames } from './_bonfitTraining.js';
 import {
   calendarDateInTimeZone, decryptTickTickToken, readAllTickTickTasks, routineTaskDate, routineTaskPayload,
   strictCalendarDateInTimeZone,
@@ -1389,6 +1389,19 @@ export async function bonlifeQuery(subject: string, params: Record<string, unkno
     if (timezone !== 'Asia/Shanghai') return bonlifeError('INVALID', 400);
     const date = typeof params.date === 'string' ? params.date : '';
     if (date && !isRecordDate(date)) return bonlifeError('INVALID', 400);
+    if (module === 'fit' && resource === 'project') {
+      // Date is the view context. The library is shared across training dates.
+      const names = await runAccountRequest(() => {
+        authorizeAccountScope(binding.bonAccountId);
+        return readBonfitProjectNames();
+      });
+      const viewDate = date || localDay();
+      const records = [...new Set(names.map(name => name.trim()).filter(Boolean))].map(title => ({
+        id: createHash('sha256').update(JSON.stringify([scope, 'fit.project', title])).digest('hex').slice(0, 32),
+        date: viewDate, title,
+      }));
+      return bonlifeOk({ scope, completeness: 'complete', updatedAt: iso(), records });
+    }
     // 心情/眼睛（TEA-14557 fd932284；眼睛对齐前端 d888a3b0）：读网页原数据 bonlife:entries:v1:${年}
     // 哈希的 {kind}:日期 字段，每账号每天一条、不另建表；指定日期返回该日零或一条，未指定返回当年全部。
     // 完整性与记录出自同一次读取；读的是网页同一份原数据，故报 complete。

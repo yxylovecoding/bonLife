@@ -20,11 +20,10 @@ const ACCOUNT_ID = 'a1'.repeat(16);
 const BINDING_ID = '11111111-2222-4333-8444-555555555555';
 const OLD_PREVIEW_ID = '44444444-5555-4666-7777-888888888888';
 
-// 关闭面：五模块 17 类记录中除 bills·transaction（只读接回）与 well·mood（按 TEA-14557 fd932284
-// 接入网页原数据，见 _bonLifeAgent 心情分支）外的 15 类。
+// 以下查询未接入原始数据源。fit.project 与 bills.transaction 只读。
 const CLOSED_TYPES: Array<[string, string]> = [
   ['log', 'record'],
-  ['fit', 'project'], ['fit', 'record'], ['fit', 'plan'],
+  ['fit', 'record'], ['fit', 'plan'],
   ['well', 'body'], ['well', 'symptom'], ['well', 'care'], ['well', 'cycle'],
   ['bills', 'budget'], ['bills', 'balance'], ['bills', 'asset'], ['bills', 'wish'], ['bills', 'trip'],
   ['clothes', 'item'], ['clothes', 'outfit'],
@@ -70,6 +69,37 @@ describe('BonLife 五模块独立记录表服务端关闭（正式候选）', ()
     });
     return subject;
   }
+
+  it('复用当前账号项目库，不按运动日期筛选，不开放独立记录表写入', async () => {
+    const subject = await seedBinding();
+    const { bonlifeQuery, bonlifePreviewAction } = await import('./_bonLifeAgent.js');
+    const { authorizeAccountScope, runAccountRequest } = await import('./_accountScope.js');
+    const { kv } = await import('./_accountKv.js');
+    const { LIFE_SETTINGS_KEY } = await import('./_bonLife.js');
+    const seed = (account: string, name: string) => runAccountRequest(async () => {
+      authorizeAccountScope(account);
+      await kv.hset(LIFE_SETTINGS_KEY, { trainingProjects: { revision: 'r1', projects: [
+        { key: name, name, notes: '不返回备注', rotation: false },
+      ] } });
+    });
+    await seed('b2'.repeat(16), '其他账号项目');
+    await seed(ACCOUNT_ID, '羽毛球');
+    const params = { module: 'fit', resource: 'project', date: DATE, timezone: 'Asia/Shanghai' };
+    const response = await bonlifeQuery(subject, params);
+    expect(response.status).toBe(200);
+    const rows = (response.body as {data: {records: {id: string; title: string; date: string}[]}}).data.records;
+    expect(rows).toContainEqual({ id: expect.any(String), date: DATE, title: '羽毛球' });
+    expect(JSON.stringify(response.body)).not.toMatch(/其他账号项目|不返回备注/);
+    expect((await bonlifeQuery(subject, { ...params, date: '2027-02-02' })).body).toMatchObject({
+      data: { completeness: 'complete', records: expect.arrayContaining([
+        { id: rows.find(row => row.title === '羽毛球')!.id, date: '2027-02-02', title: '羽毛球' },
+      ]) },
+    });
+    expect((await bonlifeQuery(subject, { ...params, date: '2027-02-31' })).status).toBe(400);
+    expect((await bonlifePreviewAction(subject, WX_UIN, APPUIN, {
+      ...params, action: 'add', change: { date: DATE, title: '独立记录' },
+    })).status).toBe(403);
+  });
 
   it('关闭类别查询一律拒绝 FORBIDDEN；bills·transaction 查询保留只读接回', async () => {
     const subject = await seedBinding();

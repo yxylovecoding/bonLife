@@ -8,7 +8,6 @@ import { entriesKey, LIFE_SETTINGS_KEY, LIFE_TRAINING_ENTRIES_KEY, SAVE_LIFE_ENT
 import { bindingSubject, canonicalWxUin, isBonAccountId, wxBindKey, type WxBinding } from './_bonfitBind.js';
 import { writeGrantKey, type MiniToolWriteAuth } from './_bonfitWriteGrant.js';
 import { ensureGuestAccount } from './_bonfitConnect.js';
-import { calendarBindingState, calendarReadDenied, checkCalendarBinding } from './_bonfitCacheScope.js';
 import { kv as rawKv } from './_storage.js';
 import { readTrainingCompletions, readTrainingProjectSources, readTrainingProjectSourcesWithCompletions } from './_lifeTraining.js';
 import { DEFAULT_CYCLE, LIFE_TEXT_LIMIT, parseCycleSettings, type CycleSettings, type LifeEntry, type LifeGender, type TrainingRecord } from '../src/utils/bonLife.js';
@@ -341,10 +340,15 @@ function namedRules(rules: TrainingPlanRule[], projects: TrainingProject[]) {
   return rules.map(rule => ({ project: projects.find(item => item.key === rule.key)?.name ?? trainingDisplayName(rule.key), weekdays: rule.weekdays }));
 }
 
+// Use the caller's authorized account scope, including saved and synced projects.
+export async function readBonfitProjectNames(): Promise<string[]> {
+  return (await visibleLibrary()).map(({ name }) => name);
+}
+
 export async function listBonfitLibrary(wxUin: string, existingOnly = false): Promise<BonfitResult> {
   if (existingOnly) {
     return withBinding(wxUin, async () => ({
-      status: 200, body: { projects: (await visibleLibrary()).map(({ name }) => ({ name })) },
+      status: 200, body: { projects: (await readBonfitProjectNames()).map(name => ({ name })) },
     }), true);
   }
   return withBinding(wxUin, async () => {
