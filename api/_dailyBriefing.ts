@@ -11,7 +11,7 @@ import { readSwimmingCycle } from './_lifeSwimming.js';
 import { shanghaiDay } from './_lifeDone.js';
 import type { CycleSettings } from '../src/utils/bonLife.js';
 import { CYCLE_GUIDANCE, cycleDay } from '../src/utils/lifeCycle.js';
-import { isSwimmingTraining, recordedTrainingProjects, rollingTrainingPlan, trainingIdentity, trainingLibrary, type TrainingSource } from '../src/utils/lifeTraining.js';
+import { isSwimmingTraining, recordedTrainingProjects, rollingTrainingPlan, trainingIdentity, trainingPlanLibrary, type TrainingSource } from '../src/utils/lifeTraining.js';
 
 const addDays = (date: string, count: number) => new Date(Date.parse(`${date}T00:00:00Z`) + count * 86_400_000).toISOString().slice(0, 10);
 const minutesIn = (text: string) => {
@@ -19,7 +19,7 @@ const minutesIn = (text: string) => {
   return match ? Math.min(480, Number(match[1])) : null;
 };
 export function buildTrainingBriefing(today: string, source: TrainingSource, cycle: CycleSettings, periods: string[]) {
-  const library = trainingLibrary(source.tasks, source.settings);
+  const library = trainingPlanLibrary(source.tasks, source.settings);
   const initial = rollingTrainingPlan(Number(today.slice(0, 4)), Number(today.slice(5, 7)), today, source, cycle, periods, {});
   const last = new Map(initial.coverage.map(({ task, lastCompleted }) => [trainingIdentity(task), lastCompleted]));
   const projected = new Map<string, string>();

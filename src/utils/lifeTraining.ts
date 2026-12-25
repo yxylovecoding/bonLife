@@ -13,6 +13,11 @@ export const trainingProjectKey = (name: string) => TRAINING_SAME_PROJECTS[train
 export const trainingDisplayName = (name: string) => TRAINING_SAME_PROJECTS[trainingCompactKey(name)] ?? trainingProjectName(name);
 export const isTrainingTitle = (title: string) => trainingProjectKey(title).includes(TRAINING_MARKER)
   && trainingProjectKey(title) !== TRAINING_MARKER;
+// The grouped TickTick task keeps the exercise marker in its notes so its title stays short.
+export const isCardioParent = (task?: { title: string; content?: string | null }) =>
+  task?.title === '有氧' && trainingProjectKey(task.content ?? '').includes(TRAINING_MARKER);
+export const isTrainingTask = (task: { title: string; content?: string | null }) =>
+  isTrainingTitle(task.title) || isCardioParent(task);
 export const trainingName = (title: string) => (title.includes('运动') ? title.slice(0, title.indexOf('运动')).replace(/[\s·—\-:：]+$/u, '').trim() : title) || title;
 
 export const TRAINING_TAGS = ['有氧', '力量'] as const;
@@ -51,7 +56,7 @@ export interface TrainingSource {
 }
 
 export interface TrainingProject { key: string; name: string; notes: string; rotation: boolean; tags?: TrainingTag[] }
-export const WEEKLY_TRAINING = ['自动', '力量', '有氧', '轻有氧'] as const;
+export const WEEKLY_TRAINING = ['自动', '力量', '有氧'] as const;
 export type WeeklyTraining = typeof WEEKLY_TRAINING[number];
 export const TRAINING_ROUTINES = { rotation: '自动轮换', weekly: '每周训练' } as const;
 export type TrainingRoutine = keyof typeof TRAINING_ROUTINES;
@@ -89,21 +94,21 @@ export function parseTrainingSettings(value: unknown): TrainingSettings {
     return { key: project.key, name: project.name.trim(), notes: project.notes.trim(), rotation: project.rotation,
       ...(project.tags !== undefined ? { tags: TRAINING_TAGS.filter((tag) => project.tags!.includes(tag)) } : {}) };
   });
-  const weekly = input.weekly;
+  const weekly = Array.isArray(input.weekly)
+    ? input.weekly.map((day: string) => day === '轻有氧' ? '有氧' : day) : input.weekly;
   if (weekly !== undefined && (!Array.isArray(weekly) || weekly.length !== 7
-    || !Array.from(weekly).every(day => WEEKLY_TRAINING.includes(day)))) throw new Error('每周训练安排无效');
+    || !Array.from(weekly).every(day => WEEKLY_TRAINING.some(value => value === day)))) throw new Error('每周训练安排无效');
   const routine = input.routine;
   if (routine !== undefined && routine !== 'rotation' && routine !== 'weekly') throw new Error('训练方案无效');
   if (routine === 'weekly' && !weekly) throw new Error('每周训练安排不完整');
   return { projects, revision: input.revision, ...(routine ? { routine } : {}),
-    ...(weekly && (routine || weekly.some(day => day !== '自动')) ? { weekly: [...weekly] } : {}) };
+    ...(weekly && (routine || weekly.some(day => day !== '自动')) ? { weekly: [...weekly] as WeeklyTraining[] } : {}) };
 }
 
 export function trainingLibrary(tasks: TrainingTask[], settings = DEFAULT_TRAINING_SETTINGS): TrainingTask[] {
   const reusable = (name: string): TrainingTask => ({ id: `template:${name}`, key: trainingProjectKey(name), name, title: name,
     notes: '', rotation: false, schedule: '', dates: [], links: [] });
   const library = new Map(['爬坡', '游泳'].map((name) => [trainingProjectKey(name), reusable(name)]));
-  if (settings.weekly?.includes('轻有氧')) library.set(LIGHT_CARDIO, reusable(LIGHT_CARDIO));
   for (const task of tasks) {
     const previous = [...library.values()].find(value => trainingProjectKey(value.name) === trainingProjectKey(task.name));
     const key = previous ? trainingIdentity(previous) : trainingIdentity(task);
@@ -119,6 +124,18 @@ export function trainingLibrary(tasks: TrainingTask[], settings = DEFAULT_TRAINI
       aliases: [...new Set([...(previous?.aliases ?? []), ...(previous ? [trainingIdentity(previous)] : [])])], id: previous?.id ?? `template:${project.key}` });
   }
   return [...library.values()].filter((task) => !isTrainingCategory(task.name)).map((task) => ({ ...task, tags: trainingTags(task) }));
+}
+
+// A planned cardio slot deliberately leaves the choice of exercise open. Never
+// add the category itself to the editable project list or mark its children done.
+export function trainingPlanLibrary(tasks: TrainingTask[], settings?: TrainingSettings): TrainingTask[] {
+  const library = trainingLibrary(tasks, settings);
+  const parent = tasks.find(task => task.name === '有氧');
+  if (parent || (activeTrainingRoutine(settings) === 'weekly' && settings?.weekly?.includes('有氧'))) {
+    library.push({ id: 'template:有氧', title: '有氧', schedule: '', dates: [], notes: '', links: [],
+      ...parent, key: '有氧', name: '有氧', rotation: false, tags: ['有氧'] });
+  }
+  return library;
 }
 
 export function reuseTrainingProjects(tasks: TrainingTask[]): TrainingRecord {
@@ -164,7 +181,7 @@ export function personalTraining(date: string, tasks: TrainingTask[], settings: 
   if (effort === 'easy' || (phase?.phase === 'menstrual' && phase.day <= 3)) return '轻松散步 15 分钟 · 舒缓拉伸 5 分钟';
   if (!tasks.length) return '休息 · 可选散步或拉伸';
   return [...new Set(tasks.map((task) => {
-    if (!phase) return task.name;
+    if (!phase || task.name === '有氧') return task.name;
     if (phase?.phase === 'menstrual' || phase?.phase === 'lateLuteal') {
       if (phase.phase === 'menstrual' && /HIIT|间歇/i.test(task.name)) return '低强度有氧 20 分钟';
       return `${task.name} · 轻量`;
@@ -261,6 +278,7 @@ export function rollingTrainingPlan(year: number, month: number, today: string, 
   // Category-only TickTick tasks remain readable as history, but cannot become
   // a selectable project or count as a completed climb/swim session.
   const categoryHistory: TrainingTask[] = [
+    { id: 'history:walk', name: LIGHT_CARDIO, title: LIGHT_CARDIO, notes: '', schedule: '', dates: [], links: [] },
     ...source.tasks.filter((task) => isTrainingCategory(task.name)),
     ...(source.settings?.projects ?? []).filter((project) => isTrainingCategory(project.name)).map((project) => ({
       ...project, id: `history:${project.key}`, title: project.name, schedule: '', dates: [], links: [],
@@ -271,7 +289,7 @@ export function rollingTrainingPlan(year: number, month: number, today: string, 
     })),
   ];
   const tasks = [...new Map([...categoryHistory.map((task) => ({ ...task, rotation: false })),
-    ...trainingLibrary([...source.tasks].sort((a, b) => compareTrainingOrder(a.id, b.id)), source.settings)]
+    ...trainingPlanLibrary([...source.tasks].sort((a, b) => compareTrainingOrder(a.id, b.id)), source.settings)]
     .map((task) => [trainingIdentity(task), task])).values()];
   const byKey = new Map(tasks.map((task) => [trainingIdentity(task), task]));
   const resolveKey = trainingProjectResolver(tasks);
@@ -297,10 +315,14 @@ export function rollingTrainingPlan(year: number, month: number, today: string, 
   // Missed automatic entries are not activity. Only actual completions seed
   // recovery; future projected sessions are added below without saving history.
   const isMainProject = (key: string) => { const resolved = resolveKey(key); return resolved ? !isSwimmingTraining(byKey.get(resolved)!) : !key.includes('游泳'); };
-  // Switching routines only changes future slots. Past walks remain active recovery.
   const weekly = activeTrainingRoutine(source.settings) === 'weekly' ? source.settings?.weekly : undefined;
-  const lightWalk = source.settings?.weekly?.includes('轻有氧') ? resolveKey(LIGHT_CARDIO) : undefined;
-  const countsForRecovery = (key: string) => isMainProject(key) && (!lightWalk || resolveKey(key) !== lightWalk);
+  // In a weekly plan, cardio slots do not displace scheduled strength sessions.
+  const countsForRecovery = (key: string) => {
+    const resolved = resolveKey(key) ?? key;
+    if (resolved === LIGHT_CARDIO || !isMainProject(key)) return false;
+    const tags = trainingTags(byKey.get(resolved) ?? { name: resolved });
+    return !weekly || !tags.includes('有氧') || tags.includes('力量');
+  };
   const activeDays = new Set([...actual].filter(([, projects]) => [...projects].some(countsForRecovery)).map(([date]) => date));
   for (const completion of source.completions ?? []) {
     if (completion.project && countsForRecovery(completion.project) && isCalendarDate(completion.date) && completion.date <= today) activeDays.add(completion.date);
@@ -356,7 +378,7 @@ export function rollingTrainingPlan(year: number, month: number, today: string, 
     const main = scheduled.length ? scheduled.filter(task => allowed(task, date) && !isSwimmingTraining(task) && !mainDone
       && !(phase?.phase === 'menstrual' && /HIIT|间歇/i.test(task.name))) : tasks.filter((task) => {
       if (mainDone || isSwimmingTraining(task) || !allowed(task, date) || ruled.has(trainingIdentity(task))) return false;
-      if (slot === '轻有氧') return trainingIdentity(task) === lightWalk;
+      if (slot === '有氧') return trainingIdentity(task) === '有氧';
       if (task.rotation === false || (slot !== '自动' && !trainingTags(task).includes(slot))) return false;
       if (phase?.phase === 'menstrual' && /HIIT|间歇/i.test(task.name)) return false;
       return true;

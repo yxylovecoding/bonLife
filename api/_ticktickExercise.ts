@@ -3,7 +3,7 @@ import ICAL from 'ical.js';
 import { cycleDay } from '../src/utils/lifeCycle.js';
 import type { CycleSettings } from '../src/utils/bonLife.js';
 import { swimmingHairWashDates, type HairWashSchedule } from '../src/utils/lifeSwimming.js';
-import { isSwimmingTraining, isTrainingTitle, recordedTrainingProjects, rollingTrainingPlan, trainingIdentity, trainingLibrary,
+import { isSwimmingTraining, isTrainingTask, recordedTrainingProjects, rollingTrainingPlan, trainingIdentity, trainingPlanLibrary,
   trainingName, trainingProjectKey, type TrainingSource, type TrainingTask } from '../src/utils/lifeTraining.js';
 import { readHairWashSchedule, readSwimmingCycle } from './_lifeSwimming.js';
 import { hasTaskLocation } from './_ticktickLocation.js';
@@ -20,7 +20,7 @@ const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase(
 export function isExerciseTask(task: TickTickTask): boolean {
   if ((task.tags ?? []).some(tag => normalize(tag) === '不关我事')) return false;
   const title = normalize(task.title);
-  return isTrainingTitle(task.title) || /^(?:全身力训|臀腿|hiit|上半身|有氧|游泳|力量训练|跑步|骑行)(?:\s*[-—–:：]|$)/.test(title)
+  return isTrainingTask(task) || /^(?:全身力训|臀腿|hiit|上半身|有氧|游泳|力量训练|跑步|骑行)(?:\s*[-—–:：]|$)/.test(title)
     || title === '运动💪🏻是生活的第一个锚点🪝';
 }
 
@@ -91,7 +91,7 @@ interface ExerciseState { connectionId: string; deferrals: Record<string, Deferr
 
 function rollingExerciseTargets(today: string, source: TrainingSource, cycle: CycleSettings, periods: string[],
   allowed?: (task: TrainingTask, date: string) => boolean) {
-  const library = trainingLibrary(source.tasks, source.settings);
+  const library = trainingPlanLibrary(source.tasks, source.settings);
   const dates = new Map<string, string>();
   const swimming = new Map<string, string>();
   const months = new Map<string, ReturnType<typeof rollingTrainingPlan>>();
@@ -109,6 +109,10 @@ function rollingExerciseTargets(today: string, source: TrainingSource, cycle: Cy
       const task = library.find(task => trainingIdentity(task) === key);
       if (task && !isSwimmingTraining(task) && allowed && !allowed(task, date)) continue;
       if (!dates.has(key)) dates.set(key, date);
+      // Automatic rotation may still name a concrete workout. Target the
+      // grouped TickTick parent, leaving its undated options alone.
+      if (task && ['hiit', '燃脂操', '跳操'].includes(trainingProjectKey(task.name)) && !dates.has('有氧')
+        && source.tasks.some(item => item.name === '有氧')) dates.set('有氧', date);
       const candidates = forecast.swimmingByProject.get(key)?.get(date) ?? [];
       const onDate = candidates.filter(item => item.scheduledDate === date);
       const swim = onDate.length === 1 ? onDate[0] : candidates.length === 1 ? candidates[0] : undefined;
@@ -198,7 +202,7 @@ export async function syncExerciseSchedule(api: TickTickApi, options: {
   const managedTaskIds = new Set<string>();
   const fixedDates = new Map<string, string>();
   let updated = 0;
-  if (options.rolling && candidates.some(task => isTrainingTitle(task.title))) {
+  if (options.rolling && candidates.some(task => isTrainingTask(task))) {
     const current = localDay(now);
     // Nightly rollover must use the same cutoff as standalone workouts. Start
     // a fresh forecast tomorrow; today's missed plan is not a completion.
@@ -212,7 +216,7 @@ export async function syncExerciseSchedule(api: TickTickApi, options: {
     const candidateById = new Map(candidates.map(task => [`${task.projectId}:${task.id}`, task]));
     source.tasks = source.tasks.filter(task => candidateById.has(task.id));
     const { cycle, periods } = await readSwimmingCycle([Number(today.slice(0, 4)), Number(addDays(today, 90).slice(0, 4))]);
-    const library = trainingLibrary(source.tasks, source.settings);
+    const library = trainingPlanLibrary(source.tasks, source.settings);
     const keyFor = (task: TickTickTask) => {
       const raw = trainingProjectKey(trainingName(task.title));
       const project = library.find(project => project.id === `${task.projectId}:${task.id}`
@@ -223,7 +227,7 @@ export async function syncExerciseSchedule(api: TickTickApi, options: {
     // Completion history uses one exercise name, but distinct TickTick tasks
     // can represent that exercise in different cities or types of day.
     const variants = new Map<string, TickTickTask[]>();
-    for (const candidate of candidates.filter(task => isTrainingTitle(task.title))) {
+    for (const candidate of candidates.filter(task => isTrainingTask(task))) {
       const key = keyFor(candidate), group = variants.get(key) ?? [];
       group.push(candidate); variants.set(key, group);
     }

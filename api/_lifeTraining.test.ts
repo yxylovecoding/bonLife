@@ -39,6 +39,14 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe('TickTick 训练来源', () => {
+  it('按备注识别有氧父任务，排除同名普通事项及子项', () => {
+    const parent = task({ id: 'cardio', title: '有氧', content: '(30m)\n运动💪🏻是生活的第一个锚点🪝' });
+    const rows = [parent, task({ id: 'other', title: '有氧' }), task({ title: 'HIIT', parentId: parent.id }),
+      task({ id: 'dance', title: '燃脂操', parentId: parent.id })];
+    expect(selectTrainingTasks(rows).map(t => t.id)).toEqual(['cardio']);
+    expect(trainingCompletions(rows.map(t => ({ ...t, status: 2, completedTime: '2026-12-25T01:00:00Z' })),
+      '2026-12-25')).toEqual([{ project: '有氧', date: '2026-12-25' }]);
+  });
   it('单独返回日历完成来源，不把待办完成和未来计划标为日历记录', async () => {
     const imported = [{ project: '爬坡（45m）', date: '2026-10-04' }];
     data.set(CALENDAR_TRAINING_KEY, { completions: imported });

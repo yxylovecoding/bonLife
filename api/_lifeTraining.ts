@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { decryptTickTickToken, readAllTickTickTasks, routineRecurrence, TICKTICK_CONNECTION_KEY, TickTickOpenApiClient,
   type TickTickApi, type TickTickConnection, type TickTickTask } from './_ticktickTrips.js';
 import { isCalendarDate } from '../src/utils/outlookCalendar.js';
-import { DEFAULT_TRAINING_SETTINGS, isTrainingTitle, swimmingTrainingDates, trainingName, trainingProjectKey, trainingLibrary, type TrainingCompletion, type TrainingPlan, type TrainingSettings, type TrainingSource, type TrainingTask } from '../src/utils/lifeTraining.js';
+import { DEFAULT_TRAINING_SETTINGS, isTrainingTask, parseTrainingSettings, swimmingTrainingDates, trainingName, trainingProjectKey, trainingLibrary, type TrainingCompletion, type TrainingPlan, type TrainingSettings, type TrainingSource, type TrainingTask } from '../src/utils/lifeTraining.js';
 import { DEFAULT_CYCLE, type CycleSettings, type LifeEntries, type LifeYear } from '../src/utils/bonLife.js';
 import { readHairWashSchedule, syncSwimmingSchedule } from './_lifeSwimming.js';
 import { isHairWashSource, type HairWashSchedule } from '../src/utils/lifeSwimming.js';
@@ -19,7 +19,7 @@ interface TrainingSnapshot { tasks: TickTickTask[]; syncedAt: string; requestedA
 const connectionId = (connection: TickTickConnection) => createHash('sha256').update(connection.encryptedToken.data).digest('hex');
 
 export function selectTrainingTasks(tasks: TickTickTask[]): TickTickTask[] {
-  return tasks.filter((task) => typeof task.title === 'string' && isTrainingTitle(task.title) && (task.status ?? 0) === 0 && !task.completedTime)
+  return tasks.filter((task) => typeof task.title === 'string' && isTrainingTask(task) && (task.status ?? 0) === 0 && !task.completedTime)
     .map(({ id, projectId, title, startDate, dueDate, timeZone, repeatFlag, content, desc, items }) =>
       ({ id, projectId, title, startDate, dueDate, timeZone, repeatFlag, content, desc, items }));
 }
@@ -131,7 +131,8 @@ async function readTrainingData(year: number, proposed?: TrainingSnapshot) {
       .filter(date => date.startsWith(`${year}-`));
     return result;
   });
-  const projects = settings?.trainingProjects ?? DEFAULT_TRAINING_SETTINGS;
+  const stored = settings?.trainingProjects ?? DEFAULT_TRAINING_SETTINGS;
+  const projects = stored.weekly ? parseTrainingSettings(stored) : stored;
   const source: TrainingSource = { year, tasks: includeCalendarProjects(tasks, calendarCompletions, projects), hairWash: current?.hairWash ?? null,
     completions, calendarCompletions, entries, periodDays: periods, settings: projects,
     plan: settings?.trainingPlan,
@@ -162,7 +163,7 @@ export async function readBonFitYear(year: number): Promise<LifeYear & { trainin
 export function trainingCompletions(tasks: TickTickTask[], today: string): TrainingCompletion[] {
   const result = new Map<string, TrainingCompletion>();
   for (const task of tasks) {
-    if (typeof task.title !== 'string' || !isTrainingTitle(task.title) || (task.status ?? 2) !== 2) continue;
+    if (typeof task.title !== 'string' || !isTrainingTask(task) || (task.status ?? 2) !== 2) continue;
     if (!task.completedTime || !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(task.completedTime)
       || !Number.isFinite(Date.parse(task.completedTime))) throw new Error('运动完成日期无效');
     const date = shanghaiDay(new Date(task.completedTime));

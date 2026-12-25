@@ -31,7 +31,7 @@ describe('按星期安排训练类型', () => {
     expect(result.plans.get('2026-12-28')).toMatchObject({ completed: true, plan: '轻有氧快走' });
     expect(result.plans.get('2026-12-30')?.effort).toBe('rest');
   });
-  it('跨年每周三次力量、四次有氧，轻有氧不挤掉后续力量', () => {
+  it('跨年每周三次力量、四次统一有氧，不强制具体项目', () => {
     const start = '2026-12-25';
     for (const [year, month] of [[2026, 12], [2027, 1]]) {
       const result = rollingTrainingPlan(year, month, start, source, DEFAULT_CYCLE, [], {});
@@ -39,10 +39,17 @@ describe('按星期安排训练类型', () => {
         if (date < start) continue;
         const day = new Date(date).getUTCDay();
         expect(record.projects, date).toHaveLength(1);
-        expect([1, 5].includes(day) ? ['轻有氧快走'] : [2, 4, 6].includes(day)
-          ? ['上半身', '全身力训', '臀腿'] : ['hiit', '燃脂操'], date).toContain(record.projects![0]);
+        expect([2, 4, 6].includes(day)
+          ? ['上半身', '全身力训', '臀腿'] : ['有氧'], date).toContain(record.projects![0]);
       }
     }
+  });
+  it('旧轻有氧合并到有氧，完成父任务不重复安排，不代记两个子项', () => {
+    expect(settings.weekly).toEqual(['有氧', '有氧', '力量', '有氧', '力量', '有氧', '力量']);
+    const result = rollingTrainingPlan(2026, 12, '2026-12-25', { ...source,
+      completions: [{ project: '有氧', date: '2026-12-25' }] }, DEFAULT_CYCLE, [], {});
+    expect(result.plans.get('2026-12-25')).toMatchObject({ projects: ['有氧'], completed: true });
+    expect(result.coverage.some(item => item.completed)).toBe(false);
   });
   it('实际快走不占恢复额度，保留手动和已完成项目', () => {
     const result = rollingTrainingPlan(2026, 12, '2026-12-29', { ...source, completions: [

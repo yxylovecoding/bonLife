@@ -16,6 +16,12 @@ const apply = (tasks: TickTickTask[], dates: Map<string, string>) => tasks.map((
   ? { ...t, startDate: `${dates.get(t.id)}T00:00:00+0800`, dueDate: `${dates.get(t.id)}T00:00:00+0800` } : t);
 
 describe('每日待办动态安排', () => {
+  it('燃脂操与 HIIT 留在有氧下面，不能作为无日期待办补进今日事', () => {
+    const parent = task('parent', { title: '有氧', content: '(30m)\n运动💪🏻是生活的第一个锚点🪝' });
+    const kids = ['HIIT', '燃脂操'].map(title => task(title, { parentId: parent.id, startDate: undefined, dueDate: undefined }));
+    const result = run([parent, ...kids], { budgetMinutes: 480 });
+    for (const kid of kids) expect(result.dates.has(kid.id)).toBe(false);
+  });
   it.each([{ tags: ['北京'] }, { tags: ['居', '北京'] }])('今日事遵守指定城市：$tags', ({ tags }) => {
     const otherCity = task('beijing', { tags, content: '(15m)' });
     const local = task('guangzhou', { tags: ['广州'], content: '(15m)' });

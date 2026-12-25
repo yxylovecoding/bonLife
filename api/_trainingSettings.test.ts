@@ -42,7 +42,7 @@ describe('训练项目保存与复用接口', () => {
     expect((await call('POST', { ...input, mutationId: 'training-987654321' })).status).toBe(409);
   });
   it('保存后重新读取两个方案，保留自定义星期和项目', async () => {
-    const weekly = ['有氧', '力量', '自动', '轻有氧', '力量', '有氧', '自动'];
+    const weekly = ['有氧', '力量', '自动', '有氧', '力量', '有氧', '自动'];
     let revision = '';
     for (const [index, routine] of ['weekly', 'rotation', 'weekly'].entries()) {
       const mutationId = 'routine-settings-' + index;

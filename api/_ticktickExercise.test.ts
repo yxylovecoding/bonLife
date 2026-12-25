@@ -40,6 +40,20 @@ function fakeApi(...tasks: TickTickTask[]) {
 beforeEach(() => { data.clear(); training.mockReset(); });
 
 describe('与网页共用实际完成轮换', () => {
+  it('只移动有氧父任务，保留四天循环和无日期子项', async () => {
+    const repeatFlag = 'RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR,SU';
+    const parent = workout({ id: 'cardio', title: '有氧', content: '(30m)\n运动💪🏻是生活的第一个锚点🪝', repeatFlag });
+    const kids = ['HIIT', '燃脂操'].map(title => workout({ id: title, title, parentId: parent.id,
+      startDate: undefined, dueDate: undefined, repeatFlag: undefined }));
+    training.mockResolvedValue({ year: 2026, connected: true, syncedAt: null,
+      settings: { revision: '', projects: [], routine: 'weekly', weekly: ['有氧', '有氧', '力量', '有氧', '力量', '有氧', '力量'] },
+      tasks: [{ id: 'life:cardio', name: '有氧', title: '有氧', schedule: '', dates: [], notes: '', links: [] }] });
+    const f = fakeApi(parent, ...kids);
+    const result = await syncExerciseSchedule(f.api, { rolling: true, connectionId: 'account', ...options('2026-10-05T10:00:00') });
+    expect([...result.fixedDates]).toEqual([['cardio', '2026-10-05']]);
+    expect(f.stored.get('cardio')?.repeatFlag).toBe(repeatFlag);
+    for (const kid of kids) expect(f.stored.get(kid.id)).toEqual(kid);
+  });
   it.each([{ tags: ['北京'] }, { tags: ['居', '北京'] }])('训练遵守指定城市：$tags', async ({ tags }) => {
     const task = workout({ id: 'cardio', title: '燃脂操-运动💪🏻是生活的第一个锚点🪝', tags,
       dueDate: '2026-10-05T01:00:00.000+0000', startDate: '2026-10-05T01:00:00.000+0000' });
