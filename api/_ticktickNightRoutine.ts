@@ -76,6 +76,8 @@ export function syncNightRoutineVisibility(api: TickTickApi, options: Visibility
     task => nightRoutineHidden(task, options.now ?? new Date(), options.timeZone), 5);
 }
 
+const TIMED_PREVIEW_MS = 60 * 60 * 1000;
+
 export function timedTaskHidden(task: TickTickTask, now = new Date(), fallbackTimeZone = 'Asia/Shanghai'): boolean | null {
   if ((task.status ?? 0) !== 0 || task.isAllDay !== false) return null;
   const value = task.startDate ?? task.dueDate ?? '';
@@ -91,7 +93,7 @@ export function timedTaskHidden(task: TickTickTask, now = new Date(), fallbackTi
     }
   }
   if (!Number.isFinite(scheduled)) return null;
-  return now.getTime() < scheduled;
+  return scheduled > now.getTime() + TIMED_PREVIEW_MS;
 }
 
 export function syncTimedTaskVisibility(api: TickTickApi, options: VisibilityOptions = {}) {

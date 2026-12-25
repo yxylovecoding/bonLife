@@ -19,6 +19,9 @@ vi.mock('./_accountKv.js', () => ({ kv: {
   incr: async (key: string) => { const next = Number(m.data.get(key) ?? 0) + 1; m.data.set(key, next); return next; },
   set: async (key: string, value: unknown) => { m.data.set(key, structuredClone(value)); return 'OK'; },
 } }));
+// The November work/rest fixtures have no statutory overrides. Keep the
+// real boncal date logic without consulting the live holiday service.
+vi.mock('./_bonCal/holidays.js', () => ({ readHolidayYear: async () => ({}) }));
 vi.mock('./_ticktickLock.js', () => ({ acquireTickTickLock: m.acquire, releaseTickTickLock: m.release }));
 vi.mock('./_outlookSync.js', () => ({ OUTLOOK_CONNECTION_KEY: 'outlook:calendar-connection:v1', OUTLOOK_READ_STATUS_KEY: 'outlook:calendar-read-status:v1', syncOutlookCalendar: m.fullOutlook, saveOutlookSnapshot: m.saveOutlook }));
 vi.mock('./_outlookCalendar.js', () => ({ decryptOutlookConnection: () => ({ policy: 'manual' }), readOutlookSnapshot: m.snapshot }));
@@ -129,9 +132,9 @@ describe('日历故障隔离与恢复', () => {
     const target = scope === 'visibility' ? rest : next;
     expect(m.tasks[0]).toEqual({ ...original, tags: [...original.tags!, 'hidden'], startDate: `${target}T10:00:00+0800`, dueDate: `${target}T10:00:00+0800` });
     if (scope === 'visibility') await runRuleReplan({ scope: 'hourly' });
-    vi.setSystemTime(new Date(`${next}T09:00:00+08:00`));
+    vi.setSystemTime(new Date(`${next}T08:59:59+08:00`));
     await runRuleReplan({ scope }); expect(m.tasks[0].tags).toContain('hidden');
-    vi.setSystemTime(new Date(`${next}T10:01:00+08:00`));
+    vi.setSystemTime(new Date(`${next}T09:00:00+08:00`));
     await runRuleReplan({ scope }); expect(m.tasks[0].tags).toEqual(original.tags);
   });
   const fail = () => {
@@ -168,7 +171,7 @@ describe('日历故障隔离与恢复', () => {
       expect(m.tasks[1]).toEqual({ ...originals[1], tags: ['routine'] });
     } finally { fetcher.mockRestore(); }
   });
-  it.each(['full', 'hourly', 'visibility'] as const)('%s 双订阅不可用时真实 boncal 地点仍支持到点显示，同时保留不适用地点与未到点的隐藏', async scope => {
+  it.each(['full', 'hourly', 'visibility'] as const)('%s 双订阅不可用时真实 boncal 地点仍预览一小时，同时隐藏不适用地点与更晚的任务', async scope => {
     fail(); m.realLocations = true;
     vi.setSystemTime(new Date(`${day}T09:01:00+08:00`));
     m.data.set('app-config', { config: { schoolCity: GUANGZHOU, homeCity: BEIJING } });
@@ -176,13 +179,14 @@ describe('日历故障隔离与恢复', () => {
     const timed = (id: string, tags: string[], hour: string) => task(id, { tags: [...tags, 'hidden', 'routine'], priority: 5,
       isAllDay: false, startDate: `${day}T${hour}:00:00+0800`, dueDate: `${day}T${hour}:00:00+0800`,
       reminders: ['TRIGGER:PT0S'], repeatFlag: 'RRULE:FREQ=DAILY' });
-    m.tasks = [timed('due', ['广州', '居'], '08'), timed('future', ['广州', '居'], '10'), timed('elsewhere', ['北京', '寄'], '08')];
+    m.tasks = [timed('due', ['广州', '居'], '08'), timed('future', ['广州', '居'], '10'), timed('elsewhere', ['北京', '寄'], '10'), timed('later', ['广州', '居'], '11')];
     const originals = structuredClone(m.tasks);
     const result = await runRuleReplan({ scope });
     expect(status(result, 'visibility-timed')).toMatchObject({ status: 'success', deferred: 0 });
     expect(m.tasks[0]).toEqual({ ...originals[0], tags: ['广州', '居', 'routine'] });
-    expect(m.tasks[1]).toEqual(originals[1]);
+    expect(m.tasks[1]).toEqual({ ...originals[1], tags: ['广州', '居', 'routine'] });
     expect(m.tasks[2].tags).toContain('hidden');
+    expect(m.tasks[3]).toEqual(originals[3]);
     if (scope === 'visibility') {
       expect(m.fullOutlook).not.toHaveBeenCalled(); expect(m.snapshot).not.toHaveBeenCalled();
     } else expect(status(result, 'daily-plan').status).toBe('skipped');
@@ -421,7 +425,7 @@ describe('统一显隐裁决', () => {
     expect(m.tasks[0]).toEqual({ ...original, tags: [...original.tags!, 'hidden'] });
     expect(m.write).toHaveBeenCalledOnce();
     await runRuleReplan({ scope }); expect(m.write).toHaveBeenCalledOnce();
-    vi.setSystemTime(new Date(`${day}T21:00:00+08:00`));
+    vi.setSystemTime(new Date(`${day}T20:00:00+08:00`));
     await runRuleReplan({ scope }); expect(m.tasks[0]).toEqual(original);
     config(['visibility-timed', 'visibility-location']); m.city = '北京';
     await runRuleReplan({ scope: 'visibility' }); expect(m.tasks[0].tags).toContain('hidden');
@@ -1073,12 +1077,12 @@ describe('远端新增专项接入同一裁决', () => {
     ]);
   });
 
-  it('12 点只有 10 点到期，13 点才把 10 点移到明天并隐藏', async () => {
+  it('12 点预览 13 点眼药水，实际到点才把 10 点移到明天并隐藏', async () => {
     m.tasks = [eyeDrop('10'), eyeDrop('13')];
     vi.setSystemTime(new Date(`${day}T12:00:00+08:00`));
     await runRuleReplan({ scope: 'hourly' });
     expect(m.tasks.map(t => [t.dueDate, t.tags])).toEqual([
-      [`${day}T10:00:00+0800`, ['always-today']], [`${day}T13:00:00+0800`, ['always-today', 'hidden']],
+      [`${day}T10:00:00+0800`, ['always-today']], [`${day}T13:00:00+0800`, ['always-today']],
     ]);
     m.write.mockClear();
     await runRuleReplan({ scope: 'full' });

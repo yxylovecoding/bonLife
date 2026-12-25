@@ -8,7 +8,7 @@ export const SCHEDULING_RULES = [
   ['visibility-reading', '阅读显隐', '阅读及“而阅读📖是另一个🪝”在 20:00–次日 07:01 显示。', 'visibility'],
   ['visibility-hair', '洗头显隐', '洗头在北京时间 20:00 后显示，次日凌晨重新隐藏。', 'visibility'],
   ['visibility-night', '夜间 routine', '按自身开始时刻显隐，并维持高优先级；保留用户 routine 标签。', 'visibility'],
-  ['visibility-timed', '具体时刻显隐', '有具体时刻的待办开始前隐藏，到点显示。', 'visibility'],
+  ['visibility-timed', '具体时刻显隐', '每轮显示已到点、逾期和未来 60 分钟内开始的待办。未设开始时间时按截止时间判断。', 'visibility'],
   ['eye-drops', '眼药水过期项', '今天多条眼药水已到点时，保留最近到期的一条，较早的按原周期顺延。', 'date'],
   ['template-content', '出门与搬家模板内容', '对齐十组模板内容，再同步已有搬家实例；保留标签、父子关系和完成进度。', 'generation'],
   ['moving-date', '搬家阶段日期', '按搬家标题日期安排各阶段和后代，保留原时刻与重复规则。', 'date'],

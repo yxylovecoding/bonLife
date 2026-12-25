@@ -107,11 +107,11 @@ describe('地点匹配与日期规则分离', () => {
     await syncTickTickAlwaysToday(f.api, { calendarState: state, today: workday });
     const expected = { ...original, startDate: `${restday}T10:00:00+0800`, dueDate: `${restday}T10:30:00+0800` };
     expect(f.stored.get('rest')).toEqual(expected);
-    for (const datetime of [`${workday}T18:00`, `${restday}T09:00`]) {
+    for (const datetime of [`${workday}T18:00`, `${restday}T08:59`]) {
       await syncTickTickLocationVisibility(f.api, { calendarState: state, now: new Date(`${datetime}:00+08:00`) });
       expect(f.stored.get('rest')).toEqual({ ...expected, tags: [...original.tags!, 'hidden'] });
     }
-    await syncTickTickLocationVisibility(f.api, { calendarState: state, now: new Date(`${restday}T10:01:00+08:00`) });
+    await syncTickTickLocationVisibility(f.api, { calendarState: state, now: new Date(`${restday}T09:00:00+08:00`) });
     expect(f.stored.get('rest')).toEqual(expected);
   });
   it('班沿用 boncal 调休及手动出勤，不以周一到周五或 intern 标签替代', () => {
@@ -133,7 +133,7 @@ describe('地点匹配与日期规则分离', () => {
     expect(plan.dates.get('work')).toBe('2026-11-16');
     expect(plan.dates.get('ordinary')).toBe(rest);
   });
-  it('固定今日的班任务移到下一工作日并隐藏，工作日到点恢复，保留其他字段', async () => {
+  it('固定今日的班任务移到下一工作日并隐藏，工作日提前一小时恢复，保留其他字段', async () => {
     const state = workCalendar(), rest = '2026-11-14';
     const original = task('work', { title: '考勤签到', tags: ['always-today', '当天', '班', 'routine'],
       isAllDay: false, startDate: `${rest}T10:00:00+0800`, dueDate: `${rest}T10:00:00+0800`,
@@ -142,11 +142,11 @@ describe('地点匹配与日期规则分离', () => {
     await syncTickTickAlwaysToday(f.api, { calendarState: state, today: rest });
     const expected = { ...original, startDate: '2026-11-16T10:00:00+0800', dueDate: '2026-11-16T10:00:00+0800' };
     expect(f.stored.get('work')).toEqual(expected);
-    for (const date of [`${rest}T18:00`, '2026-11-16T09:00']) {
+    for (const date of [`${rest}T18:00`, '2026-11-16T08:59']) {
       await syncTickTickLocationVisibility(f.api, { calendarState: state, now: new Date(`${date}:00+08:00`) });
       expect(f.stored.get('work')).toEqual({ ...expected, tags: [...original.tags!, 'hidden'] });
     }
-    await syncTickTickLocationVisibility(f.api, { calendarState: state, now: new Date('2026-11-16T10:01:00+08:00') });
+    await syncTickTickLocationVisibility(f.api, { calendarState: state, now: new Date('2026-11-16T09:00:00+08:00') });
     expect(f.stored.get('work')).toEqual(expected);
   });
   it('以日子目录为完整范围，新增未知子标签不误当无约束，父标签只分组', () => {

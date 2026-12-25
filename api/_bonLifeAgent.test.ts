@@ -4754,15 +4754,14 @@ describe('Orche 今日视图与重排试算', () => {
 
   async function setupFirstVerifyScenario() {
     const scenario = await setupSameDayScenario();
-    // 军师口径：20:05 网页保存（A 已开始、可见）；实时把 A 改到 21:00–21:15 且
-    // 保持未隐藏——本轮可见性规则会给 A 加 hidden，首次写前核验随之发生。
+    // 20:05 保存后将 A 改到预览窗口外的 21:10–21:25，保留可见状态以触发首次写前核验。
     vi.setSystemTime(new Date('2027-01-04T12:05:00Z'));
     await scenario.webSave();
     const { state, a } = scenario;
     for (const item of state.tasksByProject.p1) {
       if (item.id !== 'evening-a') continue;
-      item.startDate = sh('21:00');
-      item.dueDate = sh('21:15');
+      item.startDate = sh('21:10');
+      item.dueDate = sh('21:25');
       unhideTags(item);
     }
     const { DAILY_PLAN_KEY } = await import('./_ticktickDailyPlan.js');

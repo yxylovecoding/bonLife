@@ -23,9 +23,10 @@ const mockTask = (fields: Partial<TickTickTask> = {}): TickTickTask => ({
 
 describe('今日重要之事 filter 与定时任务显隐排查', () => {
   describe('timedTaskHidden', () => {
-    it('北京时间：开始前隐藏，开始后显示', () => {
+    it('北京时间：提前一小时显示，开始后继续显示', () => {
       const task = mockTask({ startDate: `${today}T20:30:00+0800` });
-      expect(timedTaskHidden(task, at('20:29:59'))).toBe(true);
+      expect(timedTaskHidden(task, at('19:29:59'))).toBe(true);
+      expect(timedTaskHidden(task, at('19:30:00'))).toBe(false);
       expect(timedTaskHidden(task, at('20:30:00'))).toBe(false);
     });
 
