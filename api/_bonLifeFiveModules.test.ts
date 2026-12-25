@@ -23,7 +23,6 @@ const OLD_PREVIEW_ID = '44444444-5555-4666-7777-888888888888';
 // 以下查询未接入原始数据源。fit.project 与 bills.transaction 只读。
 const CLOSED_TYPES: Array<[string, string]> = [
   ['log', 'record'],
-  ['fit', 'record'], ['fit', 'plan'],
   ['well', 'body'], ['well', 'symptom'], ['well', 'care'], ['well', 'cycle'],
   ['bills', 'budget'], ['bills', 'balance'], ['bills', 'asset'], ['bills', 'wish'], ['bills', 'trip'],
   ['clothes', 'item'], ['clothes', 'outfit'],
@@ -99,6 +98,117 @@ describe('BonLife 五模块独立记录表服务端关闭（正式候选）', ()
     expect((await bonlifePreviewAction(subject, WX_UIN, APPUIN, {
       ...params, action: 'add', change: { date: DATE, title: '独立记录' },
     })).status).toBe(403);
+  });
+
+  async function trainingFixture() {
+    const subject = await seedBinding();
+    const { bonlifePreviewAction, bonlifeQuery, bonlifeCommit, bonlifeCancel, bonlifeResult } = await import('./_bonLifeAgent.js');
+    const { runAccountRequest, authorizeAccountScope } = await import('./_accountScope.js');
+    const { kv } = await import('./_accountKv.js');
+    const { LIFE_SETTINGS_KEY, entriesKey, LIFE_TRAINING_ENTRIES_KEY } = await import('./_bonLife.js');
+    const { readTrainingDay } = await import('./_bonfitTraining.js');
+    const scoped = <T>(work: () => T) => runAccountRequest(() => { authorizeAccountScope(ACCOUNT_ID); return work(); });
+    const projects = ['羽毛球', '游泳', '跑步'].map(name => ({ key: name, name, notes: '', rotation: false }));
+    await scoped(() => kv.hset(LIFE_SETTINGS_KEY, { trainingProjects: { revision: 'test', projects } }));
+    const read = () => scoped(() => readTrainingDay(DATE));
+    const seed = (value: unknown) => scoped(() => kv.hset(entriesKey(2027), { ['training:' + DATE]: value }));
+    const index = () => scoped(() => kv.hget(LIFE_TRAINING_ENTRIES_KEY, 'training:' + DATE));
+    const query = (resource = 'record') => bonlifeQuery(subject, { module: 'fit', resource, ...(resource === 'calendar' ? { start: DATE, end: DATE } : { date: DATE }), timezone: 'Asia/Shanghai' });
+    const preview = (change: Record<string, string>, action = 'add', target?: string, resource = 'record') =>
+      bonlifePreviewAction(subject, WX_UIN, APPUIN, { module: 'fit', resource, action, target, change: { date: DATE, ...change } });
+    const commit = (id: string) => bonlifeCommit(subject, { id });
+    const cancel = (id: string) => bonlifeCancel(subject, { id });
+    const result = (id: string) => bonlifeResult(subject, { id });
+    return { read, query, seed, preview, commit, cancel, result, index, subject };
+  }
+  const details = (response: { body: unknown }) => {
+    expect(response.body).toMatchObject({ ok: true });
+    return (response.body as { data: { id: string; records: { id: string }[] } }).data;
+  };
+  const done = { project: '羽毛球', state: '已完成' };
+  it('运动新增只在确认后写网页原表和索引，重复确认不重写，可改可删', async () => {
+    const f = await trainingFixture();
+    const card = details(await f.preview(done));
+    expect(await f.read()).toBeFalsy();
+    expect(details(await f.commit(card.id))).toMatchObject({ state: 'completed', result: { readbackVerified: true, record: done } });
+    const first = await f.read();
+    expect(first?.training).toMatchObject({ projects: ['羽毛球'], completed: true });
+    expect(await f.index()).toEqual(first);
+    expect(details(await f.commit(card.id))).toMatchObject({ state: 'completed' });
+    expect(await f.read()).toEqual(first);
+    expect(details(await f.result(card.id))).toMatchObject({ result: { readbackVerified: true, readback: done } });
+    expect(details(await f.query('calendar'))).toMatchObject({ records: [ { date: DATE, projects: ['羽毛球'], completed: true } ] });
+    const row = details(await f.query()).records[0];
+    const edit = details(await f.preview({ ...done, project: '跑步' }, 'update', row.id));
+    expect(details(await f.commit(edit.id))).toMatchObject({ state: 'completed' });
+    expect((await f.read())?.training?.projects).toEqual(['跑步']);
+    expect((await f.preview({}, 'delete', row.id)).status).toBe(409);
+    const deletion = details(await f.preview({}, 'delete', details(await f.query()).records[0].id));
+    expect(details(await f.commit(deletion.id))).toMatchObject({ state: 'completed', result: { readback: null } });
+    expect(details(await f.query()).records).toEqual([]);
+  });
+  it('运动计划保留时长、说明，日计划不冒充已完成，可单项确认完成', async () => {
+    const f = await trainingFixture();
+    const fields = { project: '游泳', minutes: '30', text: '自由泳' };
+    const card = details(await f.preview(fields, 'add', undefined, 'plan'));
+    expect(details(await f.commit(card.id))).toMatchObject({ state: 'completed' });
+    expect(details(await f.query('plan'))).toMatchObject({ records: [fields] });
+    expect((await f.read())?.training).toMatchObject({ plan: '游泳 · 30 分钟 · 自由泳', completed: false });
+    expect((await f.preview(done)).status).toBe(409);
+    const edit = details(await f.preview({ project: '游泳', state: '已完成' }, 'update', details(await f.query()).records[0].id));
+    expect(details(await f.commit(edit.id))).toMatchObject({ state: 'completed' });
+    expect((await f.read())?.training).toMatchObject({ plan: '游泳 · 30 分钟 · 自由泳', completed: true });
+  });
+  it('运动取消、非库项目、网页抢先保存和重复项目均不覆盖，其他项目和备注保留', async () => {
+    const f = await trainingFixture();
+    const id = details(await f.preview(done)).id;
+    await f.cancel(id);
+    expect(details(await f.commit(id))).toMatchObject({ state: 'cancelled' });
+    expect(await f.read()).toBeFalsy();
+    expect((await f.preview({ ...done, project: '不存在的项目' })).status).toBe(409);
+    const stale = details(await f.preview(done));
+    const web = { text: '网页备注', revision: 'web', training: { projects: ['跑步'], plan: '跑步 · 轻松', completed: true, effort: 'easy' } };
+    await f.seed(web);
+    expect(details(await f.commit(stale.id))).toMatchObject({ state: 'conflict' });
+    expect(await f.read()).toEqual(web);
+    const add = details(await f.preview(done));
+    expect(details(await f.commit(add.id))).toMatchObject({ state: 'completed' });
+    expect(await f.read()).toMatchObject({ text: '网页备注', training: { projects: ['跑步', '羽毛球'], plan: '跑步 · 轻松\n羽毛球' } });
+    expect((await f.preview(done)).status).toBe(409);
+  });
+  it('运动预览后撤销写权不能提交，换号也不能提交', async () => {
+    const f = await trainingFixture();
+    const id = details(await f.preview(done)).id;
+    const { wxBindKey } = await import('./_bonfitBind.js');
+    const { kv } = await import('./_storage.js');
+    const key = wxBindKey(f.subject);
+    const saved = await kv.get<Record<string, unknown>>(key);
+    await kv.set(key, { ...saved, writeModules: [] });
+    expect((await f.commit(id)).status).toBe(403);
+    await kv.set(key, { ...saved, bindingId: 'new-binding', bonAccountId: 'b2'.repeat(16) });
+    expect((await f.commit(id)).status).toBe(403);
+    expect(await f.read()).toBeFalsy();
+  });
+
+  it('同一天两份预览只有第一份能保存，旧独立卡不能重放', async () => {
+    const f = await trainingFixture();
+    const first = details(await f.preview(done));
+    const other = details(await f.preview({ ...done, project: '游泳' }));
+    const { bonlifePreviewKey } = await import('./_bonfitBind.js');
+    const { kv } = await import('./_storage.js');
+    const original = await kv.get<Record<string, unknown>>(bonlifePreviewKey(first.id));
+    await kv.set(bonlifePreviewKey(OLD_PREVIEW_ID), { ...original, previewId: OLD_PREVIEW_ID, changes: { resource: 'record' } });
+    expect((await f.commit(OLD_PREVIEW_ID)).status).toBe(403);
+    expect(details(await f.commit(first.id))).toMatchObject({ state: 'completed' });
+    expect(details(await f.commit(other.id))).toMatchObject({ state: 'conflict' });
+    expect((await f.read())?.training?.projects).toEqual(['羽毛球']);
+  });
+  it('休息日不生成虚假完成，不能覆盖已有运动', async () => {
+    const f = await trainingFixture();
+    const rest = details(await f.preview({ project: '休息日', state: '休息日' }));
+    expect(details(await f.commit(rest.id))).toMatchObject({ state: 'completed' });
+    expect((await f.read())?.training).toMatchObject({ effort: 'rest', completed: false, projects: [] });
+    expect((await f.preview(done)).status).toBe(409);
   });
 
   it('关闭类别查询一律拒绝 FORBIDDEN；bills·transaction 查询保留只读接回', async () => {

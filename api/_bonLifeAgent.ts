@@ -10,6 +10,7 @@ import {
 } from './_bonfitBind.js';
 import type { BonfitAgentAuth } from './_bonfitAgentAuth.js';
 import { proofShapeIsValid, verifyPersonalConfirmation } from './_personalConfirmation.js';
+import { isFitEdit, planFitEdit, readFitRows, verifyFitEdit, writeFitEdit } from './_bonLifeFit.js';
 import { queryBonfit, readBonfitProjectNames } from './_bonfitTraining.js';
 import {
   calendarDateInTimeZone, decryptTickTickToken, readAllTickTickTasks, routineTaskDate, routineTaskPayload,
@@ -234,6 +235,20 @@ function independentRecordClosed(module: string, resource: string): boolean {
   return true;
 }
 
+// Only a new preview generated from the native training day may write to BonFit.
+// In particular, never replay a legacy independent-record preview into the web account.
+function closedPreview(preview: ActionPreview) {
+  if (preview.module === 'fit' && isFitEdit(preview.changes)) return false;
+  return independentRecordClosed(preview.module, String(preview.changes?.resource ?? ''));
+}
+
+function inFitAccount<T>(binding: WxBinding, work: () => Promise<T>) {
+  return runAccountRequest(() => {
+    authorizeAccountScope(binding.bonAccountId);
+    return work();
+  });
+}
+
 const INDEPENDENT_RECORD_CLOSED_MESSAGE = '该类别尚未接回原网页数据源，服务端已关闭读写与旧预览提交；请在网页操作';
 
 // 心情/眼睛（TEA-14557 fd932284；眼睛对齐前端 d888a3b0）原数据读写：bonlife:entries:v1:${年} 哈希、
@@ -347,7 +362,7 @@ export async function bonlifeStatus(subject: string, wxUin: string): Promise<Bon
         || (reference.retainUntil ?? 0) <= Date.now()
         || !['committing', 'uncertain', 'partial', 'done'].includes(preview.status)
         || isYimuReadonlyCard(preview)
-        || independentRecordClosed(preview.module, String(preview.changes?.resource ?? ''))) return null;
+        || closedPreview(preview)) return null;
       return {
         id: preview.previewId, scope: scopeOf(binding), module: preview.module, action: preview.action,
         ...(preview.module === 'well' ? { resource: preview.changes.resource } : {}),
@@ -383,7 +398,7 @@ export async function bonlifeStatus(subject: string, wxUin: string): Promise<Bon
         if (preview && preview.subject === subject && preview.bindingId === binding.bindingId
           && ['pending', 'committing', 'uncertain', 'partial'].includes(preview.status)
           && !isYimuReadonlyCard(preview)
-          && !independentRecordClosed(preview.module, String(preview.changes?.resource ?? ''))) {
+          && !closedPreview(preview)) {
           pendingOperationId = pending.previewId;
           pendingOperationModule = pending.module === 'done' || pending.module === 'orche' || isFiveModule(pending.module)
             ? pending.module : undefined;
@@ -1389,6 +1404,11 @@ export async function bonlifeQuery(subject: string, params: Record<string, unkno
     if (timezone !== 'Asia/Shanghai') return bonlifeError('INVALID', 400);
     const date = typeof params.date === 'string' ? params.date : '';
     if (date && !isRecordDate(date)) return bonlifeError('INVALID', 400);
+    if (module === 'fit' && (resource === 'record' || resource === 'plan')) {
+      if (!date) return bonlifeError('INVALID', 400);
+      const records = await inFitAccount(binding, () => readFitRows(date, resource));
+      return bonlifeOk({ scope, completeness: 'complete', records, updatedAt: iso() });
+    }
     if (module === 'fit' && resource === 'project') {
       // Date is the view context. The library is shared across training dates.
       const names = await runAccountRequest(() => {
@@ -1752,6 +1772,31 @@ export async function bonlifePreviewAction(subject: string, wxUin: string, appui
       return bonlifeError('INVALID', 400, '收支流水仅由一木导入，小工具与 PA 不提供新增、修改或删除');
     }
     // 阻点 3：未接回类别的新预览入口在服务端关闭（transaction 保留上方一木只读拒绝）。
+    if (previewModule === 'fit' && (resource === 'record' || resource === 'plan')) {
+      const checked = validateDraft('fit', resource, operation, params.change, params.target);
+      if (!checked.ok) return bonlifeError('INVALID', 400, checked.error);
+      const date = checked.draft.date;
+      const proposed = await inFitAccount(binding, () =>
+        planFitEdit(resource, operation, checked.draft, params.target as string | undefined));
+      if (!proposed) return bonlifeError('CONFLICT', 409, '请检查当天已有的运动和计划');
+      const { before, after, edit } = proposed;
+      const previewId = randomUUID();
+      const label = spec.label;
+      const record: ActionPreview = {
+        previewId, kind: 'action', subject, appuin, wxUin, bonAccountId: binding.bonAccountId,
+        bindingId: binding.bindingId, authVersion: bindingAuthVersion(binding), module: 'fit', action: operation,
+        target: { projectId: edit.recordId, projectName: label }, changes: { ...edit }, before, after,
+        external: { service: 'BonFit', operation, affects: ['fit'] },
+        connectionId: '', status: 'pending', createdAt: iso(now), updatedAt: iso(now),
+        expiresAt: now + BONLIFE_PREVIEW_TTL_SECONDS * 1000, retainUntil: now + OPERATION_RETAIN_SECONDS * 1000,
+      };
+      const saved = await rawKv.set(bonlifePreviewKey(previewId), record, { nx: true, ex: OPERATION_RETAIN_SECONDS });
+      if (!saved) throw new Error('运动预览保存失败');
+      return bonlifeOk({ scope, id: previewId, operation, account: accountLabel(binding), module: 'fit', resource,
+        target: before ? label + '/' + before.id : label, date, before, after, expiresAt: record.expiresAt,
+        impact: (operation === 'delete' ? '删除' : operation === 'update' ? '修改' : '新增') +
+          ' BonFit ' + date + ' 的「' + (after ?? before)!.project + '」。' });
+    }
     if (independentRecordClosed(previewModule, resource)) {
       return bonlifeError('FORBIDDEN', 403, INDEPENDENT_RECORD_CLOSED_MESSAGE);
     }
@@ -1938,7 +1983,7 @@ function previewOutcome(preview: ActionPreview, scope: string): BonlifeResponse 
   return bonlifeOk({
     scope, state, id: preview.previewId, module: preview.module, action: preview.action,
     target, before: preview.before, after: preview.after,
-    ...(preview.module === 'well' ? { resource: preview.changes.resource, date: preview.changes.date } : {}),
+    ...(preview.module === 'well' || preview.module === 'fit' ? { resource: preview.changes.resource, date: preview.changes.date } : {}),
     ...(enriched ? { result: enriched } : {}),
   });
 }
@@ -2030,9 +2075,12 @@ export async function bonlifeCommit(subject: string, params: Record<string, unkn
   const scope = scopeOf(binding);
   const preview = await rawKv.get<ActionPreview>(bonlifePreviewKey(params.id));
   if (!preview || preview.subject !== subject) return bonlifeError('EXPIRED', 404, '预览不存在或已失效');
+  if (preview.module === 'fit' && isFitEdit(preview.changes) &&
+      (preview.bindingId !== binding.bindingId || preview.bonAccountId !== binding.bonAccountId ||
+       preview.authVersion !== bindingAuthVersion(binding))) return bonlifeError('ACCESS', 403);
   // 阻点 3：未接回类别的旧预览（含已提交过的）在 claim 之前一律拒绝——不改预览
   // 状态、不发生任何写入；一木流水卡由下方专门检查处理。
-  if (independentRecordClosed(preview.module, String(preview.changes?.resource ?? ''))) {
+  if (closedPreview(preview)) {
     return bonlifeError('FORBIDDEN', 403, '该类别尚未接回原网页数据源，旧预览提交已关闭，未发生任何写入');
   }
   if (preview.status !== 'pending') {
@@ -2092,6 +2140,20 @@ export async function bonlifeCommit(subject: string, params: Record<string, unkn
     if (code === 4) return bonlifeError('ACCESS', 403, '授权已变化，请重新绑定或刷新');
     return previewOutcome(latest, scope);
   }
+  if (preview.module === 'fit' && isFitEdit(preview.changes)) {
+    const edit = preview.changes;
+    let state: 'done' | 'failed' | 'uncertain' = 'uncertain';
+    try {
+      const saved = await inFitAccount(binding, () => writeFitEdit(edit));
+      if (!saved) state = 'failed';
+      else if (await inFitAccount(binding, () => verifyFitEdit(edit))) state = 'done';
+    } catch {
+      // The response may have been lost after SAVE_LIFE_ENTRY. Only re-read, never resubmit.
+    }
+    await finishPreview(preview, state, state === 'done' ? fitReceipt(preview) : {});
+    if (state === 'uncertain') await markPendingOperation(binding, preview);
+    return previewOutcome(preview, scope);
+  }
   if (preview.kind === 'orche') return commitOrche(preview, scope, binding, planSeqAtCommit);
   if (preview.module === 'well' && (String(preview.changes.resource ?? '') === 'mood' || String(preview.changes.resource ?? '') === 'eyes')) {
     return commitMood(preview, scope, binding, String(preview.changes.resource) as WellKind);
@@ -2100,6 +2162,11 @@ export async function bonlifeCommit(subject: string, params: Record<string, unkn
   if (preview.module === 'done' && preview.action === 'update') return commitTodoUpdate(preview, scope, binding);
   if (preview.module === 'done' && preview.action === 'delete') return commitTodoDelete(preview, scope, binding);
   return commitTodoAdd(preview, scope, binding);
+}
+
+function fitReceipt(p: ActionPreview) {
+  return { module: 'fit', resource: p.changes.resource, date: p.changes.date, operation: p.action,
+    recordId: p.changes.recordId, record: p.after, readback: p.after, readbackVerified: true };
 }
 
 async function commitFiveRecord(preview: ActionPreview, scope: string, binding: WxBinding): Promise<BonlifeResponse> {
@@ -3128,7 +3195,7 @@ export async function bonlifeCancel(subject: string, params: Record<string, unkn
     return bonlifeError('EXPIRED', 404, '预览不存在或已失效');
   }
   // 阻点 3：未接回类别的旧预览取消关闭（不回传卡片内容；卡片保留至 TTL 自然过期）。
-  if (independentRecordClosed(preview.module, String(preview.changes?.resource ?? ''))) {
+  if (closedPreview(preview)) {
     return bonlifeError('FORBIDDEN', 403, '该类别尚未接回原网页数据源，旧预览取消已关闭');
   }
   // 一木只读：旧流水卡不再取消（不回传卡片内容；卡片保留至 TTL 自然过期，status 已不重挂）。
@@ -3158,7 +3225,7 @@ export async function bonlifeResult(subject: string, params: Record<string, unkn
     return bonlifeError('EXPIRED', 404, '预览不存在或已失效');
   }
   // 阻点 3：未接回类别的旧预览回读关闭（不返卡片内容、不做独立表回算）。
-  if (independentRecordClosed(preview.module, String(preview.changes?.resource ?? ''))) {
+  if (closedPreview(preview)) {
     return bonlifeError('FORBIDDEN', 403, '该类别尚未接回原网页数据源，旧预览回读已关闭');
   }
   // 一木只读：旧流水卡任何状态都不回读——不返卡片内容或内部快照，
@@ -3212,6 +3279,20 @@ export async function bonlifeResult(subject: string, params: Record<string, unkn
     }
   }
   const resultModule = preview.module;
+  if (resultModule === 'fit' && isFitEdit(preview.changes)) {
+    const denied = requireModule(binding, 'fit', false);
+    if (denied) return denied;
+    const edit = preview.changes;
+    if ((preview.status === 'uncertain' || preview.status === 'committing') &&
+        await inFitAccount(binding, () => verifyFitEdit(edit))) {
+      preview.status = 'done';
+      preview.result = fitReceipt(preview);
+      const remaining = (preview.retainUntil ?? 0) - Date.now();
+      if (remaining > 0) await rawKv.set(bonlifePreviewKey(preview.previewId), preview, { px: remaining });
+      await clearPendingOperation(binding, preview);
+    }
+    return previewOutcome(preview, scope);
+  }
   const wellKind = resultModule === 'well' && (String(preview.changes.resource ?? '') === 'mood' || String(preview.changes.resource ?? '') === 'eyes')
     ? (String(preview.changes.resource) as WellKind) : null;
   // 心情/眼睛（TEA-14557 fd932284；眼睛对齐前端 d888a3b0）原号回读：重读网页原数据 {kind}:日期 字段，核实 text 与版本。

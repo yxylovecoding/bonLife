@@ -542,6 +542,24 @@ function evalPair(value: unknown): [boolean, LifeEntry | null] {
   return [Number(value[0]) === 1, entry];
 }
 
+// Both mini tools edit the same web entry and training index, with the same revision check.
+// The caller must already have entered the authorized account scope.
+export async function saveTrainingDay(date: string, base: string, revision: string, text: string, training?: TrainingRecord) {
+  const entry = { text, revision, ...(training ? { training } : {}) };
+  return evalPair(await accountKv.eval(SAVE_LIFE_ENTRY, [entriesKey(Number(date.slice(0, 4))), LIFE_TRAINING_ENTRIES_KEY],
+    [`training:${date}`, base, revision, JSON.stringify(entry), '', '']));
+}
+
+export async function trainingSnapshot(date: string) {
+  const [settings, entry] = await Promise.all([librarySettings(), readEntry(date)]);
+  const { tasks, completions } = await readTrainingProjectSourcesWithCompletions(settings);
+  const projects = visibleLibraryFromSources(settings, tasks);
+  const synced = syncedNamesOn(date, completions);
+  return { entry, projects, synced, libraryRevision: settings.revision };
+}
+
+export { readEntry as readTrainingDay, resolveChange as resolveTrainingChange, explicitRecord as buildTrainingRecord };
+
 export async function commitBonfitDay(wxUin: string, previewId: string, now = Date.now(), existingOnly = false): Promise<BonfitResult> {
   if (!PREVIEW_ID.test(previewId)) return invalid('预览不存在或已失效');
   return withBinding(wxUin, async uin => {
@@ -554,12 +572,7 @@ export async function commitBonfitDay(wxUin: string, previewId: string, now = Da
     const [projects, completions] = await Promise.all([library(), readTrainingCompletions()]);
     const syncedNames = syncedNamesOn(preview.date, completions);
     const mutationId = randomBytes(16).toString('hex');
-    const year = Number(preview.date.slice(0, 4));
-    const field = `training:${preview.date}`;
-    const entry = { text: preview.text, revision: mutationId, ...(preview.after ? { training: preview.after } : {}) };
-    const saved = await accountKv.eval(SAVE_LIFE_ENTRY, [entriesKey(year), LIFE_TRAINING_ENTRIES_KEY],
-      [field, preview.baseRevision, mutationId, JSON.stringify(entry), '', '']);
-    const [ok, stored] = evalPair(saved);
+    const [ok, stored] = await saveTrainingDay(preview.date, preview.baseRevision, mutationId, preview.text, preview.after);
     await accountKv.del(previewKey(id));
     const day = includeSyncedCompletions(preview.date, dayView(preview.date, stored, projects), syncedNames, projects);
     if (!ok) return { status: 409, body: { error: '这一天的记录已在其他地方更新', current: day } };
