@@ -11,7 +11,7 @@ import { readSwimmingCycle } from './_lifeSwimming.js';
 import { shanghaiDay } from './_lifeDone.js';
 import type { CycleSettings } from '../src/utils/bonLife.js';
 import { CYCLE_GUIDANCE, cycleDay } from '../src/utils/lifeCycle.js';
-import { isSwimmingTraining, recordedTrainingProjects, rollingTrainingPlan, trainingIdentity, trainingPlanLibrary, type TrainingSource } from '../src/utils/lifeTraining.js';
+import { activeTrainingRoutine, isSwimmingTraining, recordedTrainingProjects, rollingTrainingPlan, trainingIdentity, trainingPlanLibrary, type TrainingSource } from '../src/utils/lifeTraining.js';
 
 const addDays = (date: string, count: number) => new Date(Date.parse(`${date}T00:00:00Z`) + count * 86_400_000).toISOString().slice(0, 10);
 const minutesIn = (text: string) => {
@@ -51,6 +51,8 @@ export function buildTrainingBriefing(today: string, source: TrainingSource, cyc
         const key = trainingIdentity(task);
         if (completed?.has(key)) reasons.push(`${task.name}已完成，其他项目继续保留`);
         else if (isSwimmingTraining(task)) reasons.push(`${task.name}跟随洗头日并避开经期，可与当天运动并存`);
+        else if (activeTrainingRoutine(source.settings) === 'weekly'
+          && source.settings?.weekly?.[new Date(date).getUTCDay()] === task.name) reasons.push(`每周安排·${task.name}`);
         else if (projected.has(key)) reasons.push(`${task.name}继续轮换；本次预排已在 ${projected.get(key)} 安排，后续仍按实际完成调整`);
         else reasons.push(last.get(key) ? `${task.name}上次实际完成于 ${last.get(key)}，本轮按最久未练优先`
           : `${task.name}尚无匹配的完成记录，优先补齐轮换项目`);

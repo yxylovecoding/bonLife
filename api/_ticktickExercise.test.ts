@@ -40,6 +40,20 @@ function fakeApi(...tasks: TickTickTask[]) {
 beforeEach(() => { data.clear(); training.mockReset(); });
 
 describe('与网页共用实际完成轮换', () => {
+  it.each(['weekly', 'rotation'] as const)('%s 仅排期健身父任务，未设日期的部位不单独排期', async routine => {
+    const repeatFlag = 'RRULE:FREQ=WEEKLY;BYDAY=TU,TH,SA';
+    const parent = workout({ id: 'gym', title: '健身', content: '(40m)\n运动💪🏻是生活的第一个锚点🪝', repeatFlag });
+    const child = workout({ parentId: 'gym', startDate: undefined, dueDate: undefined, repeatFlag: undefined });
+    training.mockResolvedValue({ year: 2026, connected: true, syncedAt: null,
+      settings: { revision: '', projects: [], routine, weekly: ['有氧', '有氧', '健身', '有氧', '健身', '有氧', '健身'] },
+      tasks: [parent, child].map(t => ({ id: 'life:' + t.id, name: t === parent ? '健身' : '全身力训',
+        title: t.title, schedule: '', dates: [], notes: '', links: [] })) });
+    const f = fakeApi(parent, child);
+    const result = await syncExerciseSchedule(f.api, { rolling: true, rollingOnly: true, connectionId: 'account', ...options('2026-10-05T10:00:00') });
+    expect([...result.fixedDates]).toEqual([['gym', routine === 'weekly' ? '2026-10-06' : '2026-10-05']]);
+    expect(f.stored.get('gym')?.repeatFlag).toBe(repeatFlag);
+    expect(f.stored.get(child.id)).toEqual(child);
+  });
   it('只移动有氧父任务，保留四天循环和无日期子项', async () => {
     const repeatFlag = 'RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR,SU';
     const parent = workout({ id: 'cardio', title: '有氧', content: '(30m)\n运动💪🏻是生活的第一个锚点🪝', repeatFlag });

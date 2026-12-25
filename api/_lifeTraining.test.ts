@@ -41,6 +41,13 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe('TickTick 训练来源', () => {
+  it('只识别带运动锚点的健身，完成不拆成分部位记录', () => {
+    const rows = [task({ id: 'gym', title: '健身', content: '(40m)\n运动💪🏻是生活的第一个锚点🪝' }),
+      task({ id: 'other', title: '健身' })];
+    expect(selectTrainingTasks(rows).map(t => t.id)).toEqual(['gym']);
+    expect(trainingCompletions(rows.map(t => ({ ...t, status: 2, completedTime: '2026-12-26T01:00:00Z' })),
+      '2026-12-26')).toEqual([{ project: '健身', date: '2026-12-26' }]);
+  });
   it('按备注识别有氧父任务，排除同名普通事项及子项', () => {
     const parent = task({ id: 'cardio', title: '有氧', content: '(30m)\n运动💪🏻是生活的第一个锚点🪝' });
     const rows = [parent, task({ id: 'other', title: '有氧' }), task({ title: 'HIIT', parentId: parent.id }),

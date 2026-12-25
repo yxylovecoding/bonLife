@@ -14,10 +14,10 @@ export const trainingDisplayName = (name: string) => TRAINING_SAME_PROJECTS[trai
 export const isTrainingTitle = (title: string) => trainingProjectKey(title).includes(TRAINING_MARKER)
   && trainingProjectKey(title) !== TRAINING_MARKER;
 // The grouped TickTick task keeps the exercise marker in its notes so its title stays short.
-export const isCardioParent = (task?: { title: string; content?: string | null }) =>
-  task?.title === '有氧' && trainingProjectKey(task.content ?? '').includes(TRAINING_MARKER);
+export const isGroupedTrainingParent = (task?: { title: string; content?: string | null }) =>
+  (task?.title === '有氧' || task?.title === '健身') && trainingProjectKey(task.content ?? '').includes(TRAINING_MARKER);
 export const isTrainingTask = (task: { title: string; content?: string | null }) =>
-  isTrainingTitle(task.title) || isCardioParent(task);
+  isTrainingTitle(task.title) || isGroupedTrainingParent(task);
 export const trainingName = (title: string) => (title.includes('运动') ? title.slice(0, title.indexOf('运动')).replace(/[\s·—\-:：]+$/u, '').trim() : title) || title;
 
 export const TRAINING_TAGS = ['有氧', '力量'] as const;
@@ -26,7 +26,7 @@ export const isTrainingCategory = (name: string) => /^(有氧|力量)(运动|训
 export function trainingTags(project: { name: string; tags?: TrainingTag[] }): TrainingTag[] {
   if (project.tags) return project.tags;
   if (/爬坡|游泳|跑步|骑行|单车|椭圆机|燃脂操|有氧|HIIT/i.test(project.name)) return ['有氧'];
-  if (/力量|力训|臀|腿|上半身|下半身|背|胸|哑铃/.test(project.name)) return ['力量'];
+  if (project.name === '健身' || /力量|力训|臀|腿|上半身|下半身|背|胸|哑铃/.test(project.name)) return ['力量'];
   return [];
 }
 
@@ -57,7 +57,7 @@ export interface TrainingSource {
 }
 
 export interface TrainingProject { key: string; name: string; notes: string; rotation: boolean; tags?: TrainingTag[] }
-export const WEEKLY_TRAINING = ['自动', '力量', '有氧'] as const;
+export const WEEKLY_TRAINING = ['自动', '健身', '力量', '有氧'] as const;
 export type WeeklyTraining = typeof WEEKLY_TRAINING[number];
 export const TRAINING_ROUTINES = { rotation: '自动轮换', weekly: '每周训练' } as const;
 export type TrainingRoutine = keyof typeof TRAINING_ROUTINES;
@@ -113,7 +113,7 @@ export function trainingLibrary(tasks: TrainingTask[], settings = DEFAULT_TRAINI
   for (const task of tasks) {
     const previous = [...library.values()].find(value => trainingProjectKey(value.name) === trainingProjectKey(task.name));
     const key = previous ? trainingIdentity(previous) : trainingIdentity(task);
-    library.set(key, { ...task, key, name: trainingDisplayName(task.name), rotation: task.rotation ?? true,
+    library.set(key, { ...task, key, name: trainingDisplayName(task.name), rotation: task.rotation ?? (task.name !== '健身'),
       aliases: [...new Set([...(previous?.aliases ?? []), ...(task.aliases ?? []), trainingIdentity(task)])] });
   }
   for (const project of settings.projects) {
@@ -135,6 +135,12 @@ export function trainingPlanLibrary(tasks: TrainingTask[], settings?: TrainingSe
   if (parent || (activeTrainingRoutine(settings) === 'weekly' && settings?.weekly?.includes('有氧'))) {
     library.push({ id: 'template:有氧', title: '有氧', schedule: '', dates: [], notes: '', links: [],
       ...parent, key: '有氧', name: '有氧', rotation: false, tags: ['有氧'] });
+  }
+  // A fixed gym day works before the first TickTick sync as well.
+  if (activeTrainingRoutine(settings) === 'weekly' && settings?.weekly?.includes('健身')
+    && !library.some(task => task.name === '健身')) {
+    library.push({ id: 'template:健身', title: '健身', name: '健身', key: '健身', rotation: false,
+      tags: ['力量'], schedule: '', dates: [], notes: '', links: [] });
   }
   return library;
 }
@@ -182,7 +188,7 @@ export function personalTraining(date: string, tasks: TrainingTask[], settings: 
   if (effort === 'easy' || (phase?.phase === 'menstrual' && phase.day <= 3)) return '轻松散步 15 分钟 · 舒缓拉伸 5 分钟';
   if (!tasks.length) return '休息 · 可选散步或拉伸';
   return [...new Set(tasks.map((task) => {
-    if (!phase || task.name === '有氧') return task.name;
+    if (!phase || task.name === '有氧' || task.name === '健身') return task.name;
     if (phase?.phase === 'menstrual' || phase?.phase === 'lateLuteal') {
       if (phase.phase === 'menstrual' && /HIIT|间歇/i.test(task.name)) return '低强度有氧 20 分钟';
       return `${task.name} · 轻量`;
@@ -379,6 +385,7 @@ export function rollingTrainingPlan(year: number, month: number, today: string, 
     const main = scheduled.length ? scheduled.filter(task => allowed(task, date) && !isSwimmingTraining(task) && !mainDone
       && !(phase?.phase === 'menstrual' && /HIIT|间歇/i.test(task.name))) : tasks.filter((task) => {
       if (mainDone || isSwimmingTraining(task) || !allowed(task, date) || ruled.has(trainingIdentity(task))) return false;
+      if (slot === '健身') return task.name === '健身';
       if (slot === '有氧') return trainingIdentity(task) === '有氧';
       if (task.rotation === false || (slot !== '自动' && !trainingTags(task).includes(slot))) return false;
       if (phase?.phase === 'menstrual' && /HIIT|间歇/i.test(task.name)) return false;

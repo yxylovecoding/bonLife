@@ -31,7 +31,7 @@ export default function LifeTrainingSettings({ initial, tasks, year, onSave, onC
   }
   function chooseRoutine(value: TrainingRoutine) {
     if (routine === value) return;
-    const weekly: WeeklyTraining[] = draft.weekly ?? ['有氧', '有氧', '力量', '有氧', '力量', '有氧', '力量'];
+    const weekly: WeeklyTraining[] = draft.weekly ?? ['有氧', '有氧', '健身', '有氧', '健身', '有氧', '健身'];
     change({ ...draft, routine: value, weekly });
   }
   function update(project: TrainingProject) {

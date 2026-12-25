@@ -3,7 +3,7 @@ import ICAL from 'ical.js';
 import { cycleDay } from '../src/utils/lifeCycle.js';
 import type { CycleSettings } from '../src/utils/bonLife.js';
 import { swimmingHairWashDates, type HairWashSchedule } from '../src/utils/lifeSwimming.js';
-import { isSwimmingTraining, isTrainingTask, recordedTrainingProjects, rollingTrainingPlan, trainingIdentity, trainingPlanLibrary,
+import { isGroupedTrainingParent, isSwimmingTraining, isTrainingTask, recordedTrainingProjects, rollingTrainingPlan, trainingIdentity, trainingPlanLibrary,
   trainingName, trainingProjectKey, type TrainingSource, type TrainingTask } from '../src/utils/lifeTraining.js';
 import { readHairWashSchedule, readSwimmingCycle } from './_lifeSwimming.js';
 import { hasTaskLocation } from './_ticktickLocation.js';
@@ -246,6 +246,15 @@ export async function syncExerciseSchedule(api: TickTickApi, options: {
       const group = variants.get(trainingIdentity(project));
       return !group || group.some(task => allows(task, date));
     });
+    // In automatic rotation a concrete workout can still be selected in
+    // BonFit. Schedule its grouped parent, never the undated option itself.
+    for (const task of candidates) {
+      if (!task.parentId || taskDay(task) || !isTrainingTask(task)) continue;
+      const parent = byId.get(task.parentId);
+      if (!parent || parent.title !== '健身' || !isGroupedTrainingParent(parent)) continue;
+      const day = dates.get(keyFor(task)), key = keyFor(parent);
+      if (day && day < (dates.get(key) ?? '9999-12-31')) dates.set(key, day);
+    }
     const swimmingKeys = new Set(library.filter(isSwimmingTraining).map(trainingIdentity));
     const planned: { candidate: TickTickTask; target: string }[] = [];
     for (const [key, group] of variants) {

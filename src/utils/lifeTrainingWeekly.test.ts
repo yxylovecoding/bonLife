@@ -31,6 +31,28 @@ describe('按星期安排训练类型', () => {
     expect(result.plans.get('2026-12-28')).toMatchObject({ completed: true, plan: '轻有氧快走' });
     expect(result.plans.get('2026-12-30')?.effort).toBe('rest');
   });
+  it('健身日跨月只显示健身，切回轮换仍可选择部位，完成健身不代记部位', () => {
+    const gym = parseTrainingSettings({ ...settings, routine: 'weekly', weekly: ['有氧', '有氧', '健身', '有氧', '健身', '有氧', '健身'] });
+    const parent = { ...source.tasks[0], id: 'parent', title: '健身', name: '健身' };
+    const input = { ...source, settings: gym, tasks: [...source.tasks, parent] };
+    const start = '2026-12-26';
+    for (const [year, month] of [[2026, 12], [2027, 1]]) {
+      const { plans } = rollingTrainingPlan(year, month, start, input, DEFAULT_CYCLE, [], {});
+      for (const [day, record] of plans) {
+        if (day < start) continue;
+        const name = [2, 4, 6].includes(new Date(day).getUTCDay()) ? '健身' : '有氧';
+        expect(record, day).toMatchObject({ plan: name, projects: [name], completed: false });
+      }
+    }
+    const beforeSync = rollingTrainingPlan(2026, 12, start, { ...source, settings: gym }, DEFAULT_CYCLE, [], {});
+    expect(beforeSync.plans.get(start)?.plan).toBe('健身');
+    const done = rollingTrainingPlan(2026, 12, start, { ...input, completions: [{ date: start, project: '健身' }] }, DEFAULT_CYCLE, [], {});
+    expect(done.plans.get(start)).toMatchObject({ completed: true, projects: ['健身'] });
+    expect(done.coverage.some(row => row.completed)).toBe(false);
+    const rotation = rollingTrainingPlan(2026, 12, start, { ...input, settings: { ...gym, routine: 'rotation' } }, DEFAULT_CYCLE, [], {});
+    expect(rotation.coverage.map(row => row.task.name)).toEqual(expect.arrayContaining(['上半身', '全身力训', '臀腿']));
+    expect(rotation.coverage.map(row => row.task.name)).not.toContain('健身');
+  });
   it('跨年每周三次力量、四次统一有氧，不强制具体项目', () => {
     const start = '2026-12-25';
     for (const [year, month] of [[2026, 12], [2027, 1]]) {
