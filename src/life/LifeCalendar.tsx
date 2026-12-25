@@ -22,7 +22,7 @@ import { useOrchestrate } from './useOrchestrate';
 import LifeOrchestrator from './LifeOrchestrator';
 import { useLifeTraining } from './useLifeTraining';
 import { needsPeriodSync } from './calendarSync';
-import { DEFAULT_TRAINING_SETTINGS, monthlyTrainingPlan, plannedTraining, rollingTrainingPlan, trainingIdentity, trainingLibrary, type TrainingSource } from '../utils/lifeTraining';
+import { activeTrainingRoutine, TRAINING_ROUTINES, DEFAULT_TRAINING_SETTINGS, monthlyTrainingPlan, plannedTraining, rollingTrainingPlan, trainingIdentity, trainingLibrary, type TrainingSource } from '../utils/lifeTraining';
 import LifeTrainingSettings from './LifeTrainingSettings';
 import LifeAssistantBind from './LifeAssistantBind';
 import { symptomHistory } from '../utils/lifeSymptoms';
@@ -237,7 +237,7 @@ export default function LifeCalendar({ app, owner, onExpired }: { app: LifeAppKi
       setWellEditing({ date, section });
     }} />}
     {kind === 'training' && <div className="life-training-heading"><div><h2>{month} 月运动计划</h2>
-      <p role="status">{todayLoading ? '安排中…' : rolling ? `近 7 天 · 已完成 ${rolling.coverage.filter((item) => item.completed).length} / ${rolling.coverage.length} 项` : !hasCycle ? '待设置经期' : futurePlanCount ? `后续 ${futurePlanCount} 天已安排 · 按体感调整` : '历史运动'}</p></div>
+      <p role="status">{todayLoading ? '安排中…' : rolling ? `${TRAINING_ROUTINES[activeTrainingRoutine(trainingSource.current?.settings)]} · 近 7 天已完成 ${rolling.coverage.filter((item) => item.completed).length} / ${rolling.coverage.length} 项` : !hasCycle ? '待设置经期' : futurePlanCount ? `后续 ${futurePlanCount} 天已安排 · 按体感调整` : '历史运动'}</p></div>
       <div className="life-training-actions"><button onClick={() => { setSelection((previous) => ({ ...previous, kind: 'body' })); setSaved(false); }}>身体数据 <span aria-hidden="true">›</span></button></div>
     </div>}
     {kind === 'body' && <div className="life-training-heading"><h2>身体数据</h2>

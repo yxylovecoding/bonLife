@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CYCLE } from './bonLife';
-import { parseTrainingSettings, rollingTrainingPlan, type TrainingSource } from './lifeTraining';
+import { activeTrainingRoutine, parseTrainingSettings, rollingTrainingPlan, type TrainingSource } from './lifeTraining';
 
 const settings = parseTrainingSettings({ projects: [], revision: '', weekly: ['有氧', '轻有氧', '力量', '有氧', '力量', '轻有氧', '力量'] });
 const source: TrainingSource = { year: 2026, connected: true, syncedAt: null, settings,
@@ -8,6 +8,29 @@ const source: TrainingSource = { year: 2026, connected: true, syncedAt: null, se
     ({ id: name, name, title: name, schedule: '', dates: [], notes: '', links: [] })) };
 
 describe('按星期安排训练类型', () => {
+  it('旧数据保持原来的方案，切换再切回不改变预测或七天安排', () => {
+    const legacy = { projects: [], revision: '' };
+    const rotation = parseTrainingSettings({ ...settings, routine: 'rotation' });
+    const weekly = parseTrainingSettings({ ...rotation, routine: 'weekly' });
+    expect(activeTrainingRoutine(legacy)).toBe('rotation');
+    expect(activeTrainingRoutine(settings)).toBe('weekly');
+    expect(activeTrainingRoutine(rotation)).toBe('rotation');
+    expect(weekly.weekly).toEqual(settings.weekly);
+    const run = (config: typeof settings) => rollingTrainingPlan(2026, 12, '2026-12-21',
+      { ...source, settings: config }, DEFAULT_CYCLE, [], {}).plans;
+    expect(run(rotation)).toEqual(run(legacy));
+    expect(run(weekly)).toEqual(run(settings));
+    expect(run(weekly)).not.toEqual(run(rotation));
+  });
+  it('切回轮换后保留已完成的轻有氧和手动训练', () => {
+    const rotation = parseTrainingSettings({ ...settings, routine: 'rotation' });
+    const result = rollingTrainingPlan(2026, 12, '2026-12-29', { ...source, settings: rotation,
+      completions: [{ date: '2026-12-28', project: '轻有氧快走' }] }, DEFAULT_CYCLE, [], {
+      'training:2026-12-30': { text: '', revision: '', training: { mode: 'manual', plan: '休息', effort: 'rest', completed: false } },
+    });
+    expect(result.plans.get('2026-12-28')).toMatchObject({ completed: true, plan: '轻有氧快走' });
+    expect(result.plans.get('2026-12-30')?.effort).toBe('rest');
+  });
   it('跨年每周三次力量、四次有氧，轻有氧不挤掉后续力量', () => {
     const start = '2026-12-25';
     for (const [year, month] of [[2026, 12], [2027, 1]]) {

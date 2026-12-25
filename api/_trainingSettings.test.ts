@@ -41,6 +41,23 @@ describe('训练项目保存与复用接口', () => {
     await call(); expect((await call()).status).toBe(200);
     expect((await call('POST', { ...input, mutationId: 'training-987654321' })).status).toBe(409);
   });
+  it('保存后重新读取两个方案，保留自定义星期和项目', async () => {
+    const weekly = ['有氧', '力量', '自动', '轻有氧', '力量', '有氧', '自动'];
+    let revision = '';
+    for (const [index, routine] of ['weekly', 'rotation', 'weekly'].entries()) {
+      const mutationId = 'routine-settings-' + index;
+      const next = { ...settings, weekly, routine, revision };
+      expect((await call('POST', { ...input, mutationId, settings: next })).status).toBe(200);
+      revision = mutationId;
+      expect((await call('GET')).body.settings).toEqual({ ...next, revision });
+    }
+  });
+  it('拒绝未知方案和缺少课表的每周方案', async () => {
+    for (const routine of ['unknown', 'weekly']) {
+      expect((await call('POST', { ...input, settings: { ...settings, routine } })).status).toBe(400);
+    }
+    expect(evalMock).not.toHaveBeenCalled();
+  });
   it('拒绝无效设置、未登录和跨来源写入', async () => {
     expect((await call('POST', { ...input, settings: { ...settings, projects: [{ ...settings.projects[0], tags: ['无效标签'] }] } })).status).toBe(400);
     expect((await call('POST', { ...input, settings: { ...settings, projects: [{}] } })).status).toBe(400);

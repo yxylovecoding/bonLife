@@ -99,7 +99,8 @@ async function librarySettings(): Promise<TrainingSettings> {
   const settings = await accountKv.hget<TrainingSettings>(LIFE_SETTINGS_KEY, 'trainingProjects');
   const projects = Array.isArray(settings?.projects)
     ? settings.projects.filter(item => item && typeof item.key === 'string' && typeof item.name === 'string') : [];
-  return { projects, ...(settings?.weekly ? { weekly: settings.weekly } : {}), revision: typeof settings?.revision === 'string' ? settings.revision : '' };
+  return { projects, ...(settings?.weekly ? { weekly: settings.weekly } : {}),
+    ...(settings?.routine ? { routine: settings.routine } : {}), revision: typeof settings?.revision === 'string' ? settings.revision : '' };
 }
 
 async function library(): Promise<TrainingProject[]> {

@@ -53,8 +53,18 @@ export interface TrainingSource {
 export interface TrainingProject { key: string; name: string; notes: string; rotation: boolean; tags?: TrainingTag[] }
 export const WEEKLY_TRAINING = ['自动', '力量', '有氧', '轻有氧'] as const;
 export type WeeklyTraining = typeof WEEKLY_TRAINING[number];
-// Same weekday indices as TrainingPlanRule (Sunday = 0).
-export interface TrainingSettings { projects: TrainingProject[]; revision: string; weekly?: WeeklyTraining[] }
+export const TRAINING_ROUTINES = { rotation: '自动轮换', weekly: '每周训练' } as const;
+export type TrainingRoutine = keyof typeof TRAINING_ROUTINES;
+export interface TrainingSettings {
+  projects: TrainingProject[];
+  revision: string;
+  routine?: TrainingRoutine;
+  weekly?: WeeklyTraining[]; // Same weekday indices as TrainingPlanRule (Sunday = 0).
+}
+// Existing accounts used the presence of a weekly schedule as their only switch.
+export function activeTrainingRoutine(settings?: TrainingSettings): TrainingRoutine {
+  return settings?.routine ?? (settings?.weekly ? 'weekly' : 'rotation');
+}
 const LIGHT_CARDIO = '轻有氧快走';
 export interface TrainingPlanRule { key: string; weekdays: number[] }
 export interface TrainingPlan { revision: string; rules: TrainingPlanRule[] }
@@ -82,7 +92,11 @@ export function parseTrainingSettings(value: unknown): TrainingSettings {
   const weekly = input.weekly;
   if (weekly !== undefined && (!Array.isArray(weekly) || weekly.length !== 7
     || !Array.from(weekly).every(day => WEEKLY_TRAINING.includes(day)))) throw new Error('每周训练安排无效');
-  return { projects, revision: input.revision, ...(weekly?.some(day => day !== '自动') ? { weekly: [...weekly] } : {}) };
+  const routine = input.routine;
+  if (routine !== undefined && routine !== 'rotation' && routine !== 'weekly') throw new Error('训练方案无效');
+  if (routine === 'weekly' && !weekly) throw new Error('每周训练安排不完整');
+  return { projects, revision: input.revision, ...(routine ? { routine } : {}),
+    ...(weekly && (routine || weekly.some(day => day !== '自动')) ? { weekly: [...weekly] } : {}) };
 }
 
 export function trainingLibrary(tasks: TrainingTask[], settings = DEFAULT_TRAINING_SETTINGS): TrainingTask[] {
@@ -283,7 +297,8 @@ export function rollingTrainingPlan(year: number, month: number, today: string, 
   // Missed automatic entries are not activity. Only actual completions seed
   // recovery; future projected sessions are added below without saving history.
   const isMainProject = (key: string) => { const resolved = resolveKey(key); return resolved ? !isSwimmingTraining(byKey.get(resolved)!) : !key.includes('游泳'); };
-  // A recovery walk occupies the daily slot, but does not consume the hard-session allowance.
+  // Switching routines only changes future slots. Past walks remain active recovery.
+  const weekly = activeTrainingRoutine(source.settings) === 'weekly' ? source.settings?.weekly : undefined;
   const lightWalk = source.settings?.weekly?.includes('轻有氧') ? resolveKey(LIGHT_CARDIO) : undefined;
   const countsForRecovery = (key: string) => isMainProject(key) && (!lightWalk || resolveKey(key) !== lightWalk);
   const activeDays = new Set([...actual].filter(([, projects]) => [...projects].some(countsForRecovery)).map(([date]) => date));
@@ -334,7 +349,7 @@ export function rollingTrainingPlan(year: number, month: number, today: string, 
     const phase = cycleDay(date, settings, periods);
     const mainDone = done.some(task => !isSwimmingTraining(task));
     const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
-    const slot = source.settings?.weekly?.[weekday] ?? '自动';
+    const slot = weekly?.[weekday] ?? '自动';
     const ruled = new Set((source.plan?.rules ?? []).map(rule => rule.key));
     const scheduled = (source.plan?.rules ?? []).filter(rule => rule.weekdays.includes(weekday))
       .map(rule => byKey.get(rule.key)).filter((task): task is TrainingTask => Boolean(task));
