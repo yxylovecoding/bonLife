@@ -9,9 +9,10 @@ import { bindingSubject, canonicalWxUin, isBonAccountId, wxBindKey, type WxBindi
 import { writeGrantKey, type MiniToolWriteAuth } from './_bonfitWriteGrant.js';
 import { ensureGuestAccount } from './_bonfitConnect.js';
 import { kv as rawKv } from './_storage.js';
-import { readTrainingCompletions, readTrainingProjectSources, readTrainingProjectSourcesWithCompletions } from './_lifeTraining.js';
+import { shanghaiDay } from './_lifeDone.js';
+import { readBonFitYear, readTrainingCompletions, readTrainingProjectSources, readTrainingProjectSourcesWithCompletions } from './_lifeTraining.js';
 import { DEFAULT_CYCLE, LIFE_TEXT_LIMIT, parseCycleSettings, type CycleSettings, type LifeEntry, type LifeGender, type TrainingRecord } from '../src/utils/bonLife.js';
-import { isTrainingCategory, parseTrainingSettings, trainingDisplayName, trainingIdentity, trainingLibrary, trainingProjectKey, trainingProjectName, type TrainingPlan, type TrainingPlanRule, type TrainingProject, type TrainingSettings } from '../src/utils/lifeTraining.js';
+import { recordedTrainingProjects, rollingTrainingPlan, trainingPlanLibrary, isTrainingCategory, parseTrainingSettings, trainingDisplayName, trainingIdentity, trainingLibrary, trainingProjectKey, trainingProjectName, type TrainingPlan, type TrainingPlanRule, type TrainingProject, type TrainingSettings } from '../src/utils/lifeTraining.js';
 
 export const BONFIT_PREVIEW_TTL_SECONDS = 600;
 const PREVIEW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -212,6 +213,36 @@ function includeSyncedCompletions(date: string, saved: BonfitDayView | null, syn
   };
 }
 
+// Use the same account snapshot and schedule as the web calendar. Project only
+// exercise names; calendar notes, task details and cycle data stay on the server.
+async function calendarMonth(year: number, month: number, today: string) {
+  const { training, entries, cycle, periodDays } = await readBonFitYear(year);
+  const forecast = new Map<string, BonfitDayView>();
+  if (training.tasks.length || training.settings?.projects.length) {
+    const tasks = trainingPlanLibrary(training.tasks, training.settings);
+    const names = new Map(tasks.map(task => [trainingIdentity(task), task.name]));
+    const { plans } = rollingTrainingPlan(year, month, today, training, cycle ?? DEFAULT_CYCLE, periodDays, entries);
+    for (const [date, plan] of plans) {
+      if (date <= today || plan.completed || plan.effort === 'rest') continue;
+      const projects = recordedTrainingProjects(plan, tasks).map(key => ({ key, name: names.get(key)! }));
+      if (projects.length) forecast.set(date, {
+        date, projects, completed: false, effort: plan.effort, mode: plan.mode ?? 'auto', revision: '', note: '',
+      });
+    }
+  }
+  return { projects: training.settings?.projects ?? [], entries, completions: training.completions ?? [], forecast };
+}
+
+async function recordedDays(year: number) {
+  const [projects, stored, indexed, completions] = await Promise.all([
+    library(),
+    accountKv.hgetall<Record<string, LifeEntry>>(entriesKey(year)),
+    accountKv.hgetall<Record<string, LifeEntry>>(LIFE_TRAINING_ENTRIES_KEY),
+    readTrainingCompletions(),
+  ]);
+  return { projects, entries: { ...stored, ...indexed }, completions, forecast: new Map<string, BonfitDayView>() };
+}
+
 export async function queryBonfit(wxUin: string, input: { startDate: string; endDate: string; project?: string }, existingOnly = false, includeCacheScope = false): Promise<BonfitResult> {
   const dates = datesInRange(input.startDate, input.endDate);
   if (!dates) return invalid('日期范围无效');
@@ -220,12 +251,13 @@ export async function queryBonfit(wxUin: string, input: { startDate: string; end
     const snapshot = includeCacheScope ? calendarBindingState(uin, binding) : null;
     if (snapshot && snapshot.status !== 'ok') return calendarReadDenied(snapshot);
     const year = Number(dates[0].slice(0, 4));
-    const [projects, stored, indexed, completions] = await Promise.all([
-      library(),
-      accountKv.hgetall<Record<string, LifeEntry>>(entriesKey(year)),
-      accountKv.hgetall<Record<string, LifeEntry>>(LIFE_TRAINING_ENTRIES_KEY),
-      readTrainingCompletions(),
-    ]);
+    const today = shanghaiDay();
+    const month = Number(input.startDate.slice(5, 7));
+    const fullMonth = input.startDate.endsWith('-01') && dates.length === new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const { projects, entries, completions, forecast } = existingOnly && includeCacheScope && !input.project
+      && fullMonth && input.endDate > today
+      ? await calendarMonth(year, month, today)
+      : await recordedDays(year);
     const syncedByDate = new Map<string, string[]>();
     for (const { date, project } of completions) {
       if (date < input.startDate || date > input.endDate) continue;
@@ -237,8 +269,9 @@ export async function queryBonfit(wxUin: string, input: { startDate: string; end
     const days: BonfitDayView[] = [];
     for (const date of dates) {
       const field = `training:${date}`;
-      const saved = dayView(date, indexed?.[field] ?? stored?.[field] ?? null, projects);
-      const view = includeSyncedCompletions(date, saved, syncedByDate.get(date) ?? [], projects);
+      const saved = dayView(date, entries[field] ?? null, projects);
+      const actual = includeSyncedCompletions(date, saved, syncedByDate.get(date) ?? [], projects);
+      const view = actual?.completed || actual?.effort === 'rest' ? actual : forecast.get(date) ?? actual;
       if (!view) continue;
       if (wanted && !view.projects.some(item => item.key === wanted || trainingProjectKey(item.name) === wanted)) continue;
       days.push(view);

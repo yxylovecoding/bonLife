@@ -171,6 +171,13 @@
 .life-done-toolbar { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; align-items: center; padding: 16px 0; font-size: 11px; color: var(--life-muted); }
 .life-done-actions { display: flex; align-items: center; gap: 16px; }
 .life-done-toolbar button { color: var(--life-accent); padding: 5px 0; }
+.life-header-actions:has(.life-binding-trigger) { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+.life-header-actions .life-binding-trigger { color: var(--life-accent); gap: 4px; }
+.life-dialog.life-binding-settings { width: min(580px, calc(100vw - 32px)); overflow-wrap: anywhere; }
+.life-binding-settings .life-editor-heading { margin-bottom: 12px; }
+.life-binding-settings .life-editor-heading button { color: var(--life-accent); font-size: 13px; padding: 8px; }
+.life-binding-settings .life-training-actions { justify-content: flex-start; }
+.life-binding-settings .life-binding-item > button { justify-self: start; }
 .life-assistant-bind { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: baseline; padding: 0 0 12px; font-size: 13px; line-height: 1.6; }
 .life-assistant-bind button { color: var(--life-accent); padding: 5px 0; }
 .life-assistant-bind p { margin: 0; color: var(--life-muted); }

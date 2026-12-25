@@ -71,6 +71,7 @@ export default function LifeCalendar({ app, owner, onExpired }: { app: LifeAppKi
   const [periodError, setPeriodError] = useState('');
   const [syncing, setSyncing] = useState(false);
   const [settings, setSettings] = useState(false);
+  const [bindingSettingsOpen, setBindingSettingsOpen] = useState(false);
   const [orchestratorOpen, setOrchestratorOpen] = useState(false);
   const [recordsControlsTarget, setRecordsControlsTarget] = useState<HTMLDivElement | null>(null);
   const [skinSettingsOpen, setSkinSettingsOpen] = useState(false);
@@ -208,6 +209,13 @@ export default function LifeCalendar({ app, owner, onExpired }: { app: LifeAppKi
         <button className="life-plan-trigger" aria-expanded={orche.detailsOpen} aria-controls="life-orche-details" onClick={orche.toggleDetails}>have orchestrated</button>
       </div></div>
       <div className="life-header-actions">{app !== 'log' && <a className="life-hub-link" href={APP_LINKS.log.url}>BonLog</a>}<InstallApp app={app} /><button aria-haspopup="dialog" aria-controls="life-orchestrator" onClick={() => setOrchestratorOpen(true)}>Orchestrator</button>
+        {app === 'fit' && <button type="button" className="life-binding-trigger" aria-haspopup="dialog"
+          aria-controls="life-binding-settings" title="设置 · 微信授权" onClick={() => setBindingSettingsOpen(true)}>
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+            <path d="M10 2h4l.7 2.6 2.1 1.2 2.6-.7 2 3.5-1.9 1.9v3l1.9 1.9-2 3.5-2.6-.7-2.1 1.2L14 22h-4l-.7-2.6-2.1-1.2-2.6.7-2-3.5 1.9-1.9v-3L2.6 8.6l2-3.5 2.6.7 2.1-1.2Z" />
+            <circle cx="12" cy="12" r="3.5" />
+          </svg>设置
+        </button>}
         <button onClick={() => void logout()} disabled={loggingOut}>{loggingOut ? '退出中…' : '退出'}</button></div></header>
     <span className="sr-only" role="status">{orche.replanning ? '正在提交 Orchestrate…' : orche.replanMessage}</span>
     {orche.replanError && <p className="life-error" role="alert">{orche.replanError}</p>}
@@ -247,7 +255,7 @@ export default function LifeCalendar({ app, owner, onExpired }: { app: LifeAppKi
       <div className="life-done-toolbar"><span role="status">{trainingSource.busy ? '读取运动计划…' : trainingSource.current?.syncedAt ? 'TickTick · 已同步' : 'TickTick · 尚未同步'}</span>
         <div className="life-training-actions"><button disabled={trainingSource.busy || !trainingSource.current} onClick={() => setTrainingSettingsOpen(true)}>管理项目</button>
           <button disabled={loading || syncing || trainingSource.busy} onClick={() => void trainingSource.refresh(true)}>同步运动</button></div></div>
-      <LifeAssistantBind />
+      {app !== 'fit' && <LifeAssistantBind />}
       {rolling && <details className="life-training-details"><summary>运动项目</summary><p className="life-training-schedule">{rolling.coverage.map(({ task, completed, lastCompleted }) => <span key={task.id}>{task.name}{task.tags?.length ? <small className="life-training-tags">{task.tags.join(' · ')}</small> : null} · {completed ? '已完成' : '待完成'}{lastCompleted ? ` · 上次 ${lastCompleted.slice(5).replace('-', '.')}` : ''}</span>)}</p></details>}
       {trainingSource.error && <p className="life-error" role="alert">{trainingSource.error}</p>}
       {!trainingSource.busy && trainingSource.current && !hasTrainingSource && <p className="life-empty-state">{trainingSource.current.connected ? '未找到运动待办' : <>TickTick 未连接 · <a href="https://bill.bonbills.cn/calendar" target="_blank" rel="noreferrer">连接 TickTick ↗</a></>}</p>}
@@ -320,7 +328,7 @@ export default function LifeCalendar({ app, owner, onExpired }: { app: LifeAppKi
       })}</div>
     </section>}
     {kind === 'body' && saved && <p className="life-empty-state" role="status">已保存</p>}
-    {kind !== 'training' && <section className="life-training-source" aria-label="连接微信 BonLife 小工具"><LifeAssistantBind /></section>}
+    {app !== 'fit' && kind !== 'training' && <section className="life-training-source" aria-label="连接微信 BonLife 小工具"><LifeAssistantBind /></section>}
     {kind !== 'done' && kind !== 'body' && <footer className="life-footer"><div className="life-footer-left"><div className="life-cycle-key" aria-label="周期阶段">{cyclePhaseRanges(cycle).map(({ phase }) =>
         <span key={phase} className={`life-period-key phase-${phase}`}><i aria-hidden="true" />{CYCLE_GUIDANCE[phase].label}</span>)}</div>
       <button disabled={year <= 1900} onClick={() => setSelection((previous) => ({ ...previous, year: previous.year - 1 }))}>往年同月</button></div>
@@ -356,6 +364,7 @@ export default function LifeCalendar({ app, owner, onExpired }: { app: LifeAppKi
       onClose={() => { setSkinSettingsOpen(false); setRetry((value) => value + 1); }} onSave={(skinSettings) => {
         setData((previous) => previous ? { ...previous, skinSettings } : previous); setSkinSettingsOpen(false); setSaved(true);
       }} />}
+    {app === 'fit' && bindingSettingsOpen && <BindingSettings onClose={() => setBindingSettingsOpen(false)} />}
     {orchestratorOpen && !settings && !cycleSettings && <LifeOrchestrator onClose={() => setOrchestratorOpen(false)} onExpired={onExpired}
       onManageOutlook={() => setSettings(true)} onManageCycle={() => setCycleSettings(true)} cycleDisabled={!current || loading}
       recordsControlsRef={kind === 'done' ? setRecordsControlsTarget : undefined} />}
@@ -374,4 +383,19 @@ export default function LifeCalendar({ app, owner, onExpired }: { app: LifeAppKi
       setPeriodError(swimmingError ?? ''); void trainingSource.refresh(true);
     }} />}
   </main>;
+}
+
+function BindingSettings({ onClose }: { onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  return <dialog ref={dialog} id="life-binding-settings" className="life-dialog life-binding-settings"
+    aria-labelledby="life-binding-title" onClose={onClose}>
+    <div className="persistent-form">
+      <div className="life-editor-heading">
+        <h2 id="life-binding-title">微信小工具授权</h2>
+        <button type="button" onClick={() => dialog.current?.close()}>关闭</button>
+      </div>
+      <div className="persistent-form-body"><LifeAssistantBind /></div>
+    </div>
+  </dialog>;
 }

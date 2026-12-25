@@ -211,6 +211,35 @@ describe('BonFit 二期小工具：专用写授权、预览与只读拒绝', () 
     return { api, a, send, issue, bind, bindingId, grant, revokeGrant };
   }
 
+  it('月历按网页规则展示未来运动，不保存、不算完成、不混入项目查询', async () => {
+    const { a, send, bind } = await setup('bfmt1_' + randomBytes(32).toString('hex'));
+    await bind(uinA, '201');
+    const { readEntry } = await writeTraining(a.user.accountId);
+    const { authorizeAccountScope, runAccountRequest } = await import('./_accountScope.js');
+    const { kv } = await import('./_accountKv.js');
+    const { LIFE_SETTINGS_KEY } = await import('./_bonLife.js');
+    const clock = vi.spyOn(await import('./_lifeDone.js'), 'shanghaiDay').mockReturnValue('2026-12-25');
+    try {
+      await runAccountRequest(async () => {
+        authorizeAccountScope(a.user.accountId);
+        await kv.hset(LIFE_SETTINGS_KEY, { trainingPlan: { rules: [{ key: '跑步', weekdays: [6] }] } });
+      });
+      const range = { start_date: '2026-12-01', end_date: '2026-12-31' };
+      const month = await send(uinA, '201', 'query-bonfit', range);
+      expect(month.status).toBe(200);
+      const days = (month.body as { days: { date: string }[] }).days;
+      expect(days.find(d => d.date === '2026-12-26')).toEqual({
+        date: '2026-12-26', completed: false, effort: 'normal', projects: [{ name: '跑步' }],
+      });
+      expect(days.filter(d => d.date < '2026-12-25')).toHaveLength(0);
+      expect(days.find(d => d.date === '2026-12-31')).toMatchObject({ effort: 'rest' });
+      expect(days.find(d => d.date === '2026-12-30')).toMatchObject({ completed: false, projects: [{ name: '游泳' }] });
+      expect(await readEntry('training:2026-12-26', 2026)).toBeNull();
+      const filtered = await send(uinA, '201', 'query-bonfit', { ...range, project: '跑步' });
+      expect(JSON.stringify(filtered.body)).not.toContain('2026-12-26');
+    } finally { clock.mockRestore(); }
+  });
+
   it('跨度边界：366天13月顺序读取，367天零月读，中途失败停止且不写', async () => {
     const { api, a, send, bind } = await setup('bfmt1_' + randomBytes(32).toString('hex'));
     await bind(uinA, '201');
