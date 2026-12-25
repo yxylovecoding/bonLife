@@ -16,6 +16,7 @@ export interface BindingSummary {
   accountLabel?: string;
   modules?: string[];
   writeModules?: string[];
+  writeGrant?: { applicable: boolean; authorized: boolean };
 }
 
 export function bindCodeMinutes(expiresAt: string, now = Date.now()): number {
@@ -46,7 +47,7 @@ export function bindingScopeLabel(binding: BindingSummary): string {
     const writes = (binding.writeModules ?? []).map(id => MODULE_NAMES[id] ?? id);
     return `模块：${names.length ? names.join('、') : '无'}；可写：${writes.length ? writes.join('、') : '无'}；其余只读`;
   }
-  return '仅运动记录只读';
+  return binding.writeGrant?.authorized ? '运动记录可编辑，每次保存前需确认' : '仅运动记录只读';
 }
 
 export function formatBoundAt(value: string): string {
@@ -94,8 +95,8 @@ export async function requestSiteBindCode(fetchImpl: typeof accountFetch = accou
   return requestCode('issue-site', fetchImpl);
 }
 
-export async function requestBindings(fetchImpl: typeof accountFetch = accountFetch): Promise<BindingSummary[]> {
-  const response = await fetchImpl('/api/bonfit-bind', { method: 'GET', cache: 'no-store' });
+export async function requestBindings(fetchImpl: typeof accountFetch = accountFetch, includeWrite = false): Promise<BindingSummary[]> {
+  const response = await fetchImpl(includeWrite ? '/api/bonfit-bind?write=1' : '/api/bonfit-bind', { method: 'GET', cache: 'no-store' });
   const body = await readJson(response);
   if (!response.ok || !Array.isArray(body?.bindings)) {
     throw new Error(errorMessage(body, '绑定列表暂时读不到，请重试'));
@@ -113,6 +114,12 @@ export async function requestBindings(fetchImpl: typeof accountFetch = accountFe
     if (typeof row.accountLabel === 'string' && row.accountLabel) summary.accountLabel = row.accountLabel;
     if (Array.isArray(row.modules)) summary.modules = row.modules.filter((value): value is string => typeof value === 'string');
     if (Array.isArray(row.writeModules)) summary.writeModules = row.writeModules.filter((value): value is string => typeof value === 'string');
+    if (row.writeGrant && typeof row.writeGrant === 'object' && !Array.isArray(row.writeGrant)) {
+      const grant = row.writeGrant as Record<string, unknown>;
+      if (typeof grant.applicable === 'boolean' && typeof grant.authorized === 'boolean') {
+        summary.writeGrant = { applicable: grant.applicable, authorized: grant.authorized };
+      }
+    }
     return [summary];
   });
 }
@@ -129,6 +136,17 @@ export async function revokeBinding(bindingId: string, fetchImpl: typeof account
   }
 }
 
+export async function setBindingWrite(bindingId: string, enabled: boolean, fetchImpl: typeof accountFetch = accountFetch): Promise<void> {
+  const response = await fetchImpl('/api/bonfit-bind', {
+    method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: enabled ? 'grant-write' : 'revoke-write', bindingId }),
+  });
+  const body = await readJson(response);
+  if (!response.ok || (enabled ? body?.granted !== true : body?.revoked !== true)) {
+    throw new Error(errorMessage(body, '编辑权限没有更新，请重试'));
+  }
+}
+
 export default function LifeAssistantBind() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -138,13 +156,14 @@ export default function LifeAssistantBind() {
   const [bindingsLoading, setBindingsLoading] = useState(true);
   const [bindingsError, setBindingsError] = useState('');
   const [pendingRevoke, setPendingRevoke] = useState<string | null>(null);
+  const [updatingWrite, setUpdatingWrite] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
 
   const loadBindings = useCallback(async () => {
     setBindingsLoading(true);
     setBindingsError('');
     try {
-      setBindings(await requestBindings());
+      setBindings(await requestBindings(accountFetch, true));
     } catch (cause) {
       setBindingsError(cause instanceof Error && !LEAK.test(cause.message) ? cause.message : '绑定列表暂时读不到，请重试');
     } finally {
@@ -153,6 +172,19 @@ export default function LifeAssistantBind() {
   }, []);
 
   useEffect(() => { void loadBindings(); }, [loadBindings]);
+
+  async function changeWrite(bindingId: string, enabled: boolean) {
+    setUpdatingWrite(bindingId);
+    setBindingsError('');
+    try {
+      await setBindingWrite(bindingId, enabled);
+      await loadBindings();
+    } catch (cause) {
+      setBindingsError(cause instanceof Error && !LEAK.test(cause.message) ? cause.message : '编辑权限没有更新，请重试');
+    } finally {
+      setUpdatingWrite(null);
+    }
+  }
 
   async function copyCode() {
     if (!issued || !bindCodeMinutes(issued.expiresAt)) { setCopyLabel('请重新生成绑定码'); return; }
@@ -218,6 +250,12 @@ export default function LifeAssistantBind() {
                 <div><strong>授权对象：</strong>{bindingObjectLabel(binding)}</div>
                 <div><strong>范围：</strong>{bindingScopeLabel(binding)}</div>
                 <div><strong>绑定时间：</strong>{formatBoundAt(binding.boundAt)} · 编号 {shortId} · {active ? '已生效' : '已撤销'}</div>
+                {active && binding.writeGrant?.applicable && <div>
+                  <p>允许编辑后，小工具仍会先展示每次修改，点确认才保存。</p>
+                  <button type="button" disabled={Boolean(updatingWrite) || Boolean(revoking) || Boolean(pendingRevoke)} onClick={() => void changeWrite(binding.bindingId, !binding.writeGrant?.authorized)}>
+                    {updatingWrite === binding.bindingId ? '更新中…' : binding.writeGrant.authorized ? '停止小工具编辑运动' : '允许小工具编辑运动'}
+                  </button>
+                </div>}
                 {active && (selected
                   ? <div className="life-binding-confirm" role="group" aria-label={`确认撤销绑定 ${shortId}`}>
                     <span>撤销后该微信将无法继续访问 BonLife 数据。</span>

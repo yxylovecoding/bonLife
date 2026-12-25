@@ -270,7 +270,7 @@ describe('Turso storage contract', () => {
     for (const name of readdirSync(new URL('.', import.meta.url), { recursive: true }).map(String).filter(name => name.endsWith('.ts') && !name.endsWith('.test.ts'))) {
       const file = ts.createSourceFile(name, readFileSync(new URL(name, import.meta.url), 'utf8'), ts.ScriptTarget.Latest);
       const visit = (node: ts.Node) => {
-        if (ts.isStringLiteralLike(node) && node.text.includes('redis.call(')) {
+        if (ts.isStringLiteralLike(node) && (node.text.includes('redis.call(')||node.text.includes('redis.error_reply('))) {
           expect(() => storageOperation(node.text)).not.toThrow(); found.add(node.text.trim());
         }
         ts.forEachChild(node, visit);

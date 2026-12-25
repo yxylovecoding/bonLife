@@ -13,7 +13,7 @@ const bytes = (value: string) => Buffer.byteLength(value, 'utf8');
 // Ports of the project's finite set of Redis scripts. The caller provides one
 // primary transaction, so checks and writes cannot race another request.
 export async function runStorageOperation(tx: StorageTransaction, operation: StorageOperation, keys: string[], args: string[]): Promise<unknown> {
-  const [key, second, third, fourth] = keys;
+  const [key, second, third, fourth, fifth, sixth] = keys;
   switch (operation) {
     case 'release-lock':
       return await tx.get(key) === args[0] ? tx.remove(key) : 0;
@@ -432,6 +432,194 @@ export async function runStorageOperation(tx: StorageTransaction, operation: Sto
         return [1, await writeRecord(rec) ?? ''];
       }
       return [-1, ''];
+    }
+    case 'c10-create': {
+      if(await tx.get(key)||await tx.get(second))return 0;
+      const preview=json(args[0]),result=json(args[1]);
+      const clock=await tx.sql.execute("SELECT CAST((julianday('now')-2440587.5)*86400000 AS INTEGER) AS value");
+      const primaryNow=Number(clock.rows[0].value);
+      preview.expiresAt=result.expiresAt=primaryNow+Number(args[2])*1000;result.createdAt=primaryNow;
+      if(preview.kind!=='minitool-day-c10-r1'||preview.resultRef!==result.resultRef||preview.bindingId!==result.bindingId)throw Error('invalid C10 record');
+      await tx.set(key,JSON.stringify(preview),{ex:Number(args[2])});
+      await tx.set(second,JSON.stringify(result));
+      return preview.expiresAt;
+    }
+    case 'c10-result': {
+      const clock=await tx.sql.execute("SELECT CAST((julianday('now')-2440587.5)*86400000 AS INTEGER) AS value");
+      const primaryNow=Number(clock.rows[0].value);
+      const raw=await tx.get(key);if(!raw)return '';
+      const result=json(raw),bindingRaw=await tx.get(second);
+      if(!bindingRaw)return '';
+      const binding=json(bindingRaw);
+      if(result.subject!==args[0]||result.accountId!==args[1]||result.bindingId!==args[2]
+        ||binding.status!=='active'||binding.bindingId!==args[2]||binding.bonAccountId!==args[1])return '';
+      if(result.status==='pending'&&primaryNow>=Number(result.expiresAt)){
+        await tx.remove(args[3]+result.previewId);
+        result.status='not_saved';result.committed=false;result.updatedAt=primaryNow;
+        await tx.set(key,JSON.stringify(result));
+      }
+      return JSON.stringify(result);
+    }
+    case 'c10-cancel': {
+      const raw=await tx.get(key);if(!raw)return [-1,''];const preview=json(raw);
+      if(preview.kind!=='minitool-day-c10-r1'||preview.subject!==args[0]||preview.accountId!==args[1]||preview.bindingId!==args[2])return [-1,''];
+      const resultRaw=await tx.get(second);if(!resultRaw)return [-1,''];const result=json(resultRaw);
+      if(result.status!=='pending'||result.resultRef!==preview.resultRef)return [-1,''];
+      result.status='not_saved';result.committed=false;result.updatedAt=tx.now;
+      await tx.set(second,JSON.stringify(result));await tx.remove(key);return [1,''];
+    }
+    case 'c10-commit': {
+      const clock=await tx.sql.execute("SELECT CAST((julianday('now')-2440587.5)*86400000 AS INTEGER) AS value");
+      const primaryNow=Number(clock.rows[0].value);
+      const resultRaw=await tx.get(keys[6]);
+      if(!resultRaw)return [-1,''];
+      const result=json(resultRaw);
+      if(result.subject!==args[0]||result.bindingId!==args[1]||result.accountId!==args[2]||result.resultRef!==args[11]||result.previewId!==args[12]||result.status!=='pending')return [-1,''];
+      const finish=async(code:number,value:string)=>{
+        result.status=code===1?'saved':'not_saved';result.committed=code===1;result.updatedAt=primaryNow;
+        if(code===1)result.revision=args[9];
+        await tx.set(keys[6],JSON.stringify(result));return [code,value];
+      };
+      const previewRaw = await tx.get(key);
+      if (!previewRaw) return [-1, ''];
+      const preview = json(previewRaw);
+      if (preview.kind !== 'minitool-day-c10-r1' || preview.subject !== args[0] || preview.accountId !== args[2] || preview.date !== args[10] || preview.resultRef!==args[11]) {
+        return [-1, ''];
+      }
+      if (Number(preview.expiresAt) <= primaryNow) {
+        await tx.remove(key);
+        return finish(-2, '');
+      }
+      const bindingRaw = await tx.get(fourth);
+      if (!bindingRaw) {
+        await tx.remove(key);
+        return finish(-3, '');
+      }
+      const binding = json(bindingRaw);
+      if (binding.status !== 'active' || binding.bindingId !== args[1] || binding.bonAccountId !== args[2] || preview.bindingId !== args[1]) {
+        await tx.remove(key);
+        return finish(-3, '');
+      }
+      const grantRaw = await tx.get(fifth);
+      if (grantRaw) {
+        const grant = json(grantRaw);
+        if (grant.subject !== args[0] || grant.bindingId !== args[1] || grant.accountId !== args[2]
+            || grant.scope !== 'day-edit-v1' || grant.revokedAt !== null || grant.version !== args[4]
+            || preview.grantVersion !== args[4]) {
+          await tx.remove(key);
+          return finish(-4, '');
+        }
+      } else if (args[5] !== '1' || args[4] !== 'env' || preview.grantVersion !== 'env') {
+        await tx.remove(key);
+        return finish(-4, '');
+      }
+      const settingsRaw = await tx.hget(sixth, 'trainingProjects');
+      let libraryRevision = '';
+      if (settingsRaw) {
+        const settings = json(settingsRaw);
+        if (settings && typeof settings.revision === 'string') libraryRevision = settings.revision;
+      }
+      if (libraryRevision !== args[6] || preview.libraryRevision !== args[6]) {
+        await tx.remove(key);
+        return finish(-5, '');
+      }
+      const currentRaw = await tx.hget(second, args[7]);
+      let currentRevision = '';
+      let current: Record<string, unknown> | null = null;
+      if (currentRaw) {
+        current = json(currentRaw);
+        if (current && typeof current.revision === 'string') currentRevision = current.revision;
+      }
+      if (currentRevision !== args[8] || preview.baseRevision !== args[8]) {
+        await tx.remove(key);
+        return finish(-6,currentRaw ?? '');
+      }
+      const nextEntry: Record<string, unknown> = { ...(current ?? {}) };
+      nextEntry.text = preview.text ?? '';
+      nextEntry.revision = args[9];
+      nextEntry.training = preview.record;
+      const encoded = JSON.stringify(nextEntry);
+      await tx.hset(second, { [args[7]]: encoded });
+      await tx.hset(third, { [args[7]]: encoded });
+      await tx.remove(key);
+      return finish(1,encoded);
+    }
+    case 'commit-minitool-day': {
+      const previewRaw = await tx.get(key);
+      if (!previewRaw) return [-1, ''];
+      const preview = json(previewRaw);
+      if (preview.kind !== 'minitool-day' || preview.subject !== args[0] || preview.accountId !== args[2] || preview.date !== args[10]) {
+        return [-1, ''];
+      }
+      if (Number(preview.expiresAt) <= Number(args[3])) {
+        await tx.remove(key);
+        return [-2, ''];
+      }
+      const bindingRaw = await tx.get(fourth);
+      if (!bindingRaw) {
+        await tx.remove(key);
+        return [-3, ''];
+      }
+      const binding = json(bindingRaw);
+      if (binding.status !== 'active' || binding.bindingId !== args[1] || binding.bonAccountId !== args[2] || preview.bindingId !== args[1]) {
+        await tx.remove(key);
+        return [-3, ''];
+      }
+      const grantRaw = await tx.get(fifth);
+      if (grantRaw) {
+        const grant = json(grantRaw);
+        if (grant.subject !== args[0] || grant.bindingId !== args[1] || grant.accountId !== args[2]
+            || grant.scope !== 'day-edit-v1' || grant.revokedAt !== null || grant.version !== args[4]
+            || preview.grantVersion !== args[4]) {
+          await tx.remove(key);
+          return [-4, ''];
+        }
+      } else if (args[5] !== '1' || args[4] !== 'env' || preview.grantVersion !== 'env') {
+        await tx.remove(key);
+        return [-4, ''];
+      }
+      const settingsRaw = await tx.hget(sixth, 'trainingProjects');
+      let libraryRevision = '';
+      if (settingsRaw) {
+        const settings = json(settingsRaw);
+        if (settings && typeof settings.revision === 'string') libraryRevision = settings.revision;
+      }
+      if (libraryRevision !== args[6] || preview.libraryRevision !== args[6]) {
+        await tx.remove(key);
+        return [-5, ''];
+      }
+      const currentRaw = await tx.hget(second, args[7]);
+      let currentRevision = '';
+      let current: Record<string, unknown> | null = null;
+      if (currentRaw) {
+        current = json(currentRaw);
+        if (current && typeof current.revision === 'string') currentRevision = current.revision;
+      }
+      if (currentRevision !== args[8] || preview.baseRevision !== args[8]) {
+        await tx.remove(key);
+        return [-6, currentRaw ?? ''];
+      }
+      const nextEntry: Record<string, unknown> = { ...(current ?? {}) };
+      nextEntry.text = preview.text ?? '';
+      nextEntry.revision = args[9];
+      nextEntry.training = preview.record;
+      const encoded = JSON.stringify(nextEntry);
+      await tx.hset(second, { [args[7]]: encoded });
+      await tx.hset(third, { [args[7]]: encoded });
+      await tx.remove(key);
+      return [1, encoded];
+    }
+    case 'cancel-minitool-preview': {
+      const previewRaw = await tx.get(key);
+      if (!previewRaw) return [-1, ''];
+      const preview = json(previewRaw);
+      if (preview.kind !== 'minitool-day' || preview.subject !== args[0] || preview.accountId !== args[1]) return [-1, ''];
+      if (Number(preview.expiresAt) <= Number(args[2])) {
+        await tx.remove(key);
+        return [-2, ''];
+      }
+      await tx.remove(key);
+      return [1, ''];
     }
   }
 }

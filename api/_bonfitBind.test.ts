@@ -321,7 +321,7 @@ describe('BonFit 运动记录', () => {
     expect(await api.kv.get('auth:wx-guest:v1:mt:201:' + uinA)).toBeNull();
     expect((await send(uinA, '201', 'bind-minitool', { code })).status).toBe(200);
     expect((await send(uinB, '201', 'bind-minitool', { code })).status).toBe(400);
-    expect((await send(uinA, '201')).body).toEqual({ connected: true, canBind: false });
+    expect((await send(uinA, '201')).body).toEqual({ connected: true, canBind: false, cacheScope: expect.stringMatching(/^bfcs1_[0-9a-f]{64}$/) });
     expect(await api.kv.get(api.wxBindKey(uinA))).toBeNull();
     await writeTraining(a.user.accountId);
     expect((await read(uinA, '201')).body).toMatchObject({ count: 1 });
