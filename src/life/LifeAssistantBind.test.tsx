@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import LifeAssistantBind, {
   bindingObjectLabel, bindingScopeLabel, bindCodeMinutes, bindCodeStatus,
-  requestBindCode, requestBindings, requestSiteBindCode, revokeBinding,
+  requestBindCode, requestBindings, requestSiteBindCode, revokeBinding, setBindingWrite,
 } from './LifeAssistantBind';
 
 describe('BonFit 网页绑定码', () => {
@@ -89,4 +89,19 @@ describe('BonFit 网页绑定码', () => {
     expect(html).toContain('已授权的微信绑定');
     expect(html).toContain('刷新绑定列表');
   });
+});
+
+it('网页编辑授权只针对选中绑定，服务失败不伪造成功', async () => {
+  const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ granted: true }), {status:200})) as unknown as typeof import('../utils/authClient').accountFetch;
+  await setBindingWrite('selected-binding', true, fetchImpl);
+  expect(fetchImpl).toHaveBeenCalledWith('/api/bonfit-bind', expect.objectContaining({body:JSON.stringify({action:'grant-write',bindingId:'selected-binding'})}));
+  const failed = vi.fn(async () => new Response('{}', {status:403})) as unknown as typeof import('../utils/authClient').accountFetch;
+  await expect(setBindingWrite('selected-binding', true, failed)).rejects.toThrow('编辑权限没有更新');
+});
+
+it('网页读取服务端编辑状态，显示每次仍需确认', async () => {
+  const fetchImpl = vi.fn(async () => new Response(JSON.stringify({bindings:[{bindingId:'selected-binding',boundAt:'2026-12-25',status:'active',writeGrant:{applicable:true,authorized:true}}]}), {status:200})) as unknown as typeof import('../utils/authClient').accountFetch;
+  const rows=await requestBindings(fetchImpl,true);
+  expect(fetchImpl).toHaveBeenCalledWith('/api/bonfit-bind?write=1',expect.objectContaining({method:'GET'}));
+  expect(bindingScopeLabel(rows[0])).toBe('运动记录可编辑，每次保存前需确认');
 });

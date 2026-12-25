@@ -41,6 +41,13 @@ export const STORAGE_SCRIPT_IDS = {
   '1aea878ca1cc766cfcd50553c0b6c88b34f4da654f1988dfdebad042c30d8f1b': 'ack-bonlife-pending', // before no-date add receipt support
   '1dd8469b0ffab741b6f7cf8d0e7dfcd20760f2f19fd295292aa4036d14f98112': 'ack-bonlife-pending', // before null and undefined missing-slot handling
   '7e7c890135f91c2ae404f70029ae6f856d9d37c61f8e52b9335027185d61ee9c': 'ack-bonlife-pending', // ACK_BONLIFE_PENDING
+  'a940574fbbbe806edbc80d776121e984607afafdda15ec292422ac55ffc7062c': 'update-bonlife-preview', // UPDATE_BONLIFE_PREVIEW
+  'e838ef81df21b3fb56330bd0098714884b43433d8bdac23459287ea91c1f7f63': 'commit-minitool-day', // COMMIT_MINITOOL_DAY
+  '43afebbe6b0bac39e968829744bb543b914b7aa4a9b9bb7d0f1d9befb64b5e08': 'cancel-minitool-preview', // CANCEL_MINITOOL_PREVIEW
+  '2a8d68fad9b52e509c5f9d682dd3bd7d3630d254de1057a27da8b26875bc0f7f': 'c10-create',
+  'a519db847823e346b45f6fb0993efa2b3964f0ffc11711e6c16fbff917749176': 'c10-commit',
+  'd9703f25e2c08d45f10f7edc708d9967b78c6a32f848484a35a7cad91aeac514': 'c10-result',
+  'fe401c705d1837667196c51d1091cf44cb086d7146a6ff751a2114839221e076': 'c10-cancel',
 } as const;
 export type StorageOperation = typeof STORAGE_SCRIPT_IDS[keyof typeof STORAGE_SCRIPT_IDS];
 export function storageOperation(script: string): StorageOperation {
