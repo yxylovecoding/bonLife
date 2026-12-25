@@ -41,6 +41,7 @@ export interface TrainingTask {
   schedule: string;
   dates: string[];
   scheduledDate?: string;
+  skippedDate?: string;
   repeatFlag?: string;
   notes: string;
   links: { title: string; url: string }[];
@@ -384,7 +385,9 @@ export function rollingTrainingPlan(year: number, month: number, today: string, 
       return true;
     }).sort((a, b) => compareTrainingOrder(last.get(trainingIdentity(a)) ?? '', last.get(trainingIdentity(b)) ?? '')
       || compareTrainingOrder(trainingIdentity(a), trainingIdentity(b))).slice(0, 1);
-    let suggested = [...main, ...tasks.filter(task => swimmingByProject.get(trainingIdentity(task))?.has(date)
+    // Suppress the selected occurrence without rotating in another workout,
+    // advancing completion history, or overriding a manual session.
+    let suggested = [...main.filter(task => task.skippedDate !== date), ...tasks.filter(task => swimmingByProject.get(trainingIdentity(task))?.has(date)
       && !actual.get(date)?.has(trainingIdentity(task)))];
     if (independentSwimming) suggested = suggested.filter(task => !savedProjects.includes(trainingIdentity(task)));
     let record: TrainingRecord;

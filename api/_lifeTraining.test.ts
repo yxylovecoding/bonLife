@@ -28,8 +28,9 @@ beforeEach(() => {
     if (keys.length === 1) { if (data.get(keys[0]) === args[0]) data.delete(keys[0]); return 1; }
     data.set(keys[1], JSON.parse(args[1])); return 1;
   });
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
     if (url.endsWith('/project')) return new Response(JSON.stringify([{ id: 'play', name: '玩' }]));
+    if (url.endsWith('/filter') && JSON.parse(String(options?.body)).status.includes(-1)) return new Response('[]');
     if (url.endsWith('/filter')) return new Response(JSON.stringify([task(), task({ id: 'completed', status: 2 })]));
     if (url.endsWith('/task/completed')) return new Response('[]');
     if (url.endsWith('/inbox/data')) return new Response(JSON.stringify({ project: { id: 'inbox-real' }, tasks: [] }));
@@ -101,6 +102,22 @@ describe('TickTick 训练来源', () => {
       sync.mockRejectedValueOnce(new Error('TickTick 正在同步'));
       await expect(syncTrainingSource(2026)).rejects.toThrow('TickTick 正在同步');
     } finally { sync.mockRestore(); }
+  });
+  it('手动同步和回读训练快照保留当日跳过，放弃副本不产生完成历史', async () => {
+    const original = fetch;
+    const completedTime = new Date().toISOString();
+    const date = new Date(Date.parse(completedTime) + 8 * 3600000).toISOString().slice(0, 10);
+    vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+      if (url.endsWith('/filter') && JSON.parse(String(options?.body)).status.includes(-1)) {
+        return new Response(JSON.stringify([task({ id: 'copy', status: -1, completedTime, repeatFlag: undefined })]));
+      }
+      if (url.endsWith('/play/data')) return new Response(JSON.stringify({ tasks: [task({ parentId: 'sports' })] }));
+      return original(url, options);
+    }));
+    const result = await syncTrainingSource(2026, { lockHeld: true });
+    expect(result.tasks[0].skippedDate).toBe(date);
+    expect(result.completions).toEqual([]);
+    expect((await readTrainingSource(2026)).tasks[0].skippedDate).toBe(date);
   });
   it('没有经期游泳冲突时只读 TickTick，合并清单详情，保存最小快照', async () => {
     const result = await syncTrainingSource(2026, { lockHeld: true });

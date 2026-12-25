@@ -169,6 +169,7 @@ export async function syncExerciseSchedule(api: TickTickApi, options: {
   excludedTaskIds?: ReadonlySet<string>;
   rolling?: boolean;
   confirmedHistory?: import('./_ticktickDailyPlan.js').DailyPlanState;
+  skipped?: { date: string; ids: ReadonlySet<string> };
   rollingOnly?: boolean;
   acceptsDate?: (id: string, date: string) => boolean;
   deferState?: (save: () => Promise<unknown>) => void;
@@ -210,7 +211,7 @@ export async function syncExerciseSchedule(api: TickTickApi, options: {
     const { syncTrainingSource } = await import('./_lifeTraining.js');
     const source = await syncTrainingSource(Number(today.slice(0, 4)), {
       lockHeld: true, api, publish: !options.deferState,
-      ...(options.confirmedHistory ? { confirmed: { tasks, history: options.confirmedHistory } } : {}),
+      ...(options.confirmedHistory ? { confirmed: { tasks, history: options.confirmedHistory, skipped: options.skipped } } : {}),
     });
     // Template/trip tasks and ignored tasks cannot add projects to the rotation.
     const candidateById = new Map(candidates.map(task => [`${task.projectId}:${task.id}`, task]));

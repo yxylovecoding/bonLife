@@ -367,6 +367,19 @@ describe('每天首次 Orche 显示 BonLog 今日训练', () => {
     await runRuleReplan({ scope: mode === 'midnight' ? 'full' : mode });
     expect(m.tasks[0].tags).toContain('hidden'); expect(m.data.has(key)).toBe(false);
   });
+  it('放弃副本缺少父任务时，训练规则不能拉回下一次有氧，快照保留当天跳过标记', async () => {
+    const next = workout('cardio', { title: '有氧', parentId: 'sports', content: '运动💪🏻是生活的第一个锚点🪝',
+      dueDate: '2026-11-05T00:00:00+0800', repeatFlag: 'RRULE:FREQ=WEEKLY;BYDAY=TU,TH' });
+    m.tasks = [structuredClone(next)];
+    m.abandoned = [{ ...next, id: 'copy', parentId: undefined, status: -1, repeatFlag: undefined, completedTime: day + 'T08:00:00+08:00' }];
+    m.exercise.mockImplementation(async (api, options) => {
+      if (options.rolling) await api.updateTask(next.id, { dueDate: day + 'T00:00:00+0800' });
+      return { updated: 0, managedTaskIds: new Set([next.id]), minimumDates: new Map(), fixedDates: new Map([[next.id, day]]) };
+    });
+    await runRuleReplan({ scope: 'full' });
+    expect(m.tasks).toEqual([next]);
+    expect(m.publishTraining.mock.calls.at(-1)?.[1].confirmed.skipped).toEqual({ date: day, ids: new Set([next.id]) });
+  });
   it('当天完成和放弃的系列不取消隐藏', async () => {
     m.tasks = [workout('training'), workout('abandoned', { title: '全身力训-运动💪🏻是生活的第一个锚点🪝' })];
     m.history = [{ ...m.tasks[0], status: 2, completedTime: `${day}T08:00:00+08:00` }];

@@ -44,6 +44,20 @@ describe('按星期安排训练类型', () => {
       }
     }
   });
+  it('放弃周五有氧只跳过本次，保留手动私教、周六力量和周日有氧', () => {
+    const date = '2026-12-25';
+    const input = { ...source, tasks: [...source.tasks, { ...source.tasks[0], id: 'cardio', title: '有氧', name: '有氧', skippedDate: date }] };
+    const result = rollingTrainingPlan(2026, 12, date, input, DEFAULT_CYCLE, [], {});
+    expect(result.plans.get(date)).toMatchObject({ projects: [], completed: false });
+    expect(result.completedByDate.has(date)).toBe(false);
+    expect(result.byDate.get(date)).toEqual([]);
+    expect(result.plans.get('2026-12-26')?.projects).toHaveLength(1);
+    expect(result.plans.get('2026-12-27')?.projects).toEqual(['有氧']);
+    const manual = rollingTrainingPlan(2026, 12, date, input, DEFAULT_CYCLE, [], {
+      ['training:' + date]: { text: '', revision: '', training: { mode: 'manual', plan: '私教', effort: 'normal', completed: false } },
+    });
+    expect(manual.plans.get(date)?.plan).toBe('私教');
+  });
   it('旧轻有氧合并到有氧，完成父任务不重复安排，不代记两个子项', () => {
     expect(settings.weekly).toEqual(['有氧', '有氧', '力量', '有氧', '力量', '有氧', '力量']);
     const result = rollingTrainingPlan(2026, 12, '2026-12-25', { ...source,

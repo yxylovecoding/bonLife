@@ -464,6 +464,7 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
           if (periodError) throw new Error('经期来源暂不可用');
           const result = await syncExerciseSchedule(branch.api, { connectionId, tasks: draft.values(), calendarState,
             excludedTaskIds: excluded, rolling: id === 'exercise', rollingOnly: id === 'exercise', confirmedHistory: state,
+            skipped: { date: today, ids: abandonedToday },
             now, deferState: save => draft.saveAfterCommit(id, save),
             acceptsDate: (taskId, date) => routineTaskDate(draft.committedValues().find(t => t.id === taskId)!) === date });
           branch.claimDates(result.managedTaskIds);
@@ -896,7 +897,7 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
         try {
           const { syncTrainingSource } = await import('./_lifeTraining.js');
           await syncTrainingSource(Number(today.slice(0, 4)), { lockHeld: true, api,
-            confirmed: { tasks: confirmedTasks, history: state } });
+            confirmed: { tasks: confirmedTasks, history: state, skipped: { date: today, ids: abandonedToday } } });
         } catch (error) {
           if (trainingResult) {
             trainingResult.status = 'failed'; trainingResult.reason = schedulingRuleFailureReason(error);

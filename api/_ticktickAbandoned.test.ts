@@ -18,6 +18,17 @@ describe('当天放弃保护', () => {
       task('other-list', { projectId: 'other' }), task('child', { parentId: 'parent' }), task('once', { repeatFlag: undefined })];
     expect(abandonedTodayTaskIds(open, [abandoned(), abandoned({ id: 'exact' })], today, now)).toEqual(new Set(['exact']));
   });
+  it('放弃副本丢失父任务和重复规则时，仅保护清单中唯一同名的循环子任务', () => {
+    const next = task('next', { parentId: 'workouts', title: '有氧' });
+    const copy = abandoned({ title: next.title, repeatFlag: undefined });
+    const match = (tasks: TickTickTask[], row = copy) => abandonedTodayTaskIds(tasks, [row], today, now);
+    expect(match([next, { ...next, id: 'other', projectId: 'other' }])).toEqual(new Set(['next']));
+    expect(match([next, { ...next, id: 'another', parentId: 'other' }])).toEqual(new Set());
+    expect(match([next, task('once', { title: next.title, repeatFlag: undefined })])).toEqual(new Set());
+    expect(match([next], { ...copy, parentId: 'other' })).toEqual(new Set());
+    expect(match([{ ...next, repeatFlag: undefined }])).toEqual(new Set());
+    expect(match([next, task(copy.id)])).toEqual(new Set([copy.id]));
+  });
   it('按北京时间判断当天，次日恢复；忽略未来记录和正常完成', () => {
     const records = [abandoned({ completedTime: '2026-11-03T16:00:00Z' })];
     expect(abandonedTodayTaskIds([task('next')], records, today, now)).toEqual(new Set(['next']));

@@ -11,11 +11,12 @@ import { isHairWashSource, type HairWashSchedule } from '../src/utils/lifeSwimmi
 import { entriesKey, LIFE_CONNECTION_KEY, LIFE_SETTINGS_KEY, LIFE_TRAINING_ENTRIES_KEY, readPeriodWindow, type LifeConnection } from './_bonLife.js';
 import { collectCompleted, shanghaiDay } from './_lifeDone.js';
 import { DAILY_PLAN_KEY, type DailyPlanState } from './_ticktickDailyPlan.js';
+import { abandonedTodayTaskIds, readAbandonedTaskRecords } from './_ticktickAbandoned.js';
 import { readCalendarTrainingCompletions } from './_lifeCalendarTraining.js';
 
 export const TRAINING_SOURCE_KEY = 'bonlife:training-source:v1';
 const WEEKDAYS: Record<string, string> = { MO: '一', TU: '二', WE: '三', TH: '四', FR: '五', SA: '六', SU: '日' };
-interface TrainingSnapshot { tasks: TickTickTask[]; syncedAt: string; requestedAt: number; connectionId: string; completions?: TrainingCompletion[]; hairWash?: HairWashSchedule | null }
+interface TrainingSnapshot { tasks: TickTickTask[]; skipped?: { date: string; ids: string[] }; syncedAt: string; requestedAt: number; connectionId: string; completions?: TrainingCompletion[]; hairWash?: HairWashSchedule | null }
 const connectionId = (connection: TickTickConnection) => createHash('sha256').update(connection.encryptedToken.data).digest('hex');
 
 export function selectTrainingTasks(tasks: TickTickTask[]): TickTickTask[] {
@@ -127,6 +128,7 @@ async function readTrainingData(year: number, proposed?: TrainingSnapshot) {
   const entries = Object.fromEntries(Object.entries(Object.assign({}, ...oldEntries, indexed)).filter(([key]) => key.startsWith('training:'))) as LifeEntries;
   const tasks = (current?.tasks ?? []).map((task) => {
     const result = trainingTask(task, year);
+    if (current?.skipped?.ids.includes(task.id)) result.skippedDate = current.skipped.date;
     if (task.title.includes('游泳')) result.dates = [...swimmingTrainingDates(result, today, `${year}-12-31`, cycle, periods, current?.hairWash)]
       .filter(date => date.startsWith(`${year}-`));
     return result;
@@ -176,7 +178,7 @@ export function trainingCompletions(tasks: TickTickTask[], today: string): Train
 
 export async function syncTrainingSource(year: number, options: {
   lockHeld?: boolean; api?: TickTickApi; publish?: boolean;
-  confirmed?: { tasks: TickTickTask[]; history: DailyPlanState };
+  confirmed?: { tasks: TickTickTask[]; history: DailyPlanState; skipped?: { date: string; ids: ReadonlySet<string> } };
 } = {}): Promise<TrainingSource & { swimmingError?: string }> {
   const requestedAt = Date.now();
   const connection = await kv.get<TickTickConnection>(TICKTICK_CONNECTION_KEY);
@@ -206,6 +208,13 @@ export async function syncTrainingSource(year: number, options: {
     const previous = saved?.connectionId === connectionId(connection) ? saved : null;
     const history = daily?.connectionId === createHash('sha256').update(token).digest('hex') ? daily : null;
     const now = new Date();
+    // Reuse Orche's protected IDs. On a stand-alone refresh match against the
+    // complete pending list, before training selection strips parent IDs.
+    stage = '核对运动放弃记录';
+    const skipped = options.confirmed?.skipped ?? { date: shanghaiDay(now),
+      ids: abandonedTodayTaskIds(pending, await readAbandonedTaskRecords(api, tasks.map(task => task.projectId)), shanghaiDay(now), now) };
+    const skippedIds = tasks.filter(task => skipped.ids.has(task.id)).map(task => task.id);
+    stage = '读取运动完成记录';
     const through = Math.max(previous?.completions ? Date.parse(previous.syncedAt) || 0 : 0, history?.historyThrough ? Date.parse(history.historyThrough) || 0 : 0);
     const from = Math.max(now.getTime() - 60 * 86_400_000, through - 86_400_000);
     const historyProjects = [...new Set([...tasks, ...pending.filter(isHairWashSource)].map(task => task.projectId))];
@@ -216,7 +225,9 @@ export async function syncTrainingSource(year: number, options: {
       .filter(task => isHairWashSource(task) && (task.status ?? 2) === 2 && task.completedTime
         && Number.isFinite(Date.parse(task.completedTime)) && shanghaiDay(new Date(task.completedTime)) <= shanghaiDay(now))
       .map(task => shanghaiDay(new Date(task.completedTime!)))])].sort();
-    const snapshot: TrainingSnapshot = { tasks, completions, hairWash: hairWash ? { ...hairWash, completedDates } : completedDates.length ? { completedDates } : null,
+    const snapshot: TrainingSnapshot = { tasks, completions,
+      ...(skippedIds.length ? { skipped: { date: skipped.date, ids: skippedIds } } : {}),
+      hairWash: hairWash ? { ...hairWash, completedDates } : completedDates.length ? { completedDates } : null,
       requestedAt, syncedAt: now.toISOString(), connectionId: connectionId(connection) };
     stage = '读取训练安排';
     const source = await readTrainingSource(year, snapshot);
