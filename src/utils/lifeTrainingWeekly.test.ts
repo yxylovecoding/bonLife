@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_CYCLE } from './bonLife';
+import { parseTrainingSettings, rollingTrainingPlan, type TrainingSource } from './lifeTraining';
+
+const settings = parseTrainingSettings({ projects: [], revision: '', weekly: ['有氧', '轻有氧', '力量', '有氧', '力量', '轻有氧', '力量'] });
+const source: TrainingSource = { year: 2026, connected: true, syncedAt: null, settings,
+  tasks: ['上半身', '全身力训', '臀腿', 'HIIT', '燃脂操', '未分类'].map(name =>
+    ({ id: name, name, title: name, schedule: '', dates: [], notes: '', links: [] })) };
+
+describe('按星期安排训练类型', () => {
+  it('跨年每周三次力量、四次有氧，轻有氧不挤掉后续力量', () => {
+    const start = '2026-12-25';
+    for (const [year, month] of [[2026, 12], [2027, 1]]) {
+      const result = rollingTrainingPlan(year, month, start, source, DEFAULT_CYCLE, [], {});
+      for (const [date, record] of result.plans) {
+        if (date < start) continue;
+        const day = new Date(date).getUTCDay();
+        expect(record.projects, date).toHaveLength(1);
+        expect([1, 5].includes(day) ? ['轻有氧快走'] : [2, 4, 6].includes(day)
+          ? ['上半身', '全身力训', '臀腿'] : ['hiit', '燃脂操'], date).toContain(record.projects![0]);
+      }
+    }
+  });
+  it('实际快走不占恢复额度，保留手动和已完成项目', () => {
+    const result = rollingTrainingPlan(2026, 12, '2026-12-29', { ...source, completions: [
+      { date: '2026-12-26', project: '臀腿' }, { date: '2026-12-27', project: '燃脂操' },
+      { date: '2026-12-28', project: '轻有氧快走' }] }, DEFAULT_CYCLE, [], {
+      'training:2026-12-30': { text: '', revision: '', training: { mode: 'manual', plan: '休息', effort: 'rest', completed: false } },
+    });
+    expect(result.plans.get('2026-12-28')?.completed).toBe(true);
+    expect(result.plans.get('2026-12-29')?.projects).toHaveLength(1);
+    expect(result.plans.get('2026-12-30')?.plan).toBe('休息');
+  });
+  it('只允许有效的七天设置，自动模式兼容原设置', () => {
+    expect(() => parseTrainingSettings({ ...settings, weekly: ['力量'] })).toThrow();
+    expect(() => parseTrainingSettings({ ...settings, weekly: Array(7).fill('未知') })).toThrow();
+    expect(parseTrainingSettings({ ...settings, weekly: Array(7).fill('自动') })).toEqual({ projects: [], revision: '' });
+    expect(parseTrainingSettings(settings)).toEqual(settings);
+  });
+});

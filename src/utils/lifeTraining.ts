@@ -51,7 +51,11 @@ export interface TrainingSource {
 }
 
 export interface TrainingProject { key: string; name: string; notes: string; rotation: boolean; tags?: TrainingTag[] }
-export interface TrainingSettings { projects: TrainingProject[]; revision: string }
+export const WEEKLY_TRAINING = ['自动', '力量', '有氧', '轻有氧'] as const;
+export type WeeklyTraining = typeof WEEKLY_TRAINING[number];
+// Same weekday indices as TrainingPlanRule (Sunday = 0).
+export interface TrainingSettings { projects: TrainingProject[]; revision: string; weekly?: WeeklyTraining[] }
+const LIGHT_CARDIO = '轻有氧快走';
 export interface TrainingPlanRule { key: string; weekdays: number[] }
 export interface TrainingPlan { revision: string; rules: TrainingPlanRule[] }
 export const DEFAULT_TRAINING_SETTINGS: TrainingSettings = { projects: [], revision: '' };
@@ -75,13 +79,17 @@ export function parseTrainingSettings(value: unknown): TrainingSettings {
     return { key: project.key, name: project.name.trim(), notes: project.notes.trim(), rotation: project.rotation,
       ...(project.tags !== undefined ? { tags: TRAINING_TAGS.filter((tag) => project.tags!.includes(tag)) } : {}) };
   });
-  return { projects, revision: input.revision };
+  const weekly = input.weekly;
+  if (weekly !== undefined && (!Array.isArray(weekly) || weekly.length !== 7
+    || !Array.from(weekly).every(day => WEEKLY_TRAINING.includes(day)))) throw new Error('每周训练安排无效');
+  return { projects, revision: input.revision, ...(weekly?.some(day => day !== '自动') ? { weekly: [...weekly] } : {}) };
 }
 
 export function trainingLibrary(tasks: TrainingTask[], settings = DEFAULT_TRAINING_SETTINGS): TrainingTask[] {
   const reusable = (name: string): TrainingTask => ({ id: `template:${name}`, key: trainingProjectKey(name), name, title: name,
     notes: '', rotation: false, schedule: '', dates: [], links: [] });
   const library = new Map(['爬坡', '游泳'].map((name) => [trainingProjectKey(name), reusable(name)]));
+  if (settings.weekly?.includes('轻有氧')) library.set(LIGHT_CARDIO, reusable(LIGHT_CARDIO));
   for (const task of tasks) {
     const previous = [...library.values()].find(value => trainingProjectKey(value.name) === trainingProjectKey(task.name));
     const key = previous ? trainingIdentity(previous) : trainingIdentity(task);
@@ -275,9 +283,12 @@ export function rollingTrainingPlan(year: number, month: number, today: string, 
   // Missed automatic entries are not activity. Only actual completions seed
   // recovery; future projected sessions are added below without saving history.
   const isMainProject = (key: string) => { const resolved = resolveKey(key); return resolved ? !isSwimmingTraining(byKey.get(resolved)!) : !key.includes('游泳'); };
-  const activeDays = new Set([...actual].filter(([, projects]) => [...projects].some(isMainProject)).map(([date]) => date));
+  // A recovery walk occupies the daily slot, but does not consume the hard-session allowance.
+  const lightWalk = source.settings?.weekly?.includes('轻有氧') ? resolveKey(LIGHT_CARDIO) : undefined;
+  const countsForRecovery = (key: string) => isMainProject(key) && (!lightWalk || resolveKey(key) !== lightWalk);
+  const activeDays = new Set([...actual].filter(([, projects]) => [...projects].some(countsForRecovery)).map(([date]) => date));
   for (const completion of source.completions ?? []) {
-    if (completion.project && isMainProject(completion.project) && isCalendarDate(completion.date) && completion.date <= today) activeDays.add(completion.date);
+    if (completion.project && countsForRecovery(completion.project) && isCalendarDate(completion.date) && completion.date <= today) activeDays.add(completion.date);
   }
   const days = calendarCells(year, month).filter((date): date is string => Boolean(date));
   // The library groups exercise names for display and completions. Forecast each
@@ -323,12 +334,15 @@ export function rollingTrainingPlan(year: number, month: number, today: string, 
     const phase = cycleDay(date, settings, periods);
     const mainDone = done.some(task => !isSwimmingTraining(task));
     const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+    const slot = source.settings?.weekly?.[weekday] ?? '自动';
     const ruled = new Set((source.plan?.rules ?? []).map(rule => rule.key));
     const scheduled = (source.plan?.rules ?? []).filter(rule => rule.weekdays.includes(weekday))
       .map(rule => byKey.get(rule.key)).filter((task): task is TrainingTask => Boolean(task));
     const main = scheduled.length ? scheduled.filter(task => allowed(task, date) && !isSwimmingTraining(task) && !mainDone
       && !(phase?.phase === 'menstrual' && /HIIT|间歇/i.test(task.name))) : tasks.filter((task) => {
-      if (!allowed(task, date) || task.rotation === false || isSwimmingTraining(task) || mainDone || ruled.has(trainingIdentity(task))) return false;
+      if (mainDone || isSwimmingTraining(task) || !allowed(task, date) || ruled.has(trainingIdentity(task))) return false;
+      if (slot === '轻有氧') return trainingIdentity(task) === lightWalk;
+      if (task.rotation === false || (slot !== '自动' && !trainingTags(task).includes(slot))) return false;
       if (phase?.phase === 'menstrual' && /HIIT|间歇/i.test(task.name)) return false;
       return true;
     }).sort((a, b) => compareTrainingOrder(last.get(trainingIdentity(a)) ?? '', last.get(trainingIdentity(b)) ?? '')
@@ -342,7 +356,7 @@ export function rollingTrainingPlan(year: number, month: number, today: string, 
     } else {
       const effort = independentSwimming ? 'normal' : saved?.effort ?? 'normal';
       record = automaticTraining(date, suggested, settings, periods, effort);
-      if (!mainDone && recordedTrainingProjects(record, tasks).some(isMainProject)) {
+      if (!mainDone && recordedTrainingProjects(record, tasks).some(countsForRecovery)) {
         const recovery = requiredTrainingRecovery(date, activeDays);
         if (recovery) {
           recoveryByDate.set(date, recovery);
@@ -375,7 +389,7 @@ export function rollingTrainingPlan(year: number, month: number, today: string, 
     // Only simulate future planned sessions; they never enter the actual history.
     const projects = recordedTrainingProjects(record, tasks);
     for (const key of projects) last.set(key, date);
-    if (projects.some(isMainProject)) activeDays.add(date);
+    if (projects.some(countsForRecovery)) activeDays.add(date);
     if (plans.has(date)) { plans.set(date, record); byDate.set(date, record.completed ? done : suggested); }
   }
   return { plans, byDate, coverage, completedByDate: actual, recoveryByDate, swimmingByProject };

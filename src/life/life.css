@@ -416,6 +416,9 @@
   .life-calendar-strip.ends { margin-right: 2px; }
 }
 
+.life-skin-choices > .life-weekly-training { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); }
+.life-weekly-training label { display: grid; gap: 5px; font-size: 12px; color: var(--life-muted); }
+.life-weekly-training select { padding: 8px 4px; min-width: 0; border: 1px solid var(--life-line); border-radius: 6px; background: transparent; color: var(--life-ink); font: inherit; }
 .life-project-list { padding: 0; margin: 0 0 16px; list-style: none; }
 .life-project-list li { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--life-line); }
 .life-project-list li > div { min-width: 0; }

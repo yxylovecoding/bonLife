@@ -99,7 +99,7 @@ async function librarySettings(): Promise<TrainingSettings> {
   const settings = await accountKv.hget<TrainingSettings>(LIFE_SETTINGS_KEY, 'trainingProjects');
   const projects = Array.isArray(settings?.projects)
     ? settings.projects.filter(item => item && typeof item.key === 'string' && typeof item.name === 'string') : [];
-  return { projects, revision: typeof settings?.revision === 'string' ? settings.revision : '' };
+  return { projects, ...(settings?.weekly ? { weekly: settings.weekly } : {}), revision: typeof settings?.revision === 'string' ? settings.revision : '' };
 }
 
 async function library(): Promise<TrainingProject[]> {
@@ -394,7 +394,7 @@ export async function previewBonfitProject(wxUin: string, input: { op: string; n
       ? [...current.projects, { key: randomUUID(), name: nextName, notes: '', rotation: false }]
       : current.projects.map(item => item.key === kept?.key ? { ...item, name: nextName } : item);
     let settings: TrainingSettings;
-    try { settings = parseTrainingSettings({ projects, revision: current.revision }); }
+    try { settings = parseTrainingSettings({ ...current, projects }); }
     catch { return invalid('运动项目设置无效'); }
     const id = await storePreview({
       kind: 'library', wxUin: uin, date: '', baseRevision: current.revision, text: '', settings,

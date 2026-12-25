@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { isSwimmingTraining, isTrainingCategory, parseTrainingSettings, TRAINING_TAGS, trainingIdentity, trainingLibrary, trainingProjectKey, trainingTags,
+import { isSwimmingTraining, isTrainingCategory, parseTrainingSettings, TRAINING_TAGS, WEEKLY_TRAINING, type WeeklyTraining, trainingIdentity, trainingLibrary, trainingProjectKey, trainingTags,
   type TrainingProject, type TrainingSettings, type TrainingTask } from '../utils/lifeTraining';
 import { LifeError, lifeRequest } from './client';
 
@@ -62,6 +62,15 @@ export default function LifeTrainingSettings({ initial, tasks, year, onSave, onC
         <label className="life-field">运动内容<textarea rows={3} maxLength={500} value={item.notes} disabled={busy} placeholder="时长、组数或跟练内容" onChange={(event) => setItem({ ...item, notes: event.target.value })} /></label>
         <label className="life-check"><input type="checkbox" checked={item.rotation} disabled={busy} onChange={(event) => setItem({ ...item, rotation: event.target.checked })} />{isSwimmingTraining({ title: item.key, name: item.name }) ? '独立安排' : '加入轮换'}</label>
       </> : <>
+        <fieldset className="life-skin-choices" disabled={busy}><legend>每周训练</legend>
+          <div className="life-weekly-training">{[1, 2, 3, 4, 5, 6, 0].map(day => <label key={day}>周{'日一二三四五六'[day]}
+            <select value={draft.weekly?.[day] ?? '自动'} onChange={event => {
+              const weekly = draft.weekly?.slice() ?? Array<WeeklyTraining>(7).fill('自动');
+              weekly[day] = event.target.value as WeeklyTraining;
+              setDraft({ ...draft, weekly }); mutation.current = crypto.randomUUID(); setDiscarding(false); setError('');
+            }}>{WEEKLY_TRAINING.map(value => <option key={value}>{value}</option>)}</select>
+          </label>)}</div>
+        </fieldset>
         <ul className="life-project-list">{library.map((task) => <li key={trainingIdentity(task)}>
           <div><strong>{task.name}</strong>{task.tags?.length ? <small className="life-training-tags">{task.tags.join(' · ')}</small> : null}<span>{task.rotation ? isSwimmingTraining(task) ? '独立安排' : '参与轮换' : '按需选择'}</span>{task.notes && <p>{task.notes}</p>}</div>
           <button type="button" disabled={busy} aria-label={`编辑${task.name}`} onClick={() => {
