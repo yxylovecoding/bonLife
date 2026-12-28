@@ -160,6 +160,7 @@ async function queryBills(kind:string,date:string,params:Record<string,any>) {
       view.portfolio={marketValue:money(summary.totalMarketValueCny),profit:money(summary.totalProfitCny),asOf:record.yearMonth+' · 最新已保存持仓',rows};
     }else view.portfolio={rows:[],marketValue:'—',profit:'—',asOf:'',hint:'还没有已保存的投资持仓'};
   }
+  if(kind==='asset'&&params.metric==='portfolio')return view;
   if(kind==='transaction') {
     const start=params.start?nativeDate(params.start):date.slice(0,7)+'-01';if(start>date||Date.parse(date)-Date.parse(start)>366*86400000)throw Error('日期范围无效');
     const [bill,monthly]=await Promise.all([kv.get<any>('bill-details'),kv.get<any>('monthly-records')]);

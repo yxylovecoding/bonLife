@@ -67,3 +67,18 @@ it('资产查询附带原月度持仓盈利，只读、不另建账本且不读�
  expect(v.portfolio.rows[0].title).toBe('合成基金');expect(v.portfolio.asOf).toContain('2026-12');
  expect(await k.get('monthly-records')).toEqual(before);
  });});
+
+it('持仓专读不载入上千条物品；原资产查询仍保留物品，空持仓不写数据',async()=>{await scoped(async(a,k)=>{
+ const items=Array.from({length:1287},(_,i)=>({id:'item-'+i,name:'合成物品'+i,kind:'durable',status:'active'}));
+ await k.set('possessions',{items});
+ await k.set('monthly-records',{records:[{yearMonth:'2026-12',investPositionItems:{us:[{id:'fund',name:'合成基金',symbol:'',status:'active',profitInputMode:'historical',marketValueCny:1000,holdingProfitCny:80,historicalProfitCny:20}]}}]});
+ const before=await k.get('monthly-records');
+ const v=await a.nativeQuery('bills','asset','2026-12-28',{metric:'portfolio'});
+ expect(v.rows).toEqual([]);expect(v.fields).toEqual([]);expect(v.portfolio.rows).toHaveLength(1);
+ expect(v.portfolio.rows[0]).toMatchObject({title:'合成基金',marketValue:'1000.00',profit:'100.00'});
+ expect((await a.nativeQuery('bills','asset','2026-12-28')).rows).toHaveLength(1287);
+ expect(await k.get('monthly-records')).toEqual(before);expect(await k.get('possessions')).toEqual({items});
+ await k.set('monthly-records',{records:[]});
+ const empty=await a.nativeQuery('bills','asset','2026-12-28',{metric:'portfolio'});
+ expect(empty.rows).toEqual([]);expect(empty.portfolio.rows).toEqual([]);expect(empty.portfolio.hint).toContain('还没有');
+ });});
