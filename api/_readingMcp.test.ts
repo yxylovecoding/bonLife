@@ -90,3 +90,31 @@ it('撤销、换账号、账号授权版本或 Notion 连接变化立即使已�
   expect((await accountCall('tools/call', 'reading_list')).body.result.isError).toBe(true);
   expect(fixture.reads).toEqual([]);
 });
+
+it('沿用 BonLife 已配置的旧小工具账号复用规则，不要求重新填写 Notion Key', async () => {
+  vi.stubEnv('BONFIT_AGENT_IDENTITY_SECRET', secret);
+  vi.stubEnv('BONFIT_LEGACY_TOOL_APPUIN', '201');
+  fixture.data.set('auth:wx-bind:v1:mt:201:456', { bindingId: 'existing-tool-binding', bonAccountId: 'a'.repeat(32), status: 'active', authVersion: 1 });
+  expect((await accountCall('tools/call', 'reading_bind')).body.result.structuredContent).toEqual({ bound: true });
+  await accountCall('tools/call', 'reading_list');
+  expect(fixture.reads).toEqual(['a'.repeat(32)]);
+  expect((await accountCall('tools/call', 'reading_bind', '123', '789')).code).toBe(403);
+  fixture.data.get('auth:wx-bind:v1:mt:201:456').status = 'revoked';
+  expect((await accountCall('tools/call', 'reading_list')).code).toBe(403);
+});
+
+it('按当前工具和 BonLife 既有复用源选择账号，不扫描或混合其他工具账号', async () => {
+  vi.stubEnv('BONFIT_AGENT_IDENTITY_SECRET', secret);
+  vi.stubEnv('BONFIT_LEGACY_TOOL_APPUIN', '201');
+  link();
+  fixture.data.set('auth:wx-bind:v1:mt:201:456', { bindingId: 'different-account', bonAccountId: 'b'.repeat(32), status: 'active' });
+  await accountCall('tools/call', 'reading_bind'); await accountCall('tools/call', 'reading_list');
+  expect(fixture.reads).toEqual(['b'.repeat(32)]);
+  fixture.reads = [];
+  fixture.data.set('auth:wx-bind:v1:mt:123:456', { bindingId: 'explicit-current-tool', bonAccountId: 'a'.repeat(32), status: 'active' });
+  await accountCall('tools/call', 'reading_bind'); await accountCall('tools/call', 'reading_list');
+  expect(fixture.reads).toEqual(['a'.repeat(32)]);
+  fixture.data.clear();
+  fixture.data.set('auth:wx-bind:v1:mt:999:456', { bindingId: 'unapproved-tool', bonAccountId: 'a'.repeat(32), status: 'active' });
+  expect((await accountCall('tools/call', 'reading_bind')).code).toBe(403);
+});

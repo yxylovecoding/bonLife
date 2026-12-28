@@ -7,16 +7,31 @@ import { bindingAuthVersion, isBonAccountId, wxBindKey, type WxBinding } from '.
 
 interface Grant { account: string; version: string; subject?: string; expires?: number }
 export const READING_ACCOUNT_MODE = 'bonlife_account_v1';
-interface AccountGrant extends Grant { bindingId: string; bindingVersion: number }
+interface AccountGrant extends Grant { bindingId: string; bindingVersion: number; bindingSubject: string }
 const accountGrantKey = (subject: string) => 'notion:mcp-account-grant:v1:' + createHash('sha256').update(subject).digest('hex');
 async function linkedAccount(subject: string) {
-  const user = subject.split(':')[1];
-  const binding = await kv.get<WxBinding>(wxBindKey(user));
-  if (!binding || binding.status !== 'active' || !isBonAccountId(binding.bonAccountId) || !binding.bindingId) return null;
+  const [app, user] = subject.split(':');
+  const active = (binding: WxBinding | null) => binding?.status === 'active'
+    && isBonAccountId(binding.bonAccountId) && Boolean(binding.bindingId);
+  const directSubject = `mt:${app}:${user}`;
+  const direct = await kv.get<WxBinding>(wxBindKey(directSubject));
+  let binding: WxBinding | null = direct;
+  let parentSubject = directSubject;
+  if (!direct) {
+    // Reuse exactly the legacy-tool source already used by BonLife's account
+    // linking flow. Never search other users/tools or choose an account from
+    // its Notion contents. A revoked explicit source cannot fall through to a
+    // different account association.
+    const legacy = process.env.BONFIT_LEGACY_TOOL_APPUIN?.trim() ?? '';
+    const legacySubject = /^[1-9]\d{0,9}$/.test(legacy) && Number(legacy) <= 0xffffffff ? `mt:${legacy}:${user}` : '';
+    parentSubject = legacySubject || user;
+    binding = await kv.get<WxBinding>(wxBindKey(parentSubject));
+  }
+  if (!binding || !active(binding)) return null;
   const connection = await readNotionConnection(binding.bonAccountId);
   if (!connection?.encrypted || !connection.sourceId) return null;
   return { account: binding.bonAccountId, version: connection.version,
-    bindingId: binding.bindingId, bindingVersion: bindingAuthVersion(binding) };
+    bindingId: binding.bindingId, bindingVersion: bindingAuthVersion(binding), bindingSubject: parentSubject };
 }
 const grantKey = (key: string) => 'notion:mcp-grant:v1:' + createHash('sha256').update(key).digest('hex');
 export async function issueReadingCode(account: string) {
@@ -100,7 +115,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     const saved = await kv.get<AccountGrant>(accountGrantKey(subject));
     const valid = saved?.account === linked.account && saved.version === linked.version
-      && saved.subject === subject && saved.bindingId === linked.bindingId && saved.bindingVersion === linked.bindingVersion;
+      && saved.subject === subject && saved.bindingId === linked.bindingId && saved.bindingVersion === linked.bindingVersion
+      && saved.bindingSubject === linked.bindingSubject;
     grant = { ...linked, ...(valid ? { subject } : {}) };
   } else {
     grant = token ? await kv.get<Grant>(grantKey(token)) : null;
