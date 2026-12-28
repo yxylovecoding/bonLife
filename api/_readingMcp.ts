@@ -1,0 +1,94 @@
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { kv } from './_storage.js';
+import { readNotionConnection } from './_notionConnection.js';
+import { getReading, listReading, writeReading, type ReadingRange } from './_readingList.js';
+
+interface Grant { account: string; version: string; subject?: string; expires?: number }
+const grantKey = (key: string) => 'notion:mcp-grant:v1:' + createHash('sha256').update(key).digest('hex');
+export async function issueReadingCode(account: string) {
+  const connection = await readNotionConnection(account);
+  if (!connection?.encrypted || !connection.sourceId) throw new Error('请先连接 Reading List');
+  const code = 'blm1_' + randomBytes(24).toString('hex'), expires = Date.now() + 600000;
+  await kv.set(grantKey(code), { account, version: connection.version, expires }, { ex: 600 });
+  return { code, expiresAt: expires, endpoint: 'https://www.bonbills.cn/api/reading-mcp' };
+}
+function canonical(value: any): string {
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+  if (value && typeof value === 'object') return '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + canonical(value[k])).join(',') + '}';
+  return JSON.stringify(value);
+}
+export function verifyReadingIdentity(header: unknown, body: unknown, now = Date.now()): string | null {
+  const secret = process.env.BONFIT_AGENT_IDENTITY_SECRET?.trim();
+  if (!secret || secret.length < 32 || typeof header !== 'string' || header.length > 1024) return null;
+  try {
+    const [v, payload, signature] = header.split('.');
+    if (v !== 'v1') return null;
+    const bytes = Buffer.from(payload, 'base64url'), supplied = Buffer.from(signature, 'base64url');
+    const expected = createHmac('sha256', secret).update('bonlife-reading-mcp:v1\n').update(new Uint8Array(bytes)).digest();
+    if (supplied.length !== expected.length || !timingSafeEqual(new Uint8Array(supplied), new Uint8Array(expected))) return null;
+    const p = JSON.parse(bytes.toString());
+    if (Object.keys(p).sort().join(',') !== 'a,b,t,u' || !/^[1-9]\d{0,19}$/.test(p.u) || !/^[1-9]\d{0,9}$/.test(p.a)
+      || BigInt(p.u) > 18446744073709551615n || Number(p.a) > 0xffffffff || !Number.isInteger(p.t)
+      || Math.abs(now / 1000 - p.t) > 120 || p.b !== createHash('sha256').update(canonical(body)).digest('hex')) return null;
+    return `${p.a}:${p.u}`;
+  } catch { return null; }
+}
+const fieldSchema = { title: { type: 'string', maxLength: 2000 }, type: { type: 'string', maxLength: 80 },
+  rating: { type: 'string', maxLength: 80 }, comment: { type: 'string', maxLength: 20000 }, finishDate: { type: 'string', maxLength: 40 } };
+const tools = [
+  { name: 'reading_bind', description: '确认将此微信和小工具连接到授权的 bonLife Reading List。', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'reading_list', description: '按完成时间查询书影剧清单，返回完整评分、评论、完成时间。', annotations: { readOnlyHint: true }, inputSchema: { type: 'object', properties: { range: { type: 'string', enum: ['month', 'previousMonth', 'year', 'previousYear'] }, cursor: { type: 'string', maxLength: 2000 } }, required: ['range'], additionalProperties: false } },
+  { name: 'reading_get', description: '读取指定记录及其当前版本。', annotations: { readOnlyHint: true }, inputSchema: { type: 'object', properties: { id: { type: 'string', maxLength: 36 } }, required: ['id'], additionalProperties: false } },
+  { name: 'reading_create', description: '新增清单记录，执行前必须展示内容并由用户确认。', inputSchema: { type: 'object', properties: { ...fieldSchema, requestId: { type: 'string', maxLength: 80 } }, required: ['title', 'requestId'], additionalProperties: false } },
+  { name: 'reading_update', description: '修改记录，先读取并展示原内容及变更，用户确认后执行。', inputSchema: { type: 'object', properties: { ...fieldSchema, id: { type: 'string', maxLength: 36 }, revision: { type: 'string', maxLength: 64 }, requestId: { type: 'string', maxLength: 80 } }, required: ['id', 'revision', 'requestId'], additionalProperties: false } },
+  { name: 'reading_delete', description: '将选中的整条记录移入 Notion 回收站，用户确认后执行。', annotations: { destructiveHint: true }, inputSchema: { type: 'object', properties: { id: { type: 'string', maxLength: 36 }, revision: { type: 'string', maxLength: 64 }, requestId: { type: 'string', maxLength: 80 } }, required: ['id', 'revision', 'requestId'], additionalProperties: false } },
+];
+export default async function handler(req: VercelRequest, res: VercelResponse) {
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (req.method !== 'POST') return res.status(405).end();
+  const token = /^Bearer (blm1_[a-f0-9]{48})$/.exec(String(req.headers.authorization ?? ''))?.[1];
+  const grant = token ? await kv.get<Grant>(grantKey(token)) : null;
+  if (!token || !grant || (grant.expires && grant.expires <= Date.now())) return res.status(401).json({ error: 'unauthorized' });
+  const connection = await readNotionConnection(grant.account);
+  if (connection?.version !== grant.version || !connection?.encrypted) return res.status(401).json({ error: 'authorization revoked' });
+  let rpc: any;
+  try { rpc = typeof req.body === 'string' ? JSON.parse(req.body) : req.body; } catch { return res.status(400).end(); }
+  if (!rpc || rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string') return res.status(400).end();
+  const respond = (result: unknown) => res.status(200).json({ jsonrpc: '2.0', id: rpc.id, result });
+  if (rpc.method === 'initialize') return respond({ protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'bonlife-reading', version: '1.0.0' } });
+  if (rpc.method.startsWith('notifications/')) return res.status(202).end();
+  if (rpc.method === 'tools/list') return respond({ tools });
+  if (rpc.method !== 'tools/call') return res.status(200).json({ jsonrpc: '2.0', id: rpc.id, error: { code: -32601, message: 'Method not found' } });
+  const subject = verifyReadingIdentity(req.headers['x-pa-reading-identity'], rpc);
+  if (!subject || (grant.subject && subject !== grant.subject)) return res.status(403).json({ error: 'identity mismatch' });
+  try {
+    const name = rpc.params?.name, args = rpc.params?.arguments ?? {};
+    const tool = tools.find(t => t.name === name);
+    if (!tool || !args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(k => !Object.prototype.hasOwnProperty.call(tool.inputSchema.properties, k))
+      || (tool.inputSchema.required ?? []).some(k => !(k in args)) || Object.values(args).some(v => typeof v !== 'string')) throw new Error('参数无效');
+    let result: unknown;
+    if (name === 'reading_bind') {
+      if (!grant.subject) {
+        const claim = 'notion:mcp-claim:v1:' + createHash('sha256').update(token).digest('hex');
+        if (!await kv.set(claim, subject, { nx: true, ex: 600 })) throw new Error('绑定码已使用');
+        await kv.set(grantKey(token), { ...grant, subject, expires: undefined });
+      }
+      result = { bound: true };
+    } else {
+      if (!grant.subject) throw new Error('请先确认 reading_bind 绑定');
+      if (name === 'reading_list') result = await listReading(grant.account, args.range as ReadingRange, args.cursor);
+      else if (name === 'reading_get') result = await getReading(grant.account, args.id);
+      else {
+        const { id, revision, requestId, ...edit } = args;
+        if (!/^[a-zA-Z0-9_-]{16,80}$/.test(requestId)) throw new Error('请求编号无效');
+        const key = `notion:mcp-write:v1:${grant.account}:${grant.version}:${requestId}`;
+        if (!await kv.set(key, true, { nx: true, ex: 86400 })) throw new Error('请求已提交，请刷新核对');
+        result = await writeReading(grant.account, edit, name === 'reading_create' ? undefined : id, revision, name === 'reading_delete');
+      }
+    }
+    return respond({ content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result });
+  } catch {
+    return respond({ isError: true, content: [{ type: 'text', text: '操作未完成，请检查绑定、参数和最新记录后重试。结果未知时请先查询。' }] });
+  }
+}

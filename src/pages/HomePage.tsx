@@ -51,7 +51,7 @@ import {
 import { version as APP_VERSION } from '../../package.json';
 import { useSyncStatus } from '../utils/syncStatus';
 // 本版改动概括（≤6 字），随每次迭代更新
-const RELEASE_NOTE = '完善小工具';
+const RELEASE_NOTE = '阅读账号隔离';
 const C = { blue: '#1a73e8', red: '#ea4335', green: '#0d9488', purple: '#7c3aed', sub: '#5f6368', orange: '#e8710a' };
 const DEFAULT_TAX_RULE_TEXT = TAX_RULE_PRESETS[0].text;
 const MIN_INVEST_ANNUAL_GROWTH_RATE = -0.99;
@@ -758,6 +758,7 @@ export default function HomePage() {
             >
               📦 物品
             </button>
+            <button type="button" onClick={() => navigate('/notion')} style={{ marginLeft: 12, border: 0, background: 'transparent', color: C.sub, cursor: 'pointer', fontSize: 12 }}>Notion</button>
           </div>
         </div>
         <div style={{ textAlign: 'right', flexShrink: 0 }}>
@@ -766,7 +767,7 @@ export default function HomePage() {
           </div>
           <div style={{ fontSize: 11, color: C.sub }}>{fire.lifeClockPeriod}</div>
           <div title={`v${APP_VERSION} 本版改动`} style={{ display: 'inline-block', marginTop: 4, fontSize: 10, fontWeight: 500, color: C.blue, backgroundColor: '#e8f0fe', padding: '2px 6px', borderRadius: 6 }}>
-            <a href="/calendar?tab=month" style={{ color: 'inherit', textDecoration: 'none' }}>✨ {RELEASE_NOTE}</a>
+            ✨ {RELEASE_NOTE}
           </div>
         </div>
       </div>

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { formatReadingRecap, readReadingRecap, sendReadingRecap } from './_readingRecap.js';
 import { encryptTickTickToken, TICKTICK_CONNECTION_KEY } from './_ticktickTrips.js';
 
+vi.mock('./_notionConnection.js', () => ({ notionCredentials: async () => ({ token: 'test-notion-token', connection: { sourceId: '00000000-0000-4000-8000-000000000000' } }) }));
 const m = vi.hoisted(() => ({ storage: new Map<string, unknown>() }));
 vi.mock('./_accountKv.js', () => ({
   kv: {

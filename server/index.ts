@@ -40,6 +40,7 @@ const routes = {
   ping: () => import('../api/ping.js'),
 };
 const rewrites: Record<string, { route: 'outlook-calendar' | 'auth'; app: string }> = {
+  'reading-mcp': { route: 'outlook-calendar', app: 'reading-mcp' },
   bonlife: { route: 'outlook-calendar', app: 'bonlife' },
   bonclothes: { route: 'outlook-calendar', app: 'bonclothes' },
   'notion-readinglist': { route: 'outlook-calendar', app: 'notion-readinglist' },

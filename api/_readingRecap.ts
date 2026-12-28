@@ -1,6 +1,7 @@
 import { kv } from './_accountKv.js';
 import { getShanghaiDate } from './_monthlyBackup.js';
 import { notionFetch } from './_notionApi.js';
+import { notionCredentials } from './_notionConnection.js';
 import {
   decryptTickTickToken, TickTickOpenApiClient, TICKTICK_CONNECTION_KEY,
   type TickTickConnection, type TickTickTask,
@@ -161,8 +162,9 @@ export async function sendReadingRecap(date: string) {
       if (candidates.length === 1) task = await api.getTask(receipt.projectId, candidates[0].id);
     }
   } else {
-    const notionToken = process.env.NOTION_TOKEN?.trim();
-    if (!notionToken) return 'notion-disconnected';
+    const credentials = await notionCredentials('legacy').catch(() => null);
+    if (!credentials) return 'notion-disconnected';
+    const notionToken = credentials.token;
     const { summary, text } = formatReadingRecap(month, await loadCompleted(notionToken, month, date.slice(0, 7)));
     if (getShanghaiDate() !== date) return 'skipped';
     const reminder = `${date}T00:00:00.000+0800`;

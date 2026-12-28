@@ -37,6 +37,7 @@ try {
     return response;
   }
   assert.deepEqual(await (await check('/healthz', 200)).json(), { ok: true });
+  await check('/api/reading-mcp', 401, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
   // Render reuses upstream connections for up to 75 seconds. Exercise reuse
   // beyond Node's default 5-second idle timeout against the deployed artifact.
   const agent = new Agent({ keepAlive: true, maxSockets: 1 });

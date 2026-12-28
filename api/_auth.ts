@@ -10,6 +10,7 @@ const LOGIN_WINDOW_SECONDS = 15 * 60;
 
 export interface Session {
   kind: 'key' | 'account';
+  passwordVerified?: true;
   accountId?: string;
   username: string;
   version: string;
@@ -162,16 +163,18 @@ export async function readSession(req: VercelRequest): Promise<Session | null> {
   return { ...session, accountId: account.accountId };
 }
 
-export async function authOk(req: VercelRequest, options: { ownerOnly?: boolean } = {}) {
+export async function authOk(req: VercelRequest, options: { ownerOnly?: boolean; requirePassword?: boolean } = {}) {
   // 保留服务端脚本使用的 Bearer 鉴权；浏览器只使用 HttpOnly 会话。
   const secret = loginConfig().secret;
   const bearer = (req.headers.authorization || '').match(/^Bearer\s+(.+)$/i)?.[1].trim();
-  if (secret && bearer && equal(bearer, secret)) {
+  if (!options.requirePassword && secret && bearer && equal(bearer, secret)) {
     authorizeAccountScope('legacy');
     return true;
   }
   const session = await readSession(req);
   if (!session?.accountId || (options.ownerOnly && session.accountId !== 'legacy')) return false;
+  // 旧 Key 登录也可能生成 account 会话，不能仅依据 kind 判断密码是否通过验证。
+  if (options.requirePassword && (session.kind !== 'account' || session.passwordVerified !== true)) return false;
   const expectedAccount = req.headers['x-bonbills-account'];
   if (expectedAccount && expectedAccount !== session.accountId) return false;
   authorizeAccountScope(session.accountId);
@@ -189,11 +192,12 @@ export async function deleteSession(req: VercelRequest) {
   if (key) await kv.del(key);
 }
 
-export async function createSession(req: VercelRequest, res: VercelResponse, account?: BoundAccount) {
+export async function createSession(req: VercelRequest, res: VercelResponse, account?: BoundAccount, method?: 'password') {
   await deleteSession(req);
   const token = randomBytes(32).toString('hex');
   const session: Session = {
     kind: account ? 'account' : 'key',
+    ...(method === 'password' && account ? { passwordVerified: true as const } : {}),
     accountId: account?.accountId ?? 'legacy',
     username: account?.username ?? '',
     version: account ? credentialVersion(account) : legacyCredentialVersion(),

@@ -5,6 +5,7 @@ import CalendarPage from './pages/CalendarPage';
 import ReconcilePage from './pages/ReconcilePage';
 import PossessionsPage from './pages/PossessionsPage';
 import WishesPage from './pages/WishesPage';
+import NotionPage from './pages/NotionPage';
 
 export default function App() {
   return (
@@ -16,6 +17,7 @@ export default function App() {
           <Route path="/reconcile" element={<ReconcilePage />} />
           <Route path="/wishes" element={<WishesPage />} />
           <Route path="/possessions" element={<PossessionsPage />} />
+          <Route path="/notion" element={<NotionPage />} />
           <Route path="/history" element={<Navigate to="/calendar?tab=year" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

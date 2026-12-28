@@ -79,7 +79,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     const account = await authenticateAccount((username as string).trim(), password as string);
     if (!account) return res.status(401).json({ error: '账号或密码错误' });
-    const session = await createSession(req, res, account);
+    const session = await createSession(req, res, account, 'password');
     return res.status(200).json(sessionResponse(req, session));
   } catch {
     return res.status(503).json({ error: '登录服务暂不可用，请稍后重试' });
