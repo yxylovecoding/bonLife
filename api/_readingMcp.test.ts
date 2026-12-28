@@ -103,6 +103,20 @@ it('沿用 BonLife 已配置的旧小工具账号复用规则，不要求重新�
   expect((await accountCall('tools/call', 'reading_list')).code).toBe(403);
 });
 
+it('阅读独立来源只复用同一微信的 BonLife 关联，不改变其他业务的旧工具配置', async () => {
+  vi.stubEnv('BONFIT_AGENT_IDENTITY_SECRET', secret);
+  vi.stubEnv('BONLIFE_READING_SOURCE_APPUIN', '202');
+  vi.stubEnv('BONFIT_LEGACY_TOOL_APPUIN', '201');
+  fixture.data.set('auth:wx-bind:v1:mt:202:456', { bindingId: 'bonlife-binding', bonAccountId: 'a'.repeat(32), status: 'active', authVersion: 1 });
+  fixture.data.set('auth:wx-bind:v1:mt:201:456', { bindingId: 'other-source', bonAccountId: 'b'.repeat(32), status: 'active' });
+  await accountCall('tools/call', 'reading_bind');
+  await accountCall('tools/call', 'reading_list');
+  expect(fixture.reads).toEqual(['a'.repeat(32)]);
+  expect((await accountCall('tools/call', 'reading_bind', '123', '789')).code).toBe(403);
+  fixture.data.get('auth:wx-bind:v1:mt:202:456').status = 'revoked';
+  expect((await accountCall('tools/call', 'reading_list')).code).toBe(403);
+});
+
 it('按当前工具和 BonLife 既有复用源选择账号，不扫描或混合其他工具账号', async () => {
   vi.stubEnv('BONFIT_AGENT_IDENTITY_SECRET', secret);
   vi.stubEnv('BONFIT_LEGACY_TOOL_APPUIN', '201');

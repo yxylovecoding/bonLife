@@ -18,11 +18,12 @@ async function linkedAccount(subject: string) {
   let binding: WxBinding | null = direct;
   let parentSubject = directSubject;
   if (!direct) {
-    // Reuse exactly the legacy-tool source already used by BonLife's account
-    // linking flow. Never search other users/tools or choose an account from
+    // Reuse the configured BonLife tool for this reading integration, with
+    // compatibility for the original account-linking source. Never search other users/tools or choose an account from
     // its Notion contents. A revoked explicit source cannot fall through to a
     // different account association.
-    const legacy = process.env.BONFIT_LEGACY_TOOL_APPUIN?.trim() ?? '';
+    const legacy = process.env.BONLIFE_READING_SOURCE_APPUIN?.trim()
+      || process.env.BONFIT_LEGACY_TOOL_APPUIN?.trim() || '';
     const legacySubject = /^[1-9]\d{0,9}$/.test(legacy) && Number(legacy) <= 0xffffffff ? `mt:${legacy}:${user}` : '';
     parentSubject = legacySubject || user;
     binding = await kv.get<WxBinding>(wxBindKey(parentSubject));
