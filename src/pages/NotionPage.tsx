@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { getAccountStorage } from '../utils/accountCache';
 
 async function request(action: string, method = 'GET', body?: unknown) {
+  const account = getAccountStorage().getItem('bonbills-sync-cache-v1');
+  if (!account || (account !== 'legacy' && !/^[a-f0-9]{32}$/.test(account))) throw new Error('请重新登录');
   const response = await fetch(`/api/notion-readinglist?action=${action}`, { method, credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    headers: { 'Content-Type': 'application/json', 'X-Bonbills-Account': account }, ...(body ? { body: JSON.stringify(body) } : {}) });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error ?? '请求失败');
   return data;
