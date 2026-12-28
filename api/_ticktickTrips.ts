@@ -1,8 +1,8 @@
 import { bonCalTrips } from '../src/boncal/trips.js';
 import { cleanTravelTitle } from '../src/boncal/events.js';
 import { isHairWashSource, isHairWashTitle } from '../src/utils/lifeSwimming.js';
+import { wallTimeInstant } from './_calendarTimezone.js';
 import { dateTimeFormatter } from './_dateTimeFormat.js';
-import { canAdvanceEyeDrop, eyeDropShanghaiDay, isEyeDrops } from './_ticktickEyeDrops.js';
 import { currentRule, precedes, ruleEnabled } from './_rulePolicy.js';
 import { collectCompleted } from './_ticktickCompleted.js';
 import { hasNewTaskCompletion, isPendingTickTickTask } from './_ticktickTaskState.js';
@@ -753,12 +753,6 @@ export function strictCalendarDateInTimeZone(value: unknown, timeZone = 'Asia/Sh
   }
 }
 
-export function isPastEyeDrop(task: TickTickTask, today: string): boolean {
-  if (!isEyeDrops(task)) return false;
-  const date = eyeDropShanghaiDay(task);
-  return date !== null && date < today;
-}
-
 export function isAlwaysTodayTask(task: TickTickTask): boolean {
   const active = currentRule();
   if (active && active !== 'always-today' && !precedes('always-today', active)) return false;
@@ -1007,10 +1001,7 @@ export async function syncTickTickAlwaysToday(api: TickTickApi, options: {
   const tasks = options.tasks ?? await readAllTickTickTasks(api, [0]);
   const now = new Date();
   const today = options.today ?? calendarDateInTimeZone(now.toISOString())!;
-  // A skipped eye-drop slot is already scheduled for its next occurrence.
-  // Only yesterday's (or older) tagged slots need to be aligned to today.
-  const needsToday = (task: TickTickTask) => !isEyeDrops(task) || isPastEyeDrop(task, today) && canAdvanceEyeDrop(task);
-  const candidates = tasks.filter(task => !options.protectedTaskIds?.has(task.id) && needsToday(task) && isAlwaysTodayTask(task) && isPendingTickTickTask(task));
+  const candidates = tasks.filter(task => !options.protectedTaskIds?.has(task.id) && isAlwaysTodayTask(task) && isPendingTickTickTask(task));
   if (!candidates.length) return { matched: 0, updated: 0 };
   // City-only tasks also need the calendar, including its configured city names.
   const calendarState = options.calendarState ?? await readRoutineCalendarState(api);
@@ -1037,17 +1028,19 @@ export async function syncTickTickAlwaysToday(api: TickTickApi, options: {
     const datesChanged = candidate.startDate !== task.startDate || candidate.dueDate !== task.dueDate;
     const completionChanged = hasNewTaskCompletion(task, candidate);
     Object.assign(candidate, task);
-    if (!isAlwaysTodayTask(task) || !needsToday(task) || !isPendingTickTickTask(task) || completionChanged) continue;
+    if (!isAlwaysTodayTask(task) || !isPendingTickTickTask(task) || completionChanged) continue;
     matched++;
     if (wasCompleted(task)) continue;
     // A new recurring occurrence may have appeared after the history snapshot.
     // Leave concurrently advanced/edited dates for the next fresh read.
     if (task.repeatFlag && datesChanged) continue;
-    const eyeDay = isEyeDrops(task) ? eyeDropShanghaiDay(task) : null;
+    const value = task.dueDate || task.startDate;
+    const instant = task.isAllDay === false && value && task.timeZone && task.timeZone !== 'Asia/Shanghai'
+      && !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) ? wallTimeInstant(value, task.timeZone) : value;
+    const existing = calendarDateInTimeZone(instant, 'Asia/Shanghai');
     let from = today;
     if (ruleEnabled('minimum-interval') && task.repeatFlag?.trim()
       && (task.tags ?? []).some(tag => tag.normalize('NFKC').trim().toLowerCase() === 'at-least')) {
-      const existing = eyeDay ?? calendarDateInTimeZone(task.dueDate || task.startDate, 'Asia/Shanghai');
       const last = lastRoutineCompletionRecord(task, tasks, options.history ?? completed, now);
       const anchor = String(task.repeatFrom) === '0' ? last && routineTaskDate(last)
         : calendarDateInTimeZone(last?.completedTime, 'Asia/Shanghai');
@@ -1060,7 +1053,9 @@ export async function syncTickTickAlwaysToday(api: TickTickApi, options: {
     if (!locationDate) continue;
     // The date writer expects a task-local day. A midnight Beijing slot may
     // still belong to the previous calendar day in the task's timezone.
-    const target = eyeDay ? addCalendarDays(routineTaskDate(task)!, calendarDayDifference(locationDate, eyeDay)) : locationDate;
+    const localDay = task.isAllDay === false && routineTaskDate(task);
+    const target = localDay && existing && localDay !== existing
+      ? addCalendarDays(localDay, calendarDayDifference(locationDate, existing)) : locationDate;
     const saved = await updateRoutineTaskDate(api, task, target, true, true);
     if (!saved) continue;
     if (!isPendingTickTickTask(saved) || hasNewTaskCompletion(saved, task) || saved.projectId !== task.projectId
@@ -1096,7 +1091,7 @@ export async function syncTickTickRoutines(options: {
   const alwaysToday = await syncTickTickAlwaysToday(api, { tasks: allTasks, today, calendarState });
   const tasksById = new Map(allTasks.map((task) => [task.id, task]));
   const pendingTasks = allTasks.filter((task) => (task.status ?? 0) === 0);
-  const hairWashFollowers = pendingTasks.filter(task => followsHairWash(task) && !isAlwaysTodayTask(task) && !isEyeDrops(task));
+  const hairWashFollowers = pendingTasks.filter(task => followsHairWash(task) && !isAlwaysTodayTask(task));
   const hairWashAnchors = pendingTasks.filter(task => isHairWashSource(task) && !task.completedTime);
   if (hairWashFollowers.length > 0 && hairWashAnchors.length > 1) {
     throw new Error(`找到 ${hairWashAnchors.length} 个未完成的“洗头”待办，请保留一个同名待办作为日期来源`);
@@ -1113,7 +1108,7 @@ export async function syncTickTickRoutines(options: {
     return false;
   };
   const candidates = allTasks
-    .filter((task) => (task.status ?? 0) === 0 && !isExcluded(task) && !isAlwaysTodayTask(task) && !isEyeDrops(task))
+    .filter((task) => (task.status ?? 0) === 0 && !isExcluded(task) && !isAlwaysTodayTask(task))
     .map((task) => {
       const scenes = routineScenes(task, calendarState);
       const recurrence = scenes.includes('school') || scenes.includes('travel') || taskCityTags(task, calendarState).length

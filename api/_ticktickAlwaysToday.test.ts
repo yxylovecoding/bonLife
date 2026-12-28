@@ -31,6 +31,15 @@ beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date(`${day}T00:00:0
 afterEach(() => vi.useRealTimers());
 
 describe('always-today 截止日期', () => {
+  it.each(['眼药水', '定时提醒'])('%s 按北京日对齐 UTC 时区的凌晨任务，保留原时刻', async title => {
+    const tasks = [makeTask('early', { title, isAllDay: false, dueDate: '2026-10-20T16:05:00Z',
+      timeZone: 'UTC', repeatFlag: 'RRULE:FREQ=DAILY' })];
+    const f = fixture(tasks);
+    await syncTickTickAlwaysToday(f.api, { tasks, today: day, calendarState: {} });
+    expect(f.updateTask).not.toHaveBeenCalled();
+    await syncTickTickAlwaysToday(f.api, { tasks, today: '2026-10-22', calendarState: {} });
+    expect(f.saved.get('early')!.dueDate).toBe('2026-10-21T16:05:00Z');
+  });
   it('高优先级也先遵守 at-least，保留已改回的周期日，到期后才固定今日', async () => {
     vi.setSystemTime(new Date('2026-12-08T16:30:00+08:00'));
     const dueDate = '2027-04-28T00:00:00+0800';

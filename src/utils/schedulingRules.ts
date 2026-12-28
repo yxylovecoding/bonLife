@@ -9,7 +9,6 @@ export const SCHEDULING_RULES = [
   ['visibility-hair', '洗头显隐', '洗头在北京时间 20:00 后显示，次日凌晨重新隐藏。', 'visibility'],
   ['visibility-night', '夜间 routine', '按自身开始时刻显隐，并维持高优先级；保留用户 routine 标签。', 'visibility'],
   ['visibility-timed', '具体时刻显隐', '每轮显示已到点、逾期和未来 60 分钟内开始的待办。未设开始时间时按截止时间判断。', 'visibility'],
-  ['eye-drops', '眼药水过期项', '今天多条眼药水已到点时，保留最近到期的一条，较早的按原周期顺延。', 'date'],
   ['template-content', '出门与搬家模板内容', '对齐十组模板内容，再同步已有搬家实例；保留标签、父子关系和完成进度。', 'generation'],
   ['moving-date', '搬家阶段日期', '按搬家标题日期安排各阶段和后代，保留原时刻与重复规则。', 'date'],
   ['scene-eligibility', '地点规则', '先匹配具体城市。休或班收窄居，寄和旅独立匹配。', 'date'],
@@ -85,7 +84,9 @@ function initialGroups(order: SchedulingRuleId[]): SchedulingRuleGroup[] {
   const sections = ['日历场景', '待办显隐', '模板整理', '任务排期', '待办生成', 'Outlook 日程'];
   const section = (id: SchedulingRuleId) => {
     const index = ruleIds.indexOf(id);
-    return index < 4 ? 0 : index < 10 ? 1 : index < 13 ? 2 : index < 30 ? 3 : index < 35 ? 4 : 5;
+    return index < ruleIds.indexOf('visibility-location') ? 0 : index < ruleIds.indexOf('template-content') ? 1
+      : index < ruleIds.indexOf('scene-eligibility') ? 2 : index < ruleIds.indexOf('trips') ? 3
+      : index < ruleIds.indexOf('outlook-laundry') ? 4 : 5;
   };
   const groups: SchedulingRuleGroup[] = [], counts = new Map<number, number>();
   let previous = -1;
@@ -153,11 +154,28 @@ function normalizeGroups(raw: SchedulingRuleConfig, config: SchedulingRuleConfig
   });
 }
 
+// Remove the retired rule from saved configurations before validating the remaining IDs.
+function migrateRuleConfig(raw: SchedulingRuleConfig): SchedulingRuleConfig {
+  const retained = (id: string) => id !== 'eye-drops';
+  const ids = (values: SchedulingRuleId[]) => Array.isArray(values) ? values.filter(retained) : values;
+  const entries = <T>(map: Partial<Record<SchedulingRuleId, T>>, convert: (value: T) => T) =>
+    map && typeof map === 'object' && !Array.isArray(map)
+      ? Object.fromEntries(Object.entries(map).filter(([id]) => retained(id)).map(([id, value]) => [id, convert(value as T)]))
+      : map;
+  return {
+    ...raw, order: ids(raw.order), removed: raw.removed && ids(raw.removed),
+    groups: Array.isArray(raw.groups) ? raw.groups.map(group => group && { ...group, rules: ids(group.rules) }) : raw.groups,
+    predecessors: entries(raw.predecessors, ids),
+    names: raw.names && entries(raw.names, name => name),
+    tags: raw.tags && entries(raw.tags, tags => tags),
+  };
+}
+
 /** Missing IDs are new catalogue entries; unknown IDs are never silently executed. */
 export function readRuleConfig(value: unknown): SchedulingRuleConfig {
   if (value === null || value === undefined) value = defaultRuleConfig();
   if (!value || typeof value !== 'object') throw new Error('规则配置无效');
-  const raw = value as SchedulingRuleConfig;
+  const raw = migrateRuleConfig(value as SchedulingRuleConfig);
   if (!Number.isSafeInteger(raw.version) || raw.version < 0 || !Array.isArray(raw.order)
     || raw.order.some(id => !ruleIds.includes(id)) || new Set(raw.order).size !== raw.order.length
     || !raw.predecessors || typeof raw.predecessors !== 'object' || Array.isArray(raw.predecessors)) throw new Error('规则配置无效');

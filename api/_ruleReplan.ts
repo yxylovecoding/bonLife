@@ -34,12 +34,11 @@ import { syncLaundryOutlook } from './_outlookLaundry.js';
 import { syncChargingOutlook } from './_outlookCharging.js';
 import { syncHairWashOutlook } from './_outlookHairWash.js';
 import { swimmingEventPlan, syncSwimmingOutlook } from './_outlookSwimming.js';
-import { syncEyeDrops, isEyeDrops } from './_ticktickEyeDrops.js';
 import { syncTickTickTemplates } from './_ticktickTemplateSync.js';
 import { isElectricVehiclePickup, syncElectricVehiclePickup } from './_electricVehiclePickup.js';
 import { OUTLOOK_WRITE_KEY } from './_outlookWrite.js';
 import { TickTickOpenApiClient, decryptTickTickToken, readAllTickTickTasks, readConnectedTickTickTemplate,
-  syncTickTickAlwaysToday, isAlwaysTodayTask, isPastEyeDrop, routineTaskDate, routineTaskPayload, routineScenes, routineRecurrence, fixedRepeatWeekdays, followsHairWash,
+  syncTickTickAlwaysToday, isAlwaysTodayTask, routineTaskDate, routineTaskPayload, routineScenes, routineRecurrence, fixedRepeatWeekdays, followsHairWash,
   calendarDateInTimeZone, matchCompletedOccurrences,
   nextRoutineSceneDate, separateTickTickSprays, SprayDatesUnavailable, sprayKind, buildTripSourcesFromSyncState, reconcileTickTickTrips, reconcileTickTickWishPreparations,
   getTickTickRoutineExcludedTaskIds, getTickTickRoutineTargetDates, type TickTickTask, type TickTickTemplate, type TickTickConnection, type TickTickTripSyncState } from './_ticktickTrips.js';
@@ -281,12 +280,6 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
         }, { history: true });
       }
       if (options.scope !== 'visibility' && !sleeping) {
-        handlers['eye-drops'] = async () => {
-          // Leave stale slots open for always-today. Deduplicate once the dates and visibility are known.
-          const eyes = draft.values().filter(task => pending(task) && isEyeDrops(task) && !abandonedToday.has(task.id));
-          draft.protect('eye-drops', eyes.filter(task => !isPastEyeDrop(task, today)).map(task => task.id));
-          return { matched: eyes.length };
-        };
         for (const [id, mode] of [['template-content', 'content'], ['moving-date', 'dates']] as const) plan(id, async branch => {
           if (!draft.values().some(task => /^搬家模[板版]$/.test(task.title.trim()) || task.title.includes('搬家-'))) return;
           const result = await syncTickTickTemplates(branch.api, connection.templateRootId, connectionId, {
@@ -304,7 +297,7 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
           draft.protect('always-today', held);
           const candidates = draft.values().filter(task => !held.has(task.id));
           await syncTickTickAlwaysToday(branch.api, { tasks: candidates, today, calendarState, protectedTaskIds: abandonedToday, history: state.history });
-          const matched = candidates.filter(task => pending(task) && isAlwaysTodayTask(task) && !isEyeDrops(task));
+          const matched = candidates.filter(task => pending(task) && isAlwaysTodayTask(task));
           matched.forEach(task => useLocation('always-today', task));
           branch.claimDates(matched.map(t => t.id));
           return { deferred: held.size, ...(held.size ? { reason: '地点未确认，保留受影响待办日期' } : {}) };
@@ -361,7 +354,7 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
           const values = draft.values();
           const wasCompleted = matchCompletedOccurrences(values, state.history.filter(record =>
             calendarDateInTimeZone(record.completedTime, 'Asia/Shanghai') === today));
-          for (const task of values.filter(t => pending(t) && !excluded.has(t.id) && !isAlwaysTodayTask(t) && !isEyeDrops(t) && !isElectricVehiclePickup(t))) {
+          for (const task of values.filter(t => pending(t) && !excluded.has(t.id) && !isAlwaysTodayTask(t) && !isElectricVehiclePickup(t))) {
             if (followsHairWash(task) && precedes('hair-follow', 'scene-date')) continue;
             if (!hasTaskLocation(task, calendarState)) continue;
             if (!visibility.locations) throw new Error('地点读取失败，保留当前排期');
@@ -401,13 +394,13 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
       if (options.scope === 'full' && !sleeping) {
         plan('repeat-date', async branch => {
           const targets = getTickTickRoutineTargetDates(calendarState, today);
-          branch.claimDates(draft.values().filter(t => pending(t) && !excluded.has(t.id) && !isAlwaysTodayTask(t) && !isEyeDrops(t) && !isElectricVehiclePickup(t)
+          branch.claimDates(draft.values().filter(t => pending(t) && !excluded.has(t.id) && !isAlwaysTodayTask(t) && !isElectricVehiclePickup(t)
             && routineRecurrence(t.repeatFlag) === 'long' && routineTaskDate(t)
             && taskLocationAllowed(t, calendarState, routineTaskDate(t)! > today ? routineTaskDate(t)! : today)
             && routineScenes(t, calendarState).some(scene => scene !== 'home' && targets[scene] === today)).map(t => t.id));
         }, { history: true, location: true });
         plan('hair-follow', async branch => {
-          const values = draft.values(), followers = values.filter(t => pending(t) && followsHairWash(t) && !isAlwaysTodayTask(t) && !isEyeDrops(t));
+          const values = draft.values(), followers = values.filter(t => pending(t) && followsHairWash(t) && !isAlwaysTodayTask(t));
           const anchors = values.filter(t => pending(t) && isHairWashSource(t) && !t.completedTime);
           if (followers.length && anchors.length > 1) throw new Error('存在多个洗头来源');
           const held = new Set(followers.filter(task => locationUnavailable() && (needsLocation(task) || anchors.some(needsLocation))
@@ -505,7 +498,6 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
         const candidates = draft.values().filter(pending);
         const applies = (task: TickTickTask) => id === 'exercise' || id === 'exercise-rollover' ? isExerciseTask(task)
           : id === 'swimming' ? taggedSwimming(task) || (fullSwimming && avoidsSwimmingPeriod(task))
-          : id === 'eye-drops' ? isEyeDrops(task)
           : id === 'vehicle-pickup' ? isElectricVehiclePickup(task) || task.title === '电动车充电'
           : id === 'moving-date' || id === 'template-content' ? Boolean(task.parentId) || task.title.includes('搬家-')
           : id.startsWith('laundry') ? isLaundryTask(task) : id === 'hair-follow' ? followsHairWash(task)
@@ -532,21 +524,6 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
       }
       // Field dependencies are resolved against final proposals, before any write.
       // This refresh does not change precedence or accept an unsuccessful node.
-      const eyeDrops = run.results.find(result => result.id === 'eye-drops');
-      if (eyeDrops?.status === 'success' && eyeDrops.matched > 0) {
-        const branch = draft.branch('eye-drops');
-        try {
-          const alignmentSucceeded = run.results.find(result => result.id === 'always-today')?.status === 'success';
-          const candidates = draft.values().filter(task => isEyeDrops(task) && !abandonedToday.has(task.id)
-            && (alignmentSucceeded || draft.datesConfirmed(task.id)));
-          await syncEyeDrops(branch.api, candidates, now, connection.timeZone);
-          eyeDrops.conflicts = branch.accept().conflicts;
-        } catch (error) {
-          branch.reject();
-          eyeDrops.status = 'failed';
-          eyeDrops.reason = schedulingRuleFailureReason(error);
-        }
-      }
       if (run.results.find(r => r.id === 'hair-follow')?.status === 'success') {
         try { await withActiveRule('hair-follow', handlers['hair-follow']!); }
         catch { const result = run.results.find(r => r.id === 'hair-follow')!; result.status = 'failed'; result.reason = '洗头来源日期未确认'; }
@@ -578,7 +555,7 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
         const completedToday = matchCompletedOccurrences(tasks, state.history.filter(record =>
           calendarDateInTimeZone(record.completedTime, 'Asia/Shanghai') === today));
         const followers = draft.values().filter(t => pending(t) && followsHairWash(t) && hasTaskLocation(t, calendarState)
-          && !excluded.has(t.id) && !abandonedToday.has(t.id) && !completedToday(t) && !isAlwaysTodayTask(t) && !isEyeDrops(t));
+          && !excluded.has(t.id) && !abandonedToday.has(t.id) && !completedToday(t) && !isAlwaysTodayTask(t));
         draft.requireRule('scene-date', followers.map(t => t.id));
         if (followers.length && allowed('scene-date')) {
           const flexible = new Set<SchedulingRuleId>(['scene-date', 'hair-follow', 'swimming', 'exercise', 'exercise-rollover', 'repeat-date']

@@ -267,14 +267,10 @@ export class RuleTaskDraft {
               conflicts.push({ taskId, winner: dateOwner, field: 'date' }); continue;
             }
             const owner = owners.get(ruleGroup(id, key));
-            // Eye-drop deduplication consumes the day's slots produced by always-today.
-            // Only a real alignment can be refined, never a failed rule's protected date.
-            const alignedEyeDrop = id === 'eye-drops' && owner === 'always-today' && dateFields.has(key)
-              && !this.datesConfirmed(taskId);
             // A final constraint may refine a compatible date proposal. Keep its
             // source rule as a write dependency, including on verification failure.
             const refinement = owner && dateFields.has(key) && refineDateOwners.has(owner);
-            if (owner && owner !== id && !alignedEyeDrop && !refinement) { conflicts.push({ taskId, winner: owner, field: group(key) }); continue; }
+            if (owner && owner !== id && !refinement) { conflicts.push({ taskId, winner: owner, field: group(key) }); continue; }
             if (refinement) this.requireRule(owner!, [taskId]);
             Object.assign(next, { [key]: task[key] }); owners.set(ruleGroup(id, key), id);
           }

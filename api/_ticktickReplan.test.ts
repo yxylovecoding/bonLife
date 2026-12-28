@@ -1050,74 +1050,41 @@ describe('小时轮换保留原业务边界', () => {
 });
 
 describe('远端新增专项接入同一裁决', () => {
-  const eyeDrop = (hour: string) => task(hour, { title: '眼药水', priority: 5, isAllDay: false,
-    dueDate: `2026-11-02T${hour}:00:00+0800`, repeatFlag: 'RRULE:FREQ=DAILY', repeatFrom: '1', tags: ['always-today'] });
+  const eyeDrop = (hour: string, date = day) => task(hour, { title: '眼药水', priority: 3, isAllDay: false,
+    startDate: `${date}T${hour}:00:00+0800`, dueDate: `${date}T${hour}:00:00+0800`, timeZone: 'Asia/Shanghai',
+    createdTime: `2026-10-08T${hour}:00:00+0800`, repeatFlag: 'RRULE:FREQ=DAILY;INTERVAL=1', repeatFrom: '1',
+    tags: ['当天', '居', '寄', 'always-today', 'at-least'], reminders: ['TRIGGER:PT0S'] });
 
-  it('五条定时待办按各自的实际到期时刻逐条替换', async () => {
-    const times = ['08:17', '11:32', '14:06', '18:41', '22:23'];
-    m.tasks = times.map(time => ({ ...eyeDrop(time), dueDate: `2026-11-02T${time}:00+0800` }));
-    for (const [index, time] of times.entries()) {
-      vi.setSystemTime(new Date(`${day}T${time}:00+08:00`));
+  it.each(['full', 'hourly'] as const)('%s 多条眼药水到点都保留，已过最短间隔的远期任务也按原时刻回到居日', async scope => {
+    m.tasks = [eyeDrop('10'), eyeDrop('13'), ...['15', '17', '20'].map(hour => eyeDrop(hour, '2027-02-04'))];
+    for (const t of m.tasks.slice(2)) t.tags!.push('hidden');
+    m.history = m.tasks.slice(2).map(t => ({ ...eyeDrop(t.id, '2026-11-02'), id: 'past-' + t.id,
+      status: 2, completedTime: `2026-11-02T${t.id}:05:00+0800` }));
+    const run = await runRuleReplan({ scope });
+    expect(run.rules!.order).not.toContain('eye-drops');
+    expect(m.tasks).toEqual(['10', '13', '15', '17', '20'].map(hour => eyeDrop(hour)));
+    m.write.mockClear();
+    await runRuleReplan({ scope });
+    expect(m.write).not.toHaveBeenCalled();
+  });
+
+  it('眼药水只按通用规则保护当天完成、放弃及无匹配历史的未来周期', async () => {
+    m.tasks = ['10', '13', '15'].map(hour => eyeDrop(hour, '2026-11-04'));
+    m.history = [ { ...eyeDrop('10'), status: 2, completedTime: day + 'T10:05:00+0800' },
+      { ...eyeDrop('13', '2026-11-02'), status: 2, completedTime: '2026-11-02T13:05:00+0800' } ];
+    m.abandoned = [{ ...eyeDrop('13'), status: -1, completedTime: day + 'T13:05:00+0800' }];
+    await runRuleReplan({ scope: 'hourly' });
+    expect(m.tasks.map(t => t.dueDate)).toEqual(['10', '13', '15'].map(hour => eyeDrop(hour, '2026-11-04').dueDate));
+  });
+
+  it('眼药水和其他定时任务一样提前一小时显示，到点后不移动前一条', async () => {
+    m.tasks = [eyeDrop('10'), eyeDrop('13'), eyeDrop('15')];
+    for (const hour of ['12', '13']) {
+      vi.setSystemTime(new Date(`${day}T${hour}:00:00+08:00`));
       await runRuleReplan({ scope: 'hourly' });
-      expect(m.tasks.filter(task => !task.tags?.includes('hidden')).map(task => task.id)).toEqual([time]);
-      for (const [slot, task] of m.tasks.entries()) {
-        const date = slot < index ? '2026-11-04' : day;
-        expect(Date.parse(task.dueDate!)).toBe(Date.parse(`${date}T${times[slot]}:00+08:00`));
-      }
+      expect(m.tasks.slice(0, 2)).toEqual([eyeDrop('10'), eyeDrop('13')]);
+      expect(m.tasks[2].tags).toContain('hidden');
     }
-  });
-
-  it('中优先级到期项同样只保留最近一条并隐藏较早项', async () => {
-    m.tasks = [eyeDrop('10'), eyeDrop('13')].map(item => ({ ...item, priority: 3 }));
-    vi.setSystemTime(new Date(`${day}T13:00:00+08:00`));
-    await runRuleReplan({ scope: 'hourly' });
-    expect(m.tasks.map(item => [Date.parse(item.dueDate!), item.tags, item.priority])).toEqual([
-      [Date.parse('2026-11-04T10:00:00+08:00'), ['always-today', 'hidden'], 3],
-      [Date.parse(`${day}T13:00:00+08:00`), ['always-today'], 3],
-    ]);
-  });
-
-  it('12 点预览 13 点眼药水，实际到点才把 10 点移到明天并隐藏', async () => {
-    m.tasks = [eyeDrop('10'), eyeDrop('13')];
-    vi.setSystemTime(new Date(`${day}T12:00:00+08:00`));
-    await runRuleReplan({ scope: 'hourly' });
-    expect(m.tasks.map(t => [t.dueDate, t.tags])).toEqual([
-      [`${day}T10:00:00+0800`, ['always-today']], [`${day}T13:00:00+0800`, ['always-today']],
-    ]);
-    m.write.mockClear();
-    await runRuleReplan({ scope: 'full' });
-    expect(m.write).not.toHaveBeenCalled();
-    vi.setSystemTime(new Date(`${day}T13:00:00+08:00`));
-    await runRuleReplan({ scope: 'hourly' });
-    expect(m.tasks.map(t => [Date.parse(t.dueDate!), t.tags])).toEqual([
-      [Date.parse('2026-11-04T10:00:00+08:00'), ['always-today', 'hidden']],
-      [Date.parse(`${day}T13:00:00+08:00`), ['always-today']],
-    ]);
-    m.write.mockClear();
-    await runRuleReplan({ scope: 'full' });
-    expect(m.write).not.toHaveBeenCalled();
-  });
-
-  it.each([['eye-drops', 'always-today'], ['always-today', 'eye-drops']] as const)(
-    '%s、%s 同轮处理多条昨日积压时，每条只写一次', async (first, second) => {
-      config([first, second]);
-      m.tasks = [eyeDrop('10'), eyeDrop('13')];
-      const run = await runRuleReplan({ scope: 'full' });
-      expect(status(run, 'eye-drops')).toMatchObject({ status: 'success', conflicts: [] });
-      expect(Date.parse(m.tasks[0].dueDate!)).toBe(Date.parse('2026-11-04T10:00:00+08:00'));
-      expect(m.tasks[0].tags).toContain('hidden');
-      expect(m.tasks[1]).toMatchObject({ dueDate: `${day}T13:00:00+0800`, tags: ['always-today'] });
-      expect(m.write.mock.calls.map(([id]) => id).sort()).toEqual(['10', '13']);
-    });
-
-  it('眼药水推进后重新计算具体时刻显隐，每个任务只写一次', async () => {
-    m.tasks = [task('old-eye', { title: '眼药水', priority: 5, isAllDay: false, dueDate: '2026-11-01T10:00:00+0800', repeatFlag: 'RRULE:FREQ=DAILY', repeatFrom: '1', tags: ['always-today'] }),
-      task('recent-eye', { title: '眼药水', priority: 5, isAllDay: false, dueDate: '2026-11-03T15:00:00+0800', repeatFlag: 'RRULE:FREQ=DAILY', repeatFrom: '1', tags: ['always-today'] })];
-    const run = await runRuleReplan({ scope: 'hourly' });
-    expect(status(run, 'eye-drops').status).toBe('success');
-    expect(Date.parse(m.tasks[0].dueDate!)).toBe(Date.parse('2026-11-04T10:00:00+0800'));
-    expect(m.tasks[0].tags).toContain('hidden'); expect(m.tasks[1].dueDate).toBe('2026-11-03T15:00:00+0800');
-    expect(m.write).toHaveBeenCalledOnce();
   });
   it('模板内容与搬家日期合并后一次写入，完成项保留完成时的内容和日期', async () => {
     const make = (id: string, title: string, parentId?: string) => task(id, { title, parentId, tags: ['routine'], content: 'same', items: [{ id: `${id}-item`, title: '牙刷', status: 1 }] });

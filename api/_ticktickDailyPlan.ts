@@ -1,5 +1,4 @@
 import { isGroupedTrainingParent } from '../src/utils/lifeTraining.js';
-import { isEyeDrops } from './_ticktickEyeDrops.js';
 import { isPendingTickTickTask as pending } from './_ticktickTaskState.js';
 import { hasHiddenTag } from './_ticktickHiddenTag.js';
 import { hasTaskLocation } from './_ticktickLocation.js';
@@ -179,7 +178,7 @@ export function planTickTickDay(options: {
     }
     return false;
   };
-  const protectedTask = (task: TickTickTask) => isEyeDrops(task) || excluded(task)
+  const protectedTask = (task: TickTickTask) => excluded(task)
     || Boolean(task.parentId && isGroupedTrainingParent(byId.get(task.parentId)))
     || isAlwaysTodayTask(task)
     || Boolean(options.movableTaskIds && !options.movableTaskIds.has(task.id))

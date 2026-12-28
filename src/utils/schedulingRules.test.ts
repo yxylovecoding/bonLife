@@ -5,6 +5,17 @@ import { monthCityLabels, calendarVisualTag } from './calendarPresentation';
 import { BEIJING, GUANGZHOU, DEFAULT_INTERNSHIP_RULES, resolveDailyContext } from './internship';
 
 describe('规则优先级与前序', () => {
+  it('旧配置清除眼药水规则及其引用，保留分组、其他前序和自定义名称', () => {
+    const config = readRuleConfig({ ...defaultRuleConfig(), version: 3, names: { 'moving-date': '搬家日期' } });
+    const legacy = { ...config, order: ['eye-drops', ...config.order],
+      names: { ...config.names, 'eye-drops': '眼药水仅保留一个' }, tags: { 'eye-drops': ['提醒'] },
+      predecessors: { ...config.predecessors, 'eye-drops': [], 'moving-date': ['eye-drops', 'template-content'] } };
+    const groups = config.groups!.map(group => group.name === '模板整理'
+      ? { ...group, rules: ['eye-drops', ...group.rules] } : group);
+    expect(readRuleConfig({ ...legacy, groups })).toEqual(config);
+    expect(readRuleConfig({ ...legacy, removed: ['eye-drops'] })).toEqual(config);
+    expect(config.groups!.find(group => group.name === '模板整理')!.rules).toEqual(['template-content', 'moving-date']);
+  });
   it('多前序按拖动顺序稳定排序，绑定拥有更高优先级', () => {
     const config = defaultRuleConfig();
     config.order = ['daily-plan', ...config.order.filter(id => id !== 'daily-plan')];
