@@ -15,6 +15,13 @@ const bytes = (value: string) => Buffer.byteLength(value, 'utf8');
 export async function runStorageOperation(tx: StorageTransaction, operation: StorageOperation, keys: string[], args: string[]): Promise<unknown> {
   const [key, second, third, fourth, fifth, sixth] = keys;
   switch (operation) {
+    case 'bonlife-native-cas': {
+      const receipt=await tx.get(second);if(receipt)return receipt===args[2]?1:-1;
+      const current=args[3]?await tx.hget(key,args[3]):await tx.get(key);
+      if((current??'null')!==args[0])return 0;
+      if(!args[3])await tx.set(key,args[1]);else if(args[4]==='delete')await tx.hdel(key,[args[3]]);else await tx.hset(key,{[args[3]]:args[1]});
+      await tx.set(second,args[2],{ex:2592000});return 1;
+    }
     case 'release-lock':
       return await tx.get(key) === args[0] ? tx.remove(key) : 0;
     case 'renew-outlook-lock':

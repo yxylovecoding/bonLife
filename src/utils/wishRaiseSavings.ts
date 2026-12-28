@@ -1,5 +1,5 @@
-import type { RaiseSavingsSettings } from '../models/types';
-import { calculateMonthlyRaiseSavings, resolveRaiseSavingsSettings, resolveRecurringIncomeBaseline } from '../calculations/reconcileTransfers';
+import type { RaiseSavingsSettings } from '../models/types.js';
+import { calculateMonthlyRaiseSavings, resolveRaiseSavingsSettings, resolveRecurringIncomeBaseline } from '../calculations/reconcileTransfers.js';
 
 export function wishMonthlyRaiseSavings(income: number, baseline?: number, settings?: RaiseSavingsSettings): number {
   return calculateMonthlyRaiseSavings(income, 0, baseline, settings);

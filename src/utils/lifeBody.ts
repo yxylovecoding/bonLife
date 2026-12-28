@@ -1,5 +1,5 @@
-import { isBodyValue, type BodyMetric, type LifeEntries } from './bonLife';
-import { isCalendarDate } from './outlookCalendar';
+import { isBodyValue, type BodyMetric, type LifeEntries } from './bonLife.js';
+import { isCalendarDate } from './outlookCalendar.js';
 
 export interface BodyPoint { date: string; time: number; value: number }
 

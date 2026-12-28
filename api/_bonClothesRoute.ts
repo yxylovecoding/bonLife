@@ -142,11 +142,27 @@ async function handler(req: VercelRequest, res: VercelResponse) {
       if (result === -3) return res.status(409).json({ error: '照片已转存，请刷新页面' });
       return res.status(200).json({ savedBytes });
     }
+    const result = await mutateClothes(body);
+    return res.status(result.status).json(result.body);
+  } catch (error) {
+    if (error instanceof ClothesInputError) return res.status(400).json({ error: error.message });
+    const message = error instanceof Error ? error.message : '';
+    if (message === '日历更新失败') return res.status(502).json({ error: message });
+    return res.status(503).json({ error: '暂时无法读取或保存，请重试' });
+  }
+}
+
+export default withAccountScope(handler);
+
+
+// Shared by the authenticated website route and the already-bound MiniTool.
+// Account scope must be established by the caller.
+export async function mutateClothes(body: Record<string, any>, options: { requireCurrentItems?: boolean } = {}): Promise<{ status: number; body: any }> {
     const mutationId = id(body.mutationId), sig = signature(body);
     const receipt = await kv.get<{ signature: string; value: unknown }>(receiptKey(mutationId));
     if (receipt) {
       requireInput(receipt.signature === sig, '请重新提交本次修改');
-      return res.status(200).json({ value: receipt.value });
+      return { status: 200, body: { value: receipt.value } };
     }
     if (body.action === 'move-items') {
       requireInput(Array.isArray(body.items) && body.items.length > 0, '请选择衣物');
@@ -160,8 +176,8 @@ async function handler(req: VercelRequest, res: VercelResponse) {
       const [ok, raw] = await kv.eval<string[], [number, string | unknown]>(MOVE_CLOTHES,
         [ITEMS_KEY, receiptKey(mutationId)], [JSON.stringify(checks), JSON.stringify(city), mutationId, sig]);
       if (ok === -3) throw new ClothesInputError('请重新提交本次修改');
-      if (!ok) return res.status(409).json({ error: '衣柜已更新，请刷新后重新选择衣物', wardrobeChanged: true });
-      return res.status(200).json({ value: typeof raw === 'string' ? JSON.parse(raw) : raw });
+      if (!ok) return { status: 409, body: { error: '衣柜已更新，请刷新后重新选择衣物', wardrobeChanged: true } };
+      return { status: 200, body: { value: typeof raw === 'string' ? JSON.parse(raw) : raw } };
     }
     let key: string, field: string, expected: string, value: unknown, photo = '', photoStorage = '';
     let checks: { id: string; revision: string }[] = [];
@@ -184,7 +200,7 @@ async function handler(req: VercelRequest, res: VercelResponse) {
       key = TRIP_PLANS_KEY; field = plan.tripId; expected = plan.revision;
       const selected = [...new Set(Object.values(plan.days).flatMap((day) => day.itemIds ?? []))];
       const items = await Promise.all(selected.map((id) => kv.hget<ClothesItem>(ITEMS_KEY, id)));
-      if (items.some((item) => !item || !wearable(item))) return res.status(409).json({ error: '衣柜已更新，请刷新后重新选择', wardrobeChanged: true });
+      if (items.some((item) => !item || !wearable(item))) return { status: 409, body: { error: '衣柜已更新，请刷新后重新选择', wardrobeChanged: true } };
       for (const day of Object.values(plan.days)) {
         const pieces = items.filter((item) => day.itemIds?.includes(item!.id)).map((item) => {
           const role = day.itemCategories?.[item!.id] ?? item!.category;
@@ -235,7 +251,7 @@ async function handler(req: VercelRequest, res: VercelResponse) {
       const retained = new Set<string>();
       const items = currentItems.map((item, i) => {
         const check = checks[i];
-        const snapshot = manual && previous?.items.find((piece) => piece.id === check.id && piece.revision === check.revision);
+        const snapshot = !options.requireCurrentItems && manual && previous?.items.find((piece) => piece.id === check.id && piece.revision === check.revision);
         const source = snapshot || (item && wearable(item) && item.revision === check.revision ? normalizeItem(item) : null);
         if (!source) return null;
         const role = body.items[i].category;
@@ -248,7 +264,7 @@ async function handler(req: VercelRequest, res: VercelResponse) {
         const worn = role === undefined ? frozen : wearAs(frozen, role);
         return indoor === undefined ? worn : { ...worn, indoor };
       });
-      if (items.some((item) => !item)) return res.status(409).json({ error: '衣柜已更新，请刷新后重新选择', wardrobeChanged: true });
+      if (items.some((item) => !item)) return { status: 409, body: { error: '衣柜已更新，请刷新后重新选择', wardrobeChanged: true } };
       checks = checks.filter((check) => !retained.has(check.id));
       // Actual outfits may contain multiple layers or differ from recommendations.
       if (!manual) requireInput(validLayers(items as ClothesItem[])
@@ -282,15 +298,7 @@ async function handler(req: VercelRequest, res: VercelResponse) {
     const stored = typeof raw === 'string' ? (raw ? JSON.parse(raw) : null) : raw;
     if (ok === -3) throw new ClothesInputError('请重新提交本次修改');
     if (ok === -1) throw new ClothesInputError('照片不存在，请重新上传');
-    if (ok === -2) return res.status(409).json({ error: '衣柜已更新，请刷新后重新选择', wardrobeChanged: true });
-    if (!ok) return res.status(409).json({ error: '已在其他页面更新，当前编辑已保留', current: stored });
-    return res.status(200).json({ value: stored });
-  } catch (error) {
-    if (error instanceof ClothesInputError) return res.status(400).json({ error: error.message });
-    const message = error instanceof Error ? error.message : '';
-    if (message === '日历更新失败') return res.status(502).json({ error: message });
-    return res.status(503).json({ error: '暂时无法读取或保存，请重试' });
-  }
+    if (ok === -2) return { status: 409, body: { error: '衣柜已更新，请刷新后重新选择', wardrobeChanged: true } };
+    if (!ok) return { status: 409, body: { error: '已在其他页面更新，当前编辑已保留', current: stored } };
+    return { status: 200, body: { value: stored } };
 }
-
-export default withAccountScope(handler);

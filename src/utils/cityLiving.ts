@@ -1,5 +1,5 @@
-import type { CurrentStats, TagKind } from '../models/types';
-import { sameCity, resolveDailyContext, type InternshipContext } from './internship';
+import type { CurrentStats, TagKind } from '../models/types.js';
+import { sameCity, resolveDailyContext, type InternshipContext } from './internship.js';
 
 export function dailyLivingAmount(date: string, tag: TagKind | undefined, stats: Pick<CurrentStats, 'stateDailyAvg' | 'cityLivingStats'>, context?: InternshipContext) {
   if (!context) return stats.stateDailyAvg[tag ?? 'school'];

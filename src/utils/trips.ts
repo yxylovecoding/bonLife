@@ -1,4 +1,4 @@
-import type { BillExpenseItem, BillExpenseMonth } from './importBill';
+import type { BillExpenseItem, BillExpenseMonth } from './importBill.js';
 
 export const SYSTEM_BILL_TAGS = new Set([
   '周期生活', '波动生活', '消费', '吃好喝好', '红', '黑',

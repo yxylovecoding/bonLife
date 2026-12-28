@@ -1,7 +1,7 @@
-import { dailyLivingAmount } from '../utils/cityLiving';
-import { dateRange, internshipStart, resolveDailyContext, type InternshipContext } from '../utils/internship';
-import type { ResolvedIncomeItem } from '../utils/payroll';
-import type { AppConfig, BudgetSwing, CurrentStats, DailyTag, BudgetResult, TagKind } from '../models/types';
+import { dailyLivingAmount } from '../utils/cityLiving.js';
+import { dateRange, internshipStart, resolveDailyContext, type InternshipContext } from '../utils/internship.js';
+import type { ResolvedIncomeItem } from '../utils/payroll.js';
+import type { AppConfig, BudgetSwing, CurrentStats, DailyTag, BudgetResult, TagKind } from '../models/types.js';
 
 // payDay === 0 means last day of month
 export function resolvePayDay(payDay: number, year: number, month: number): number {

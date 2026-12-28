@@ -1,3 +1,4 @@
+import { nativeKind, nativeDate, nativeQuery, planNativeEdit, writeNativeEdit, verifyNativeEdit, type NativeEdit } from './_bonLifeNative.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { kv as accountKv } from './_accountKv.js';
 import { authorizeAccountScope, runAccountRequest } from './_accountScope.js';
@@ -238,6 +239,7 @@ function independentRecordClosed(module: string, resource: string): boolean {
 // Only a new preview generated from the native training day may write to BonFit.
 // In particular, never replay a legacy independent-record preview into the web account.
 function closedPreview(preview: ActionPreview) {
+  if (preview.changes?.native && (preview.changes.native as NativeEdit).source === 'bonlife-native-v1') return false;
   if (preview.module === 'fit' && isFitEdit(preview.changes)) return false;
   return independentRecordClosed(preview.module, String(preview.changes?.resource ?? ''));
 }
@@ -396,7 +398,7 @@ export async function bonlifeStatus(subject: string, wxUin: string): Promise<Bon
         && (typeof pending.retainUntil !== 'number' || pending.retainUntil > Date.now())) {
         const preview = await rawKv.get<ActionPreview>(bonlifePreviewKey(pending.previewId));
         if (preview && preview.subject === subject && preview.bindingId === binding.bindingId
-          && ['pending', 'committing', 'uncertain', 'partial'].includes(preview.status)
+          && (['pending', 'committing', 'uncertain', 'partial'].includes(preview.status) || preview.changes.native && ['done','failed','cancelled','expired'].includes(preview.status))
           && !isYimuReadonlyCard(preview)
           && !closedPreview(preview)) {
           pendingOperationId = pending.previewId;
@@ -408,6 +410,7 @@ export async function bonlifeStatus(subject: string, wxUin: string): Promise<Bon
     return bonlifeOk({
       connected: true, scope: scopeOf(binding), account: accountLabel(binding),
       permissions: permissionsOf(binding), modules: moduleInfo(scope),
+      nativeWorkspace: 'bonlife-native-v1',
       authVersion: bindingAuthVersion(binding), receiptsEnabled: true, pendingOperations,
       ...(pendingOperationId ? { pendingOperationId, pendingOperationModule } : {}),
       ...(process.env.BONLIFE_PERSONAL_AGENT_INTENT === '1' ? { personalAgent: 'bonlife-intent-v1' } : {}),
@@ -1245,11 +1248,20 @@ export async function bonlifeQuery(subject: string, params: Record<string, unkno
   if (!binding) return bonlifeError('UNBOUND', 403, '请先绑定 BonLife 账号');
   const module = typeof params.module === 'string' ? params.module : '';
   const resource = typeof params.resource === 'string' ? params.resource : '';
-  const allowed = new Set(['module', 'resource', 'start', 'end', 'start_date', 'end_date', 'month', 'date', 'timezone', 'cursor']);
+  const allowed = new Set(['module', 'resource', 'start', 'end', 'start_date', 'end_date', 'month', 'date', 'timezone', 'cursor', 'kind', 'city', 'purpose', 'target', 'replace', 'itemIds', 'scene', 'active', 'metric']);
   if (Object.keys(params).some(key => !allowed.has(key))) return bonlifeError('INVALID', 400);
   const denied = requireModule(binding, module, false);
   if (denied) return denied;
   const scope = scopeOf(binding);
+  if (resource === 'workspace') {
+    const kind = typeof params.kind === 'string' ? params.kind : '';
+    if (!nativeKind(module, kind)) return bonlifeError('INVALID', 400);
+    try {
+      const date = nativeDate(params.date);
+      const view = await inFitAccount(binding, () => nativeQuery(module, kind, date, params));
+      return bonlifeOk({ scope, resource: 'workspace', view });
+    } catch (e) { return bonlifeError('INVALID', 400, e instanceof Error ? e.message : '暂时无法读取'); }
+  }
   if (module === 'cal' && (resource === 'calendar' || resource === 'weather')) {
     if (Object.keys(params).some(key => !['module', 'resource', 'start', 'end', 'timezone'].includes(key))) {
       return bonlifeError('INVALID', 400);
@@ -1530,10 +1542,34 @@ async function listProjects(api: TickTickApi): Promise<Array<{ id: string; label
 export async function bonlifePreviewAction(subject: string, wxUin: string, appuin: string, params: Record<string, unknown>): Promise<BonlifeResponse> {
   const binding = await activeBinding(subject);
   if (!binding) return bonlifeError('UNBOUND', 403, '请先绑定 BonLife 账号');
-  const allowed = new Set(['module', 'action', 'target', 'change', 'date', 'timezone', 'resource']);
+  const allowed = new Set(['module', 'action', 'target', 'change', 'date', 'timezone', 'resource', 'kind']);
   if (Object.keys(params).some(key => !allowed.has(key))) return bonlifeError('INVALID', 400);
   const scope = scopeOf(binding);
   const now = Date.now();
+  if (params.resource === 'workspace') {
+    const module = params.module, kind = params.kind;
+    if (!nativeKind(module, kind)) return bonlifeError('INVALID', 400);
+    const denied = requireModule(binding, module, true); if (denied) return denied;
+    try {
+      const change = params.change as Record<string, unknown>;
+      if (!change || typeof change !== 'object' || Array.isArray(change)) return bonlifeError('INVALID', 400);
+      const date = nativeDate(change.date);
+      const fields = change.fields;
+      if (!fields || typeof fields !== 'object' || Array.isArray(fields) || Object.keys(change).some(k => !['date','fields'].includes(k))) return bonlifeError('INVALID', 400);
+      const edit = await inFitAccount(binding, () => planNativeEdit(module, String(kind), date, String(params.action), fields as Record<string, unknown>, typeof params.target === 'string' ? params.target : undefined));
+      const previewId = randomUUID();
+      const record: ActionPreview = { previewId, kind: 'action', subject, appuin, wxUin,
+        bonAccountId: binding.bonAccountId, bindingId: binding.bindingId, authVersion: bindingAuthVersion(binding),
+        module, action: String(params.action), target: { projectId: edit.target, projectName: edit.after?.title ?? edit.before?.title ?? String(kind) },
+        changes: { resource: 'workspace', date, native: edit }, before: edit.before, after: edit.after,
+        external: { service: 'BonLife', affects: [module] }, connectionId: '', status: 'pending',
+        createdAt: iso(now), updatedAt: iso(now), expiresAt: now + BONLIFE_PREVIEW_TTL_SECONDS * 1000, retainUntil: now + OPERATION_RETAIN_SECONDS * 1000 };
+      await rawKv.set(bonlifePreviewKey(previewId), record, { nx: true, ex: OPERATION_RETAIN_SECONDS });
+      return bonlifeOk({ scope, id: previewId, resource: 'workspace', module, operation: record.action,
+        account: accountLabel(binding), date, before: edit.before, after: edit.after, kind,
+        impact: '确认后保存到 BonLife，与网页使用同一份记录。', expiresAt: record.expiresAt });
+    } catch (e) { return bonlifeError('INVALID', 400, e instanceof Error ? e.message : '无法生成预览'); }
+  }
   if (params.module === 'done' && params.action === 'add') {
     const denied = requireModule(binding, 'done', true);
     if (denied) return denied;
@@ -1983,7 +2019,7 @@ function previewOutcome(preview: ActionPreview, scope: string): BonlifeResponse 
   return bonlifeOk({
     scope, state, id: preview.previewId, module: preview.module, action: preview.action,
     target, before: preview.before, after: preview.after,
-    ...(preview.module === 'well' || preview.module === 'fit' ? { resource: preview.changes.resource, date: preview.changes.date } : {}),
+    ...(preview.module === 'well' || preview.module === 'fit' || preview.changes.native ? { resource: preview.changes.resource, date: preview.changes.date } : {}),
     ...(enriched ? { result: enriched } : {}),
   });
 }
@@ -2042,6 +2078,15 @@ export async function bonlifeAckResult(subject: string, params: Record<string, u
   if (!binding) return bonlifeError('UNBOUND', 403, '请先绑定 BonLife 账号');
   const preview = await rawKv.get<ActionPreview>(bonlifePreviewKey(params.id));
   const scope = scopeOf(binding);
+  if (preview?.changes.native && preview.subject === subject && preview.bindingId === binding.bindingId
+      && preview.bonAccountId === binding.bonAccountId && preview.authVersion === bindingAuthVersion(binding)) {
+    const denied = requireModule(binding, preview.module, false); if (denied) return denied;
+    if ((preview.retainUntil ?? 0) <= Date.now() || !['done','failed','cancelled','expired'].includes(preview.status)) return bonlifeOk({scope,id:params.id,state:'rejected'});
+    if (preview.status === 'done' && !await inFitAccount(binding, () => verifyNativeEdit(preview.changes.native as NativeEdit))) return bonlifeOk({scope,id:params.id,state:'rejected'});
+    await clearPendingOperation(binding, preview);
+    return bonlifeOk({scope,id:params.id,state:'acked'});
+  }
+
   if (!preview || preview.subject !== subject || preview.bindingId !== binding.bindingId
     || preview.bonAccountId !== binding.bonAccountId || preview.authVersion !== bindingAuthVersion(binding)
     || preview.status !== 'done' || !bindingModules(binding).modules.includes(preview.module)) {
@@ -2139,6 +2184,18 @@ export async function bonlifeCommit(subject: string, params: Record<string, unkn
     if (code === 3 || latest.status === 'expired') return bonlifeOk({ scope, state: 'expired' });
     if (code === 4) return bonlifeError('ACCESS', 403, '授权已变化，请重新绑定或刷新');
     return previewOutcome(latest, scope);
+  }
+  if (preview.changes.native) {
+    const edit = preview.changes.native as NativeEdit;
+    await markPendingOperation(binding, preview);
+    let state: ActionPreview['status'] = 'uncertain';
+    try {
+      const result = await inFitAccount(binding, () => writeNativeEdit(edit));
+      state = result === 'conflict' ? 'failed' : await inFitAccount(binding, () => verifyNativeEdit(edit)) ? 'done' : 'uncertain';
+    } catch { /* A lost response is resolved through the existing result endpoint. */ }
+    const receipt = state === 'done' ? { resource: 'workspace', module: edit.module, kind: edit.kind, operation: edit.operation, date: edit.date, record: edit.after, readbackVerified: true } : { resource: 'workspace', code: state === 'failed' ? 'CONFLICT' : 'PENDING_VERIFY' };
+    await finishPreview(preview, state, receipt);
+    return previewOutcome(preview, scope);
   }
   if (preview.module === 'fit' && isFitEdit(preview.changes)) {
     const edit = preview.changes;
@@ -3223,6 +3280,19 @@ export async function bonlifeResult(subject: string, params: Record<string, unkn
   if (!preview || preview.subject !== subject || preview.bindingId !== binding.bindingId
     || preview.authVersion !== bindingAuthVersion(binding) || preview.bonAccountId !== binding.bonAccountId) {
     return bonlifeError('EXPIRED', 404, '预览不存在或已失效');
+  }
+  if (preview.changes.native) {
+    if ((preview.retainUntil ?? 0) <= Date.now()) return bonlifeError('EXPIRED', 404, '结果已超过保留期');
+    const denied = requireModule(binding, preview.module, false); if (denied) return denied;
+    const edit = preview.changes.native as NativeEdit;
+    if (['committing','uncertain'].includes(preview.status)) {
+      if (await inFitAccount(binding, () => verifyNativeEdit(edit))) {
+        await finishPreview(preview, 'done', { resource: 'workspace', module: edit.module, kind: edit.kind, operation: edit.operation, date: edit.date, record: edit.after, readbackVerified: true });
+        preview.status = 'done'; preview.result = { resource: 'workspace', module: edit.module, kind: edit.kind, operation: edit.operation, date: edit.date, record: edit.after, readbackVerified: true };
+
+      }
+    }
+    return previewOutcome(preview, scope);
   }
   // 阻点 3：未接回类别的旧预览回读关闭（不返卡片内容、不做独立表回算）。
   if (closedPreview(preview)) {

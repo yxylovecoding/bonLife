@@ -1,11 +1,11 @@
 import { repairReminderWishes } from '../boncal/repair.js';
-import { wishTripStarts, wishBillTags } from './wishAssociations';
-import { wishRequiredIncome } from './wishRaiseSavings';
-import type { TagKind, WishExtraExpenseItem, WishItem } from '../models/types';
-import { roundToSitePrecision } from './numberInput';
-import type { BillExpenseItem, BillExpenseMonth } from './importBill';
-import { collapseTripTags, flattenExpenseItems, sumBillsByTag, SYSTEM_BILL_TAGS, tagYearMonthPrefix, type TripSegment } from './trips';
-import { getTripDisplayTitle } from './outlookCalendar';
+import { wishTripStarts, wishBillTags } from './wishAssociations.js';
+import { wishRequiredIncome } from './wishRaiseSavings.js';
+import type { TagKind, WishExtraExpenseItem, WishItem } from '../models/types.js';
+import { roundToSitePrecision } from './numberInput.js';
+import type { BillExpenseItem, BillExpenseMonth } from './importBill.js';
+import { collapseTripTags, flattenExpenseItems, sumBillsByTag, SYSTEM_BILL_TAGS, tagYearMonthPrefix, type TripSegment } from './trips.js';
+import { getTripDisplayTitle } from './outlookCalendar.js';
 
 export const POST_LIFE_FLEXIBLE_SHARE = 0.5;
 export const FLEXIBLE_WISH_SHARE = 0.8;

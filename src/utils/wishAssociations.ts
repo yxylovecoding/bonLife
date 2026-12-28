@@ -1,6 +1,6 @@
-import type { WishItem } from '../models/types';
-import { collapseTripTags, type TripSegment } from './trips';
-import type { OutlookWishEvent } from './outlookCalendar';
+import type { WishItem } from '../models/types.js';
+import { collapseTripTags, type TripSegment } from './trips.js';
+import type { OutlookWishEvent } from './outlookCalendar.js';
 export const uniqueStrings = (values: readonly (string | null | undefined)[]) => [...new Set(values.filter((v): v is string => typeof v === 'string' && !!v.trim()).map((v) => v.trim()))];
 export function wishTripStarts(wish: WishItem): string[] { return uniqueStrings([wish.linkedTripStartDate, ...(wish.linkedTripStartDates ?? [])]); }
 export function wishBillTags(wish: WishItem, tripTags: Record<string, string>, resolvedTags: readonly string[] = []): string[] {

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 // Exact source fingerprints: changed or new Redis scripts must receive an
 // explicitly reviewed SQL transaction port. Never guess or execute Lua in SQL.
 export const STORAGE_SCRIPT_IDS = {
+  'ff6d6633e38a194960562b8d88e50e3ef6e3d7a90a3b521cd6737718f8c5706c': 'bonlife-native-cas', // original data CAS and receipt
   'f1c1c087b1e07265bcd6db68461f4d92c5eddec292309e12106ed9b6c5878917': 'move-clothes', // MOVE_CLOTHES
   "3e026d744a9ca2e7ed3dea7ea2ab96a2c867f3c3d632c33a7f34dcf620d8c985": "save-well", // SAVE_WELL
   'f3fbe77889cedb7cf08eb4692371af7fb3c7960b76559c7be435943cfb27ee20': 'read-make-quota', // READ_MAKE_QUOTA
