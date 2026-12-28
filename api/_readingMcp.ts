@@ -3,8 +3,21 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { kv } from './_storage.js';
 import { readNotionConnection } from './_notionConnection.js';
 import { getReading, listReading, writeReading, type ReadingRange } from './_readingList.js';
+import { bindingAuthVersion, isBonAccountId, wxBindKey, type WxBinding } from './_bonfitBind.js';
 
 interface Grant { account: string; version: string; subject?: string; expires?: number }
+export const READING_ACCOUNT_MODE = 'bonlife_account_v1';
+interface AccountGrant extends Grant { bindingId: string; bindingVersion: number }
+const accountGrantKey = (subject: string) => 'notion:mcp-account-grant:v1:' + createHash('sha256').update(subject).digest('hex');
+async function linkedAccount(subject: string) {
+  const user = subject.split(':')[1];
+  const binding = await kv.get<WxBinding>(wxBindKey(user));
+  if (!binding || binding.status !== 'active' || !isBonAccountId(binding.bonAccountId) || !binding.bindingId) return null;
+  const connection = await readNotionConnection(binding.bonAccountId);
+  if (!connection?.encrypted || !connection.sourceId) return null;
+  return { account: binding.bonAccountId, version: connection.version,
+    bindingId: binding.bindingId, bindingVersion: bindingAuthVersion(binding) };
+}
 const grantKey = (key: string) => 'notion:mcp-grant:v1:' + createHash('sha256').update(key).digest('hex');
 export async function issueReadingCode(account: string) {
   const connection = await readNotionConnection(account);
@@ -50,20 +63,37 @@ const tools = [
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Cache-Control', 'private, no-store');
   if (req.method !== 'POST') return res.status(405).end();
-  const token = /^Bearer (blm1_[a-f0-9]{48})$/.exec(String(req.headers.authorization ?? ''))?.[1];
-  const grant = token ? await kv.get<Grant>(grantKey(token)) : null;
-  if (!token || !grant || (grant.expires && grant.expires <= Date.now())) return res.status(401).json({ error: 'unauthorized' });
-  const connection = await readNotionConnection(grant.account);
-  if (connection?.version !== grant.version || !connection?.encrypted) return res.status(401).json({ error: 'authorization revoked' });
+  if (req.headers.authorization !== `Bearer ${READING_ACCOUNT_MODE}`
+      && !/^Bearer blm1_[a-f0-9]{48}$/.test(String(req.headers.authorization ?? ''))) return res.status(401).json({ error: 'unauthorized' });
   let rpc: any;
   try { rpc = typeof req.body === 'string' ? JSON.parse(req.body) : req.body; } catch { return res.status(400).end(); }
   if (!rpc || rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string') return res.status(400).end();
+  const subject = verifyReadingIdentity(req.headers['x-pa-reading-identity'], rpc);
+  // This public marker selects existing-account authentication. It is not a
+  // credential: every request still needs PA's verified, body-bound identity.
+  const accountMode = req.headers.authorization === `Bearer ${READING_ACCOUNT_MODE}`;
+  const token = /^Bearer (blm1_[a-f0-9]{48})$/.exec(String(req.headers.authorization ?? ''))?.[1];
+  let grant: Grant | null;
+  let linked: Awaited<ReturnType<typeof linkedAccount>> = null;
+  if (accountMode) {
+    if (!subject) return res.status(403).json({ error: 'verified identity required' });
+    linked = await linkedAccount(subject);
+    if (!linked) return res.status(403).json({ error: 'bonLife account or Reading List not connected' });
+    const saved = await kv.get<AccountGrant>(accountGrantKey(subject));
+    const valid = saved?.account === linked.account && saved.version === linked.version
+      && saved.subject === subject && saved.bindingId === linked.bindingId && saved.bindingVersion === linked.bindingVersion;
+    grant = { ...linked, ...(valid ? { subject } : {}) };
+  } else {
+    grant = token ? await kv.get<Grant>(grantKey(token)) : null;
+    if (!token || !grant || (grant.expires && grant.expires <= Date.now())) return res.status(401).json({ error: 'unauthorized' });
+  }
+  const connection = await readNotionConnection(grant.account);
+  if (connection?.version !== grant.version || !connection?.encrypted) return res.status(401).json({ error: 'authorization revoked' });
   const respond = (result: unknown) => res.status(200).json({ jsonrpc: '2.0', id: rpc.id, result });
   if (rpc.method === 'initialize') return respond({ protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'bonlife-reading', version: '1.0.0' } });
   if (rpc.method.startsWith('notifications/')) return res.status(202).end();
   if (rpc.method === 'tools/list') return respond({ tools });
   if (rpc.method !== 'tools/call') return res.status(200).json({ jsonrpc: '2.0', id: rpc.id, error: { code: -32601, message: 'Method not found' } });
-  const subject = verifyReadingIdentity(req.headers['x-pa-reading-identity'], rpc);
   if (!subject || (grant.subject && subject !== grant.subject)) return res.status(403).json({ error: 'identity mismatch' });
   try {
     const name = rpc.params?.name, args = rpc.params?.arguments ?? {};
@@ -72,7 +102,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       || (tool.inputSchema.required ?? []).some(k => !(k in args)) || Object.values(args).some(v => typeof v !== 'string')) throw new Error('参数无效');
     let result: unknown;
     if (name === 'reading_bind') {
-      if (!grant.subject) {
+      if (accountMode && linked) {
+        const current = await linkedAccount(subject);
+        if (!current || JSON.stringify(current) !== JSON.stringify(linked)) throw new Error('账号关联已变化');
+        await kv.set(accountGrantKey(subject), { ...linked, subject });
+      } else if (!grant.subject && token) {
         const claim = 'notion:mcp-claim:v1:' + createHash('sha256').update(token).digest('hex');
         if (!await kv.set(claim, subject, { nx: true, ex: 600 })) throw new Error('绑定码已使用');
         await kv.set(grantKey(token), { ...grant, subject, expires: undefined });
