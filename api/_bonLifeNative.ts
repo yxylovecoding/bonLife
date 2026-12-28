@@ -1,3 +1,4 @@
+import { summarizeInvestPositionItems } from '../src/utils/investPositionItems.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { kv } from './_accountKv.js';
 import { entriesKey, LIFE_SETTINGS_KEY, LIFE_SYMPTOM_ENTRIES_KEY } from './_bonLife.js';
@@ -145,6 +146,20 @@ async function queryClothes(kind:string,date:string,params:Record<string,any>) {
 async function queryBills(kind:string,date:string,params:Record<string,any>) {
   const titles:Record<string,string>={transaction:'一木收支',budget:'预算调整',balance:'账户盘账',asset:'资产与物品',wish:'心愿',trip:'出行费用'};
   const view=emptyView('bills',kind,date,titles[kind]);
+  if(kind==='asset') {
+    const stored=await kv.get<any>('monthly-records');
+    const records=Array.isArray(stored?.records)?stored.records:[];
+    const record=records.filter((r:any)=>typeof r.yearMonth==='string'&&/^20\d{2}-[01]\d$/.test(r.yearMonth)&&r.yearMonth<=date.slice(0,7)&&r.investPositionItems&&typeof r.investPositionItems==='object').sort((a:any,b:any)=>b.yearMonth.localeCompare(a.yearMonth))[0];
+    if(record){
+      const summary=summarizeInvestPositionItems(record.investPositionItems);
+      const money=(v:number)=>Number.isFinite(v)?v.toFixed(2):'—';
+      const rows=Object.entries(record.investPositionItems).flatMap(([group,items])=>Array.isArray(items)?items.flatMap((item:any)=>{
+        const m=summary.metricsById[item.id];if(!m)return [];
+        return [{id:group+':'+item.id,title:item.name||item.symbol||'未命名持仓',marketValue:money(m.marketValueCny),profit:money(m.totalProfitCny)}];
+      }):[]);
+      view.portfolio={marketValue:money(summary.totalMarketValueCny),profit:money(summary.totalProfitCny),asOf:record.yearMonth+' · 最新已保存持仓',rows};
+    }else view.portfolio={rows:[],marketValue:'—',profit:'—',asOf:'',hint:'还没有已保存的投资持仓'};
+  }
   if(kind==='transaction') {
     const start=params.start?nativeDate(params.start):date.slice(0,7)+'-01';if(start>date||Date.parse(date)-Date.parse(start)>366*86400000)throw Error('日期范围无效');
     const [bill,monthly]=await Promise.all([kv.get<any>('bill-details'),kv.get<any>('monthly-records')]);

@@ -58,3 +58,12 @@ it('穿搭原衣柜单品与冷热体感：预览不写，确认后原记录保�
  const update=await a.planNativeEdit('clothes','outfit','2026-12-28','update',{notes:'补充备注'},edit.target);expect(update.command.body).toMatchObject({indoor:'偏热',outdoor:'偏冷',indoorCoat:false});expect(update.command.body.items[0].indoor).toBe(false);
  await expect(a.planNativeEdit('clothes','outfit','2026-12-28','add',{itemIds:specs.map(x=>x[0]),kind:'实际穿着',indoor:'有点热'})).rejects.toThrow('选项无效');
  });});
+
+it('资产查询附带原月度持仓盈利，只读、不另建账本且不读取未来月份',async()=>{await scoped(async(a,k)=>{
+ const holdings={us:[{id:'fund',name:'合成基金',symbol:'',status:'active',marketValueCny:1000,holdingProfitCny:80,historicalProfitCny:20}]};
+ await k.set('monthly-records',{records:[{yearMonth:'2026-12',investPositionItems:holdings},{yearMonth:'2027-01',investPositionItems:{}}]});
+ const before=await k.get('monthly-records');
+ const v=await a.nativeQuery('bills','asset','2026-12-28');
+ expect(v.portfolio.rows[0].title).toBe('合成基金');expect(v.portfolio.asOf).toContain('2026-12');
+ expect(await k.get('monthly-records')).toEqual(before);
+ });});
