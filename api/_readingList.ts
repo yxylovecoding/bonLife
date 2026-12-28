@@ -36,7 +36,7 @@ export async function listReading(account: string, range: ReadingRange, cursor?:
     startCursor = value.cursor;
   }
   const result = await request(token, `/v1/data_sources/${connection.sourceId}/query`, {
-    page_size: 50, start_cursor: startCursor, sorts: [{ property: 'Completed', direction: 'descending' }],
+    page_size: 5, start_cursor: startCursor, sorts: [{ property: 'Completed', direction: 'descending' }],
     filter: { and: [{ property: 'Completed', date: { on_or_after: start } }, { property: 'Completed', date: { before: end } }] },
   });
   return { rows: result.results.filter((p: any) => !p.in_trash && !p.archived).map(readingRow),
