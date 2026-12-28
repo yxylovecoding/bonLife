@@ -17,7 +17,7 @@ Web 首页的 Notion 入口位于 `/notion`。密码登录后可保存自己的 
 - `/api/notion-readinglist` 支持按自然月、自然年分页查询，以及带记录版本和请求编号的增改删。
 - `/api/reading-mcp` 提供 MCP initialize、tools/list 和 tools/call。
 
-MCP 工具包括 `reading_bind`、`reading_list`、`reading_get`、`reading_create`、`reading_update` 和 `reading_delete`。写入请求必须携带唯一 requestId。更新和删除还必须携带从读取结果得到的 revision。未知结果不自动重试，先读取远端记录。
+MCP 工具包括 `reading_bind`、`reading_list`、`reading_get`、`reading_create`、`reading_update` 和 `reading_delete`。工具定义列出当前清单的类型和评分原选项，避免 PA 将星数误写成数字。写入请求必须携带唯一 requestId。更新和删除还必须携带从读取结果得到的 revision。未知结果不自动重试，先读取远端记录。
 
 Notion 数据源必须有 Name、Type、Score、评论和 Completed 字段。绑定普通 Notion 账号并不要求存在这个清单。首版不提供其他用户的数据库模板适配。
 
@@ -33,8 +33,10 @@ PA 的公司源码保存在微信开发仓库的独立工作区 `reading-mcp-122
 
 ## 验收记录
 
-本地账号认证、连接隔离、清单、月报及签名回归通过。PA 完整 MCP 与控制帧离线回归 687 项通过。独立小工具 WXML、WXSS 编译通过。
+本地账号认证、连接隔离、清单、月报及签名回归通过。PA 完整 MCP 与控制帧离线回归 687 项通过，后续通用授权与原有手机入口兼容回归 15 项通过。独立小工具 WXML、WXSS 编译通过，确认界面三项检查通过，覆盖修改前后字段展示、页面关闭后的旧回调及记录版本变化。
 
-主号真实微信管理流已通过个人环境验证。bonLife 与另一 MCP 地址均可生成加密授权表单并取消，测试没有提交真实 Notion Key。独立入口 v0.1.1 已核对平台版本、运行包、头像与「我的小工具」列表一致。
+主号真实微信管理流已通过个人环境 g47825 验证。bonLife 与另一 MCP 地址均可生成加密授权表单并取消，测试没有提交真实 Notion Key。PA 分支 `bonyang/reading-mcp-1228` 最新提交 `7b3f823621da`，测试镜像 `46695459`。
+
+独立入口 AppID 尾号 `05e2c1` 的 v0.1.2 已核对平台版本、运行包、头像与「我的小工具」列表一致，完整版本为 `4846305013738323968`，上一版为 `4846281223327268864`。源文件摘要为 `622a1676bbf8c218c453412a1be0aa539d2d4f37c2ddade5c020dc1c64d04e07`。PA 对话确认显示作品名和字段前后变化，确认前核对记录版本。
 
 正式网站目前需要 bon 本人密码登录，首次访问才会触发已验证主账号的连接迁移。实际书单回读尚未完成。共享 PA 正式发布仍等待本次方案约定的单独授权。手机实际操作和双账号真机隔离分别验收，不能用离线结果代替。共享 PA 正式发布和小工具正式发布沿用本次方案的单独授权范围。

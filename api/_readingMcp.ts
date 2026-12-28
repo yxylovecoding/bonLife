@@ -34,8 +34,11 @@ export function verifyReadingIdentity(header: unknown, body: unknown, now = Date
     return `${p.a}:${p.u}`;
   } catch { return null; }
 }
-const fieldSchema = { title: { type: 'string', maxLength: 2000 }, type: { type: 'string', maxLength: 80 },
-  rating: { type: 'string', maxLength: 80 }, comment: { type: 'string', maxLength: 20000 }, finishDate: { type: 'string', maxLength: 40 } };
+const fieldSchema = { title: { type: 'string', maxLength: 2000, description: '作品名' },
+  type: { type: 'string', maxLength: 80, description: '作品类型，使用清单原选项', enum: ['', '📖书', '📖漫画', '🎬电影', '🎬戏剧', '📺剧', '📺动画', '📺综艺', '🎮游戏'] },
+  rating: { type: 'string', maxLength: 80, description: '使用清单原评分选项，空字符串清除评分', enum: ['', 'TBD', '⭐️', '⭐️⭐️', '⭐️⭐️⭐️还行', '⭐️⭐️⭐️⭐️推荐', '⭐️⭐️⭐️⭐️⭐️'] },
+  comment: { type: 'string', maxLength: 20000, description: '完整评论原文' },
+  finishDate: { type: 'string', maxLength: 40, description: 'YYYY-MM-DD 日期或含时区的 ISO 8601 时间，空字符串清除完成时间' } };
 const tools = [
   { name: 'reading_bind', description: '确认将此微信和小工具连接到授权的 bonLife Reading List。', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'reading_list', description: '按完成时间查询书影剧清单，返回完整评分、评论、完成时间。', annotations: { readOnlyHint: true }, inputSchema: { type: 'object', properties: { range: { type: 'string', enum: ['month', 'previousMonth', 'year', 'previousYear'] }, cursor: { type: 'string', maxLength: 2000 } }, required: ['range'], additionalProperties: false } },
