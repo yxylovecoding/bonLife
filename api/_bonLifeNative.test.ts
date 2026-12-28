@@ -40,3 +40,21 @@ it('单品照片写原库，未来穿搭仅记方案，预览后衣物变化冲�
  });});
 
 it('按日健康目标必须与日期一致；网页预算的字段顺序不影响编辑',async()=>{await scoped(async(a,k)=>{await k.hset('bonlife:entries:v1:2026',{'body:2026-12-27':{text:'',revision:'same',body:{weight:50}},'body:2026-12-28':{text:'',revision:'same',body:{weight:50}}});await expect(a.planNativeEdit('well','body','2026-12-28','update',{weight:51},'body:2026-12-27')).rejects.toThrow('原记录不存在');await k.set('app-config',{config:{budgetSwings:[{amount:100,note:'原预算',direction:'expense',id:'web-budget',date:'2026-12-28'}]}});const edit=await a.planNativeEdit('bills','budget','2026-12-28','update',{amount:120},'web-budget');expect(await a.writeNativeEdit(edit)).toBe('done');});});
+
+it('穿搭原衣柜单品与冷热体感：预览不写，确认后原记录保留备注和室内脱外套状态',async()=>{await scoped(async(a,k)=>{
+ const {ITEMS_KEY,WEAR_KEY}=await import('./_bonClothes.js');
+ const specs=[['11111111-1111-4111-8111-111111111111','迪卡侬羽绒服','外套'],['22222222-2222-4222-8222-222222222222','MUJI裤子','下装']];
+ for(const [id,name,category]of specs)await k.hset(ITEMS_KEY,{[id]:{id,name,category,color:'黑',status:'可穿',thickness:2,active:false,windproof:false,waterproof:false,photoId:id,revision:'33333333-3333-4333-8333-333333333333'}});
+ const notes='今天穿了迪卡侬羽绒服和MUJI裤子，室内脱了羽绒服还是有点热，室外骑车有点冷';
+ const edit=await a.planNativeEdit('clothes','outfit','2026-12-28','add',{itemIds:specs.map(x=>x[0]),kind:'实际穿着',purpose:'休闲',notes,indoor:'偏热',outdoor:'偏冷',indoorCoat:'否'});
+ expect(edit.after.values).toMatchObject({notes,indoor:'偏热',outdoor:'偏冷',indoorCoat:'否'});
+ expect(await k.hgetall(WEAR_KEY)).toBe(null);
+ expect(edit.command.body.items[0].indoor).toBe(false);
+ expect(await a.writeNativeEdit(edit)).toBe('done');expect(await a.verifyNativeEdit(edit)).toBe(true);
+ expect(await a.writeNativeEdit(edit)).toBe('done');
+ const original=await k.hget(WEAR_KEY,edit.target);expect(original).toMatchObject({notes,indoor:'偏热',outdoor:'偏冷',indoorCoat:false});expect(original.items[0].indoor).toBe(false);
+ expect(Object.keys(await k.hgetall(WEAR_KEY))).toHaveLength(1);
+ const query=await a.nativeQuery('clothes','outfit','2026-12-28');expect(query.rows[0].values).toMatchObject({notes,indoor:'偏热',outdoor:'偏冷',indoorCoat:'否'});
+ const update=await a.planNativeEdit('clothes','outfit','2026-12-28','update',{notes:'补充备注'},edit.target);expect(update.command.body).toMatchObject({indoor:'偏热',outdoor:'偏冷',indoorCoat:false});expect(update.command.body.items[0].indoor).toBe(false);
+ await expect(a.planNativeEdit('clothes','outfit','2026-12-28','add',{itemIds:specs.map(x=>x[0]),kind:'实际穿着',indoor:'有点热'})).rejects.toThrow('选项无效');
+ });});

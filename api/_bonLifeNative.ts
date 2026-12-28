@@ -13,7 +13,7 @@ import { ITEMS_KEY, WEAR_KEY, CONTEXTS_KEY, photoKey, receiptKey, signature, rea
 import { readR2Photo, r2Photo } from './_clothesR2.js';
 import { itemInput, contextInput, photoInput } from './_clothesValidation.js';
 import { mutateClothes } from './_bonClothesRoute.js';
-import { CATEGORIES, COLORS, SCENES, PURPOSES, wearId, type ClothesItem, type WearRecord } from '../src/clothes/types.js';
+import { CATEGORIES, COLORS, SCENES, PURPOSES, SENSATIONS, wearId, type ClothesItem, type WearRecord } from '../src/clothes/types.js';
 import { emptyContext, effectiveContext, recommend, replacements, replacePiece } from '../src/clothes/rules.js';
 import { linkedClothesContext } from '../src/boncal/clothesContext.js';
 import { normalizeItem, wearable } from '../src/clothes/warmth.js';
@@ -124,9 +124,9 @@ async function queryClothes(kind:string,date:string,params:Record<string,any>) {
     view.fields=[f('name','名称','text',undefined,true),f('category','分类','select',CATEGORIES,true),f('color','颜色','select',COLORS,true),f('status','状态','select',['可穿','待洗','收起','已丢弃'],true),f('thickness','厚度','select',['1','2','3']),f('active','适合运动','select',['否','是']),f('windproof','防风','select',['否','是']),f('waterproof','防水','select',['否','是'])];
     view.rows=original.map(i=>({...row(i.id,date,i.nickname||i.name,`${i.category} · ${i.color} · ${i.status}`,{name:i.name,category:i.category,color:i.color,status:i.status,thickness:String(i.thickness),active:i.active?'是':'否',windproof:i.windproof?'是':'否',waterproof:i.waterproof?'是':'否'},i),photoId:i.photoId}));return view;
   }
-  view.fields=[f('purpose','用途','select',PURPOSES,true),f('kind','记录类型','select',['搭配方案','实际穿着'],true),f('time','时间','time'),f('notes','备注','textarea'),f('scene','场景','select',SCENES),f('active','运动场景','select',['否','是'])];
+  view.fields=[f('purpose','用途','select',PURPOSES,true),f('kind','记录类型','select',['搭配方案','实际穿着'],true),f('time','时间','time'),f('notes','备注','textarea'),f('scene','场景','select',SCENES),f('active','运动场景','select',['否','是']),f('indoor','室内体感','select',['未记录',...SENSATIONS]),f('outdoor','室外体感','select',['未记录',...SENSATIONS]),f('indoorCoat','室内穿外套','select',['是','否'])];
   if(kind==='outfit') {
-    view.rows=records.filter(x=>x.date===date).map(x=>({...row(wearId(x),date,x.kind==='styled'?'搭配方案':'实际穿着',x.items.map(i=>i.nickname||i.name).join('、'),{purpose:x.purpose??x.context.purpose??'休闲',kind:x.kind==='styled'?'搭配方案':'实际穿着',time:x.time??'08:00',notes:x.notes??''},x),itemIds:x.items.map(i=>i.id)}));
+    view.rows=records.filter(x=>x.date===date).map(x=>({...row(wearId(x),date,x.kind==='styled'?'搭配方案':'实际穿着',x.items.map(i=>i.nickname||i.name).join('、'),{purpose:x.purpose??x.context.purpose??'休闲',kind:x.kind==='styled'?'搭配方案':'实际穿着',time:x.time??'08:00',notes:x.notes??'',indoor:x.indoor??'未记录',outdoor:x.outdoor??'未记录',...(x.indoorCoat===undefined?{}:{indoorCoat:x.indoorCoat?'是':'否'})},x),itemIds:x.items.map(i=>i.id)}));
     view.items=original.map(i=>({id:i.id,title:i.nickname||i.name,category:i.category,color:i.color,status:i.status,photoId:i.photoId}));return view;
   }
   const {context,weather,warning}=await clothesContext(date,params);
@@ -252,9 +252,16 @@ async function planClothes(e:NativeEdit,fields:Record<string,any>) {
   const context=contextInput({...emptyContext(date,'Asia/Shanghai'),...savedContext,date,purpose:fields.purpose??previous?.purpose??'休闲',scene:fields.scene??previous?.context.scene??savedContext?.scene??null,active:fields.active===undefined?previous?.context.active??savedContext?.active??null:fields.active==='是'});
   const styled=(fields.kind??e.before?.values.kind??(date>today()?'搭配方案':'实际穿着'))==='搭配方案';
   const recordId=previous?e.target:randomUUID();e.target=recordId;
-  const body={action:'confirm',mutationId,recordId,revision:previous?.revision??'',context,kind:styled?'styled':'worn',purpose:context.purpose,time:fields.time??previous?.time??'08:00',notes:fields.notes??previous?.notes??'',indoor:previous?.indoor??null,outdoor:previous?.outdoor??null,weather:null,items:selected.map(i=>({id:i!.id,revision:i!.revision}))};
+  const feeling=(key:'indoor'|'outdoor')=>fields[key]===undefined?previous?.[key]??null:fields[key]==='未记录'?null:fields[key];
+  if(styled&&(['indoor','outdoor'].some(k=>fields[k]!==undefined&&fields[k]!=='未记录')||fields.indoorCoat!==undefined))throw Error('搭配方案不能记录实际体感');
+  const indoorCoat=fields.indoorCoat===undefined?previous?.indoorCoat:fields.indoorCoat==='是';
+  const body={action:'confirm',mutationId,recordId,revision:previous?.revision??'',context,kind:styled?'styled':'worn',purpose:context.purpose,time:fields.time??previous?.time??'08:00',notes:fields.notes??previous?.notes??'',indoor:feeling('indoor'),outdoor:feeling('outdoor'),...(indoorCoat===undefined?{}:{indoorCoat}),weather:null,items:selected.map(i=>{
+    const retained=previous?.items.find(p=>p.id===i!.id)?.indoor;
+    const indoor=fields.indoorCoat!==undefined&&i!.category==='外套'?indoorCoat:retained;
+    return {id:i!.id,revision:i!.revision,...(indoor===undefined?{}:{indoor})};
+  })};
   if(!styled&&date>today())throw Error('未来日期请保存为搭配方案');
-  e.command={type:'clothes',body};e.after={...row(recordId,date,styled?'搭配方案':'实际穿着',selected.map(i=>i!.nickname||i!.name).join('、'),{purpose:context.purpose,kind:styled?'搭配方案':'实际穿着',time:body.time,notes:body.notes},body),itemIds:ids};
+  e.command={type:'clothes',body};e.after={...row(recordId,date,styled?'搭配方案':'实际穿着',selected.map(i=>i!.nickname||i!.name).join('、'),{purpose:context.purpose,kind:styled?'搭配方案':'实际穿着',time:body.time,notes:body.notes,indoor:styled?'未记录':body.indoor??'未记录',outdoor:styled?'未记录':body.outdoor??'未记录',...(indoorCoat===undefined?{}:{indoorCoat:indoorCoat?'是':'否'})},body),itemIds:ids};
 }
 async function planBills(e:NativeEdit,fields:Record<string,any>) {
   const {kind,operation,date}=e,removing=operation==='delete';
