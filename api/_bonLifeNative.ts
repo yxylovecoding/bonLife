@@ -137,7 +137,7 @@ async function queryClothes(kind:string,date:string,params:Record<string,any>) {
   if(fixed.length!==requested.length)throw Error('衣柜已变化，请重新选择');
   const clean=items.filter(i=>i.status==='可穿');
   let outfits=recommend(clean,context,weather,records,undefined,{fixedItems:fixed}).slice(0,6);
-  if(params.replace && fixed.length){const previous=fixed.find(i=>i.id===params.replace);if(!previous)throw Error('请先选中要替换的单品');const outfit={items:fixed,missing:[],key:'selected'};const options=replacements(previous,outfit,clean,context,weather);outfits=options.map(next=>replacePiece(outfit,previous.id,next,clean,context,weather)).slice(0,12);}
+  if(params.replace && fixed.length){const previous=fixed.find(i=>i.id===params.replace);if(!previous)throw Error('请先选中要替换的单品');const outfit={items:fixed,missing:[],key:'selected'};const options=replacements(previous,outfit,clean,context,weather).filter(i=>!params.target||i.id===params.target);outfits=options.map(next=>replacePiece(outfit,previous.id,next,clean,context,weather)).slice(0,12);}
   view.rows=outfits.map((x,i)=>({...row('suggestion-'+i,date,'搭配 '+(i+1),x.items.map(p=>p.nickname||p.name).join('、'),{purpose:context.purpose??'休闲',kind:'搭配方案',time:'08:00',notes:'',scene:context.scene??'',active:context.active?'是':'否'},x),itemIds:x.items.map(p=>p.id)}));
   view.items=original.map(i=>({id:i.id,title:i.nickname||i.name,category:i.category,color:i.color,status:i.status,photoId:i.photoId}));
   return view;
@@ -157,7 +157,7 @@ async function queryBills(kind:string,date:string,params:Record<string,any>) {
     view.rows=all.slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(offset,offset+30).map(x=>row(x.id,x.date,x.title,`${x.direction} ${x.amount} 元 · ${x.category}`,{},x));if(offset+30<all.length)view.nextCursor=String(offset+30);return view;
   }
   const config=obj(await kv.get('app-config')),data=obj(config.config);
-  if(kind==='budget') {view.fields=[f('direction','收支方向','select',['income','expense']),f('amount','金额','number'),f('note','说明','text')];view.rows=normalizeBudgetSwings(data.budgetSwings).map(x=>row(x.id,x.date,x.note||'预算调整',`${x.direction==='income'?'收入':'支出'} ${x.amount} 元`,{direction:x.direction,amount:x.amount,note:x.note},x));}
+  if(kind==='budget') {view.fields=[f('direction','收支方向','select',['income','expense']),f('amount','金额','number'),f('note','说明','text')];view.rows=normalizeBudgetSwings(data.budgetSwings).map(x=>row(x.id,x.date,x.note||'预算调整',`${x.direction==='income'?'收入':'支出'} ${x.amount} 元`,{direction:x.direction,amount:x.amount,note:x.note},(data.budgetSwings??[]).find((raw:any)=>raw.id===x.id)??x));}
   if(kind==='wish'||kind==='trip') {
     const [bills,calendar,tripSettings]=await Promise.all([kv.get<any>('bill-details'),kv.get<any>('calendar-tags'),kv.get<any>('trip-tags')]);
     const original=Array.isArray(data.wishes)?data.wishes:[];
@@ -179,7 +179,7 @@ export async function planNativeEdit(module: NativeModule, kind: string, date: s
   if(!nativeKind(module,kind)||!['add','update','delete'].includes(operation))throw Error('操作无效');nativeDate(date);
   if((module==='well'&&kind==='summary')||(module==='bills'&&kind==='transaction')||(module==='clothes'&&['photo','recommend'].includes(kind)))throw Error('该分类仅供查看');
   const view=await nativeQuery(module,kind,date);
-  const before=operation==='add'?null:view.rows.find(x=>x.id===target)??null;
+  const before=operation==='add'?null:view.rows.find(x=>x.id===target && (module!=='well'||kind==='cycle'||x.date===date))??null;
   if(operation!=='add'&&!before)throw Error('原记录不存在，请刷新');
   const allowed=new Set(view.fields.map(x=>x.key));if(module==='clothes'){allowed.add('photo');allowed.add('itemIds');}
   if(Object.keys(input).some(k=>!allowed.has(k)))throw Error('字段无效');
