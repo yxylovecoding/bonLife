@@ -4,11 +4,13 @@ import { join } from 'node:path';
 import { createClient,type Client } from '@libsql/client';
 import { beforeEach,afterEach,it,expect,vi } from 'vitest';
 import { initializeTursoSchema } from './_tursoSchema.js';
-const mocks=vi.hoisted(()=>({create:vi.fn()}));
+const mocks=vi.hoisted(()=>({create:vi.fn(),locations:vi.fn(),calendar:vi.fn(),weather:vi.fn()}));
+vi.mock('./_calendarWeather.js',async original=>({...await original<any>(),readCalendarLocations:(...args:any[])=>mocks.locations(...args)}));
+vi.mock('./_bonClothes.js',async original=>({...await original<any>(),readClothesCalendar:(...args:any[])=>mocks.calendar(...args),readWeather:(...args:any[])=>mocks.weather(...args)}));
 vi.mock('@libsql/client/web',()=>({createClient:(...args:unknown[])=>mocks.create(...args)}));
 vi.mock('@vercel/kv',()=>({kv:{}}));
 let client:Client,dir:string;
-beforeEach(async()=>{vi.resetModules();dir=mkdtempSync(join(tmpdir(),'bonlife-native-'));client=createClient({url:'file:'+join(dir,'test.db')});await initializeTursoSchema(client);await client.execute("INSERT INTO storage_meta VALUES ('verified_migration','fixture')");mocks.create.mockReturnValue(client);vi.stubEnv('STORAGE_BACKEND','turso');vi.stubEnv('TURSO_DATABASE_URL','libsql://synthetic.example');vi.stubEnv('TURSO_AUTH_TOKEN','synthetic-token');vi.stubEnv('TURSO_MIGRATION_ID','fixture');vi.stubEnv('STORAGE_MAINTENANCE','');vi.stubEnv('VERCEL','1');});
+beforeEach(async()=>{vi.resetModules();mocks.locations.mockResolvedValue({});mocks.calendar.mockResolvedValue({events:[]});mocks.weather.mockResolvedValue({weather:null,stale:false});dir=mkdtempSync(join(tmpdir(),'bonlife-native-'));client=createClient({url:'file:'+join(dir,'test.db')});await initializeTursoSchema(client);await client.execute("INSERT INTO storage_meta VALUES ('verified_migration','fixture')");mocks.create.mockReturnValue(client);vi.stubEnv('STORAGE_BACKEND','turso');vi.stubEnv('TURSO_DATABASE_URL','libsql://synthetic.example');vi.stubEnv('TURSO_AUTH_TOKEN','synthetic-token');vi.stubEnv('TURSO_MIGRATION_ID','fixture');vi.stubEnv('STORAGE_MAINTENANCE','');vi.stubEnv('VERCEL','1');});
 afterEach(()=>{client.close();rmSync(dir,{recursive:true,force:true});vi.unstubAllEnvs();});
 async function scoped<T>(fn:(api:any,kv:any)=>Promise<T>,account='a'.repeat(32)){const {runAccountRequest,authorizeAccountScope}=await import('./_accountScope.js');const {kv}=await import('./_accountKv.js');const api=await import('./_bonLifeNative.js');return runAccountRequest(()=>{authorizeAccountScope(account);return fn(api,kv);});}
 it('身体指标合并原字段、并发冲突、重复提交仅一次，其他账号不可见',async()=>{await scoped(async(a,k)=>{await k.hset('bonlife:entries:v1:2026',{'body:2026-12-28':{text:'原备注',revision:'old',body:{weight:50,waist:60}}});const v=await a.nativeQuery('well','body','2026-12-28');expect(v.rows[0].values.waist).toBe(60);const e=await a.planNativeEdit('well','body','2026-12-28','update',{weight:'51'},v.rows[0].id);expect(await a.writeNativeEdit(e)).toBe('done');expect(await a.writeNativeEdit(e)).toBe('done');expect(await a.verifyNativeEdit(e)).toBe(true);const stored=await k.hget('bonlife:entries:v1:2026','body:2026-12-28');expect(stored.body).toMatchObject({weight:51,waist:60});expect(stored.text).toBe('原备注');const f=await a.planNativeEdit('well','body','2026-12-28','update',{weight:'52'},v.rows[0].id);await k.hset('bonlife:entries:v1:2026',{'body:2026-12-28':{...stored,text:'网页更新'}});expect(await a.writeNativeEdit(f)).toBe('conflict');});await scoped(async(a)=>expect((await a.nativeQuery('well','body','2026-12-28')).rows).toEqual([]),'b'.repeat(32));});
@@ -64,7 +66,7 @@ it('资产查询附带原月度持仓盈利，只读、不另建账本且不读�
  await k.set('monthly-records',{records:[{yearMonth:'2026-12',investPositionItems:holdings},{yearMonth:'2027-01',investPositionItems:{}}]});
  const before=await k.get('monthly-records');
  const v=await a.nativeQuery('bills','asset','2026-12-28');
- expect(v.portfolio.rows[0].title).toBe('合成基金');expect(v.portfolio.asOf).toContain('2026-12');
+ expect(v.portfolio.rows[0].title).toBe('美股');expect(v.portfolio.asOf).toContain('2026-12');
  expect(await k.get('monthly-records')).toEqual(before);
  });});
 
@@ -75,10 +77,41 @@ it('持仓专读不载入上千条物品；原资产查询仍保留物品，空�
  const before=await k.get('monthly-records');
  const v=await a.nativeQuery('bills','asset','2026-12-28',{metric:'portfolio'});
  expect(v.rows).toEqual([]);expect(v.fields).toEqual([]);expect(v.portfolio.rows).toHaveLength(1);
- expect(v.portfolio.rows[0]).toMatchObject({title:'合成基金',marketValue:'1000.00',profit:'100.00'});
+ expect(v.portfolio.rows[0]).toMatchObject({id:'us',title:'美股',marketValue:'1000.00',profit:'100.00'});
  expect((await a.nativeQuery('bills','asset','2026-12-28')).rows).toHaveLength(1287);
  expect(await k.get('monthly-records')).toEqual(before);expect(await k.get('possessions')).toEqual({items});
  await k.set('monthly-records',{records:[]});
  const empty=await a.nativeQuery('bills','asset','2026-12-28',{metric:'portfolio'});
  expect(empty.rows).toEqual([]);expect(empty.portfolio.rows).toEqual([]);expect(empty.portfolio.hint).toContain('还没有');
+ });});
+
+it('衣柜、搭配和替换只用当天城市与未设地址衣物，切换城市立即生效且不改原库',async()=>{await scoped(async(a,k)=>{
+ const {ITEMS_KEY}=await import('./_bonClothes.js');
+ const gz={name:'广州',latitude:23.12,longitude:113.26,source:'calendar'},bj={name:'北京',latitude:39.9,longitude:116.4,source:'calendar'};
+ const base={revision:'rev',color:'白',status:'可穿',thickness:1,active:false,windproof:false,waterproof:false,photoId:'photo'};
+ const items=[{...base,id:'guangzhou-top-0001',name:'广州上衣',category:'上衣',storageCity:{...gz,name:'广州市 · 广东 · 中国'}},{...base,id:'beijing-top-00002',name:'北京上衣',category:'上衣',storageCity:bj},{...base,id:'unset-bottom-001',name:'未设地址下装',category:'下装'},{...base,id:'unset-shoes-0001',name:'未设地址鞋',category:'鞋'}];
+ await k.hset(ITEMS_KEY,Object.fromEntries(items.map(i=>[i.id,i])));
+ const day=(city:any)=>({'2026-12-28':{date:'2026-12-28',locations:[city],unresolved:[],scene:'基本室内',active:false}});
+ mocks.locations.mockResolvedValue(day(gz));mocks.weather.mockResolvedValue({weather:{date:'2026-12-28',timezone:'Asia/Shanghai',temperature:24,apparent:24,min:22,max:26,apparentMin:22,precipitation:0,wind:0},stale:false});
+ const local=await a.nativeQuery('clothes','item','2026-12-28');expect(local.rows.map((i:any)=>i.id)).toEqual([items[0].id,items[2].id,items[3].id]);expect(mocks.weather).not.toHaveBeenCalled();
+ const candidates=await a.nativeQuery('clothes','outfit','2026-12-28');expect(candidates.items.map((i:any)=>i.id)).toEqual(local.rows.map((i:any)=>i.id));
+ const rec=await a.nativeQuery('clothes','recommend','2026-12-28');expect(rec.rows.length).toBeGreaterThan(0);expect(rec.items.map((i:any)=>i.id)).toEqual(local.rows.map((i:any)=>i.id));expect(rec.rows.flatMap((r:any)=>r.itemIds)).not.toContain(items[1].id);
+ await expect(a.nativeQuery('clothes','recommend','2026-12-28',{itemIds:[items[1].id]})).rejects.toThrow('衣柜已变化');
+ const replacement=await a.nativeQuery('clothes','recommend','2026-12-28',{itemIds:[items[0].id],replace:items[0].id,target:items[1].id});expect(replacement.rows).toEqual([]);
+ mocks.locations.mockResolvedValue(day(bj));expect((await a.nativeQuery('clothes','item','2026-12-28')).rows.map((i:any)=>i.id)).toEqual([items[1].id,items[2].id,items[3].id]);
+ expect(await k.hgetall(ITEMS_KEY)).toEqual(Object.fromEntries(items.map(i=>[i.id,i])));
+ mocks.locations.mockResolvedValue({});const unknown=await a.nativeQuery('clothes','item','2026-12-28');expect(unknown.completeness).toBe('partial');expect(unknown.rows.map((i:any)=>i.id)).toEqual([items[2].id,items[3].id]);expect(unknown.hint).toContain('城市');
+ });});
+
+it('本地筛选保留历史穿搭引用，但标记为不能用于新增的历史衣物',async()=>{await scoped(async(a,k)=>{
+ const {ITEMS_KEY,WEAR_KEY}=await import('./_bonClothes.js');const item={id:'history-coat-001',revision:'rev',name:'外地外套',category:'外套',color:'黄',status:'可穿',thickness:2,active:false,windproof:false,waterproof:false,photoId:'photo',storageCity:{name:'北京',latitude:39.9,longitude:116.4,source:'manual'}};
+ await k.hset(ITEMS_KEY,{[item.id]:item});await k.hset(WEAR_KEY,{'wear-history-001':{id:'wear-history-001',revision:'rev',date:'2026-12-28',confirmedAt:'2026-12-28T00:00:00Z',context:{purpose:'休闲'},items:[item]}});
+ mocks.locations.mockResolvedValue({'2026-12-28':{locations:[{name:'广州',latitude:23.12,longitude:113.26,source:'calendar'}],unresolved:[]}});
+ expect((await a.nativeQuery('clothes','item','2026-12-28')).rows).toEqual([]);const v=await a.nativeQuery('clothes','outfit','2026-12-28');expect(v.rows[0].itemIds).toEqual([item.id]);expect(v.items[0]).toMatchObject({id:item.id,historicalOnly:true});
+ });});
+
+it('理财仅按原品类汇总，含历史收益和未分类，金额与总计一致且无单只名称',async()=>{await scoped(async(a,k)=>{
+ const fund=(id:string,value:number,profit:number)=>({id,name:'不应展示的基金'+id,symbol:'',status:'active',marketValueCny:value,holdingProfitCny:profit,historicalProfitCny:0,profitInputMode:'historical'});
+ await k.set('monthly-records',{records:[{yearMonth:'2026-12',investPositionItems:{us:[fund('a',100,10),fund('b',200,20)],gold:[fund('c',50,5)],account:[{...fund('d',0,0),status:'closed',historicalProfitCny:8}],aggregate:[{...fund('e',40,0),historicalProfitCny:4}]}}]});
+ const v=await a.nativeQuery('bills','asset','2026-12-28',{metric:'portfolio'}),p=v.portfolio;expect(p.rows.map((r:any)=>r.title)).toEqual(['美股','黄金','未分类汇总','账户历史收益']);expect(p.rows[0]).toMatchObject({marketValue:'300.00',profit:'30.00'});expect(JSON.stringify(p)).not.toContain('不应展示');expect(p.rows.reduce((n:number,r:any)=>n+Number(r.marketValue),0)).toBe(Number(p.marketValue));expect(p.rows.reduce((n:number,r:any)=>n+Number(r.profit),0)).toBe(Number(p.profit));
  });});

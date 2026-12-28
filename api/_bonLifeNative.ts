@@ -1,4 +1,6 @@
-import { summarizeInvestPositionItems } from '../src/utils/investPositionItems.js';
+import { INVEST_POSITION_KEYS, summarizeInvestPositionItems } from '../src/utils/investPositionItems.js';
+import { investMeta } from '../src/data/mockData.js';
+import { filterWardrobe } from '../src/clothes/wardrobe.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { kv } from './_accountKv.js';
 import { entriesKey, LIFE_SETTINGS_KEY, LIFE_SYMPTOM_ENTRIES_KEY } from './_bonLife.js';
@@ -101,15 +103,19 @@ async function wardrobe(date: string) {
   const original=Object.values(stored??{}).filter(x=>!x.deleted).map(normalizeItem),records=Object.values(wears??{});
   return { original, items:calibrateWardrobe(original,records,today()).items,records };
 }
-async function clothesContext(date:string, params:Record<string,any>) {
-  const [saved,calendar,locations]=await Promise.all([kv.hget<any>(CONTEXTS_KEY,date),readClothesCalendar(date,'Asia/Shanghai'),readCalendarLocations(date,date)]);
+async function clothesLocationContext(date:string, params:Record<string,any>) {
+  const [saved,locations]=await Promise.all([kv.hget<any>(CONTEXTS_KEY,date),readCalendarLocations(date,date)]);
   let context=linkedClothesContext(saved??emptyContext(date,'Asia/Shanghai'),locations[date]);
   if(params.city){const choices=locations[date]?.locations.filter(x=>x.name.includes(String(params.city)))??[];if(choices.length!==1)throw Error('请从当天日历城市中选择唯一地点');context={...context,location:choices[0]};}
-  context=effectiveContext({...context,purpose:params.purpose??context.purpose??'休闲',...(params.scene&&SCENES.includes(params.scene)?{scene:params.scene}:{}),...(typeof params.active==='boolean'?{active:params.active}:{})},calendar);
+  return {context,cities:locations[date]?.locations.map(x=>x.name)??[]};
+}
+async function clothesContext(date:string, params:Record<string,any>, location:Awaited<ReturnType<typeof clothesLocationContext>>) {
+  const {context:located,cities}=location,calendar=await readClothesCalendar(date,'Asia/Shanghai');
+  let context=effectiveContext({...located,purpose:params.purpose??located.purpose??'休闲',...(params.scene&&SCENES.includes(params.scene)?{scene:params.scene}:{}),...(typeof params.active==='boolean'?{active:params.active}:{})},calendar);
   let weather=null,warning='';
   if(!context.location)warning='请先确定当天的城市';
   else try { if(date>today()){const r=await readTripForecast(context.location,date,date,context.timezone);weather=r.days[date]??null;if(r.stale||r.error)warning=r.error||'天气使用上次结果';}else{const r=await readWeather(context.location,date,context.timezone);weather=r.weather; if(r.stale)warning='天气使用上次结果';}} catch{warning='暂时读不到天气，仍可手动选择衣物';}
-  return {context,weather,warning};
+  return {context,weather,warning,cities};
 }
 async function queryClothes(kind:string,date:string,params:Record<string,any>) {
   const view=emptyView('clothes',kind,date,kind==='item'?'我的衣柜':kind==='recommend'?'穿搭建议':'当天穿搭');
@@ -121,26 +127,35 @@ async function queryClothes(kind:string,date:string,params:Record<string,any>) {
     view.photo=ref?`data:${ref.mime};base64,${(await readR2Photo(ref)).toString('base64')}`:raw;return view;
   }
   const {original,items,records}=await wardrobe(date);
+  const location=await clothesLocationContext(date,params),locationContext=location.context;
+  const local=(list:ClothesItem[])=>filterWardrobe(list,locationContext.location,locationContext.location?'local':'unset');
+  const localOriginal=local(original);
+  if(kind==='item'||kind==='outfit'){
+    view.context=locationContext;
+    if(!locationContext.location){view.completeness='partial';view.hint='请先确定当天城市，仅显示未设置地址的衣物';}
+  }
   if(kind==='item') {
     view.fields=[f('name','名称','text',undefined,true),f('category','分类','select',CATEGORIES,true),f('color','颜色','select',COLORS,true),f('status','状态','select',['可穿','待洗','收起','已丢弃'],true),f('thickness','厚度','select',['1','2','3']),f('active','适合运动','select',['否','是']),f('windproof','防风','select',['否','是']),f('waterproof','防水','select',['否','是'])];
-    view.rows=original.map(i=>({...row(i.id,date,i.nickname||i.name,`${i.category} · ${i.color} · ${i.status}`,{name:i.name,category:i.category,color:i.color,status:i.status,thickness:String(i.thickness),active:i.active?'是':'否',windproof:i.windproof?'是':'否',waterproof:i.waterproof?'是':'否'},i),photoId:i.photoId}));return view;
+    view.rows=localOriginal.map(i=>({...row(i.id,date,i.nickname||i.name,`${i.category} · ${i.color} · ${i.status}`,{name:i.name,category:i.category,color:i.color,status:i.status,thickness:String(i.thickness),active:i.active?'是':'否',windproof:i.windproof?'是':'否',waterproof:i.waterproof?'是':'否'},i),photoId:i.photoId}));return view;
   }
   view.fields=[f('purpose','用途','select',PURPOSES,true),f('kind','记录类型','select',['搭配方案','实际穿着'],true),f('time','时间','time'),f('notes','备注','textarea'),f('scene','场景','select',SCENES),f('active','运动场景','select',['否','是']),f('indoor','室内体感','select',['未记录',...SENSATIONS]),f('outdoor','室外体感','select',['未记录',...SENSATIONS]),f('indoorCoat','室内穿外套','select',['是','否'])];
   if(kind==='outfit') {
     view.rows=records.filter(x=>x.date===date).map(x=>({...row(wearId(x),date,x.kind==='styled'?'搭配方案':'实际穿着',x.items.map(i=>i.nickname||i.name).join('、'),{purpose:x.purpose??x.context.purpose??'休闲',kind:x.kind==='styled'?'搭配方案':'实际穿着',time:x.time??'08:00',notes:x.notes??'',indoor:x.indoor??'未记录',outdoor:x.outdoor??'未记录',...(x.indoorCoat===undefined?{}:{indoorCoat:x.indoorCoat?'是':'否'})},x),itemIds:x.items.map(i=>i.id)}));
-    view.items=original.map(i=>({id:i.id,title:i.nickname||i.name,category:i.category,color:i.color,status:i.status,photoId:i.photoId}));return view;
+    const localIds=new Set(localOriginal.map(i=>i.id)),recordIds=new Set(records.filter(x=>x.date===date).flatMap(x=>x.items.map(i=>i.id)));
+    view.items=original.filter(i=>localIds.has(i.id)||recordIds.has(i.id)).map(i=>({id:i.id,title:i.nickname||i.name,category:i.category,color:i.color,status:i.status,photoId:i.photoId,historicalOnly:!localIds.has(i.id)}));return view;
   }
-  const {context,weather,warning}=await clothesContext(date,params);
-  view.context=context;view.weather=weather;view.hint=warning;view.cities=(await readCalendarLocations(date,date))[date]?.locations.map(x=>x.name)??[];
+  const {context,weather,warning,cities}=await clothesContext(date,params,location);
+  view.context=context;view.weather=weather;view.hint=warning;view.cities=cities;
   if(warning || !context.scene || context.active===null) {view.completeness='partial';view.hint=warning||'请先选择当天的室内外活动场景';}
   const requested=Array.isArray(params.itemIds)?params.itemIds:[];
-  const fixed=requested.map(id=>items.find(i=>i.id===id)).filter((x):x is ClothesItem=>!!x);
+  const available=filterWardrobe(items,context.location,context.location?'local':'unset');
+  const fixed=requested.map(id=>available.find(i=>i.id===id)).filter((x):x is ClothesItem=>!!x);
   if(fixed.length!==requested.length)throw Error('衣柜已变化，请重新选择');
-  const clean=items.filter(i=>i.status==='可穿');
+  const clean=available.filter(i=>i.status==='可穿');
   let outfits=recommend(clean,context,weather,records,undefined,{fixedItems:fixed}).slice(0,6);
   if(params.replace && fixed.length){const previous=fixed.find(i=>i.id===params.replace);if(!previous)throw Error('请先选中要替换的单品');const outfit={items:fixed,missing:[],key:'selected'};const options=replacements(previous,outfit,clean,context,weather).filter(i=>!params.target||i.id===params.target);outfits=options.map(next=>replacePiece(outfit,previous.id,next,clean,context,weather)).slice(0,12);}
   view.rows=outfits.map((x,i)=>({...row('suggestion-'+i,date,'搭配 '+(i+1),x.items.map(p=>p.nickname||p.name).join('、'),{purpose:context.purpose??'休闲',kind:'搭配方案',time:'08:00',notes:'',scene:context.scene??'',active:context.active?'是':'否'},x),itemIds:x.items.map(p=>p.id)}));
-  view.items=original.map(i=>({id:i.id,title:i.nickname||i.name,category:i.category,color:i.color,status:i.status,photoId:i.photoId}));
+  view.items=filterWardrobe(original,context.location,context.location?'local':'unset').map(i=>({id:i.id,title:i.nickname||i.name,category:i.category,color:i.color,status:i.status,photoId:i.photoId}));
   return view;
 }
 async function queryBills(kind:string,date:string,params:Record<string,any>) {
@@ -153,10 +168,9 @@ async function queryBills(kind:string,date:string,params:Record<string,any>) {
     if(record){
       const summary=summarizeInvestPositionItems(record.investPositionItems);
       const money=(v:number)=>Number.isFinite(v)?v.toFixed(2):'—';
-      const rows=Object.entries(record.investPositionItems).flatMap(([group,items])=>Array.isArray(items)?items.flatMap((item:any)=>{
-        const m=summary.metricsById[item.id];if(!m)return [];
-        return [{id:group+':'+item.id,title:item.name||item.symbol||'未命名持仓',marketValue:money(m.marketValueCny),profit:money(m.totalProfitCny)}];
-      }):[]);
+      const rows:Array<{id:string;title:string;marketValue:string;profit:string}>=INVEST_POSITION_KEYS.filter(key=>record.investPositionItems[key]?.length).map(key=>({id:key,title:investMeta[key].label,marketValue:money(summary.marketValueByCategory[key]),profit:money(summary.holdingProfitByCategory[key]+summary.historicalProfitByCategory[key])}));
+      if(record.investPositionItems.aggregate?.length)rows.push({id:'aggregate',title:'未分类汇总',marketValue:money(summary.aggregateMarketValueCny),profit:money(summary.aggregateProfitCny)});
+      if(summary.accountHistoricalProfitCny)rows.push({id:'account',title:'账户历史收益',marketValue:'0.00',profit:money(summary.accountHistoricalProfitCny)});
       view.portfolio={marketValue:money(summary.totalMarketValueCny),profit:money(summary.totalProfitCny),asOf:record.yearMonth+' · 最新已保存持仓',rows};
     }else view.portfolio={rows:[],marketValue:'—',profit:'—',asOf:'',hint:'还没有已保存的投资持仓'};
   }
