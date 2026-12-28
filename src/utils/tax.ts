@@ -100,6 +100,29 @@ function calculateAnnualContribution(
   return roundMoney(monthlyBase * rate * 12);
 }
 
+export function calculateAnnualBracketTax(taxableIncome: number) {
+  const taxSegments: AnnualComprehensiveTaxSegment[] = [];
+  let previousLimit = 0;
+  let remainingTaxable = taxableIncome;
+  let marginalTaxRate = 0;
+
+  for (const bracket of ANNUAL_COMPREHENSIVE_TAX_BRACKETS) {
+    if (remainingTaxable <= 0) break;
+    const bracketSize = bracket.limit === Infinity ? remainingTaxable : bracket.limit - previousLimit;
+    const taxableAmount = roundMoney(Math.min(remainingTaxable, bracketSize));
+    if (taxableAmount > 0) {
+      const segmentTax = roundMoney(taxableAmount * bracket.rate);
+      taxSegments.push({ taxableAmount, rate: bracket.rate, taxAmount: segmentTax });
+      marginalTaxRate = bracket.rate;
+      remainingTaxable = roundMoney(remainingTaxable - taxableAmount);
+    }
+    previousLimit = bracket.limit;
+  }
+
+  const taxAmount = clampTax(taxSegments.reduce((sum, segment) => sum + segment.taxAmount, 0), taxableIncome);
+  return { taxAmount, marginalTaxRate, taxSegments };
+}
+
 export function calculateAnnualComprehensiveTax(
   grossAnnualIncome: number,
   contributionPolicy?: Partial<AnnualSocialContributionPolicy>,
@@ -131,25 +154,7 @@ export function calculateAnnualComprehensiveTax(
     safeGross - socialContributionAmount - ANNUAL_BASIC_DEDUCTION - annualSpecialAdditionalDeduction,
     0,
   ));
-  const taxSegments: AnnualComprehensiveTaxSegment[] = [];
-  let previousLimit = 0;
-  let remainingTaxable = taxableIncome;
-  let marginalTaxRate = 0;
-
-  for (const bracket of ANNUAL_COMPREHENSIVE_TAX_BRACKETS) {
-    if (remainingTaxable <= 0) break;
-    const bracketSize = bracket.limit === Infinity ? remainingTaxable : bracket.limit - previousLimit;
-    const taxableAmount = roundMoney(Math.min(remainingTaxable, bracketSize));
-    if (taxableAmount > 0) {
-      const segmentTax = roundMoney(taxableAmount * bracket.rate);
-      taxSegments.push({ taxableAmount, rate: bracket.rate, taxAmount: segmentTax });
-      marginalTaxRate = bracket.rate;
-      remainingTaxable = roundMoney(remainingTaxable - taxableAmount);
-    }
-    previousLimit = bracket.limit;
-  }
-
-  const taxAmount = clampTax(taxSegments.reduce((sum, segment) => sum + segment.taxAmount, 0), safeGross);
+  const { taxAmount, marginalTaxRate, taxSegments } = calculateAnnualBracketTax(taxableIncome);
   const netAnnualIncome = roundMoney(safeGross - socialContributionAmount - taxAmount);
 
   return {

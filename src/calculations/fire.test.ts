@@ -30,7 +30,7 @@ function expectTargetReached(assets: number, target: number) {
   expect(assets - target).toBeLessThan(1);
 }
 
-const config = { ...DEFAULT_CONFIG, fireTargetYears: 8, fireTalentSubsidyEnabled: false, fireHousingFundRentWithdrawalEnabled: false };
+const config = { ...DEFAULT_CONFIG, fireSeveranceEnabled: false, fireTargetYears: 8, fireTalentSubsidyEnabled: false, fireHousingFundRentWithdrawalEnabled: false };
 const stats = { ...calcHistoryStats([]), totalExpenseAvg: 2000, monthlyIncomeAvg: 5000 };
 const now = new Date(2025, 0, 1);
 const stages = [

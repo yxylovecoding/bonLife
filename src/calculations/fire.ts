@@ -1,4 +1,5 @@
 import type { AppConfig, CurrentStats } from '../models/types';
+import { fireSeverancePlan, type FireSeverance } from './fireSeverance';
 import { getFireFixedExpenses } from './fireScenario';
 import {
   getFireEmploymentStartYears,
@@ -70,6 +71,7 @@ export interface FireResult {
   housingFundExitValueAtFire: number;
   housingFundRentWithdrawalTotal: number;
   housingFundRentWithdrawalFutureValue: number;
+  severance: FireSeverance;
   projectedLiquidAssets: number;
   employmentStartYears: number;
   preCareerFundingGap: number;
@@ -265,6 +267,8 @@ export function calcFire(
   const employmentStartYears = getFireEmploymentStartYears(config, now);
   const careerStart = Math.min(employmentStartYears, targetYears);
   const workingYears = targetYears - careerStart;
+  const severancePlan = fireSeverancePlan(now, config.fireGraduationDate, targetYears,
+    config.fireSeveranceEnabled !== false && workingYears > 0, SALARY_ANNUAL_GROWTH_RATE);
   const firstWorkingYearEnd = Math.min(careerStart + 1, targetYears);
   const firstWorkingYearFactor = calcFutureSavingsFactor(investAnnualGrowthRate, Math.min(workingYears, 1));
   let workExpensesFutureValue = 0;
@@ -385,19 +389,23 @@ export function calcFire(
     const exitWithdrawal = housingFundEnabled && workingYears > 0 ? housingFundBalance : 0;
     const exitValueAtFire = exitWithdrawal / (1 + Math.max(investAnnualGrowthRate, 0)) ** HOUSING_FUND_EXIT_WAIT_YEARS;
     return {
+      severance: severancePlan.estimate(firstYearGross),
       futureValue, coversExpenses, housingFundBalance, exitWithdrawal, exitValueAtFire,
       rentWithdrawalTotal, rentWithdrawalFutureValue, firstYearWithdrawalTotal,
     };
   };
   const otherLiquidAssets = projectedCurrentInvest + preCareerCashFutureValue + talentSubsidyFutureValue;
   const bridgeReserve = Math.min(fireTarget, majorWishTotal + annualExpense * HOUSING_FUND_EXIT_WAIT_YEARS);
-  const liquidAssetsFor = (projection: ReturnType<typeof projectSalary>) => otherLiquidAssets
+  // 离职到账不参与工作期间的复利或消费分配，可以支付公积金封存期的开销。
+  const liquidAssetsFor = (projection: ReturnType<typeof projectSalary>) => otherLiquidAssets + projection.severance.net
     + (projection.futureValue - workExpensesFutureValue) * postEssentialSavingsRate;
+  const savingsNeeded = (projection: ReturnType<typeof projectSalary>, available = otherLiquidAssets) =>
+    Math.max(Math.max(fireTarget - projection.exitValueAtFire, bridgeReserve) - available - projection.severance.net, 0);
   const salaryComparisonSavingsRates = (options?.salaryComparisonGrossIncomes ?? []).map((gross) => {
     if (!Number.isFinite(gross) || gross < 0 || workingYears <= 0) return null;
     const projection = projectSalary(gross);
     if (!projection.coversExpenses) return null;
-    const needed = Math.max(fireTarget - otherLiquidAssets - projection.exitValueAtFire, bridgeReserve - otherLiquidAssets, 0);
+    const needed = savingsNeeded(projection);
     const surplus = projection.futureValue - workExpensesFutureValue;
     if (needed === 0) return 0;
     if (surplus <= 0) return null;
@@ -415,7 +423,14 @@ export function calcFire(
   if (workingYears > 0 && !meetsTarget(0)) {
     let low = 0;
     let high = Math.max(annualEssentialExpense + remainingTarget / workingYears / postEssentialSavingsRate, 1);
-    while (!meetsTarget(high)) high *= 2;
+    const breakpoint = severancePlan.salaryBreakpoint;
+    if (Number.isFinite(breakpoint) && meetsTarget(breakpoint)) {
+      high = breakpoint;
+    } else {
+      if (Number.isFinite(breakpoint)) low = breakpoint;
+      high = Math.max(high, low + 1);
+      while (!meetsTarget(high)) high *= 2;
+    }
     for (let i = 0; i < 80; i++) {
       const mid = (low + high) / 2;
       if (meetsTarget(mid)) high = mid;
@@ -429,9 +444,9 @@ export function calcFire(
   const salaryProjection = projectSalary(firstYearGross);
   const hasSalarySolution = meetsTarget(firstYearGross);
   const equivalentAnnualNetIncome = salaryProjection.futureValue / savingsFutureValueFactor;
-  const requiredAnnualSavings = Math.max(remainingTarget - salaryProjection.exitValueAtFire, bridgeReserve - otherLiquidAssets, 0)
+  const requiredAnnualSavings = savingsNeeded(salaryProjection)
     / savingsFutureValueFactor;
-  const requiredAnnualSavingsBeforeTalentSubsidy = Math.max(remainingTargetBeforeTalentSubsidy - salaryProjection.exitValueAtFire, 0)
+  const requiredAnnualSavingsBeforeTalentSubsidy = savingsNeeded(salaryProjection, projectedCurrentInvest + preCareerCashFutureValue)
     / savingsFutureValueFactor;
   const requiredAnnualGrossIncome = requiredIncomeTax.grossAnnualIncome;
   const requiredAnnualTax = requiredIncomeTax.taxAmount;
@@ -498,6 +513,7 @@ export function calcFire(
     housingFundExitValueAtFire: salaryProjection.exitValueAtFire,
     housingFundRentWithdrawalTotal: salaryProjection.rentWithdrawalTotal,
     housingFundRentWithdrawalFutureValue: salaryProjection.rentWithdrawalFutureValue,
+    severance: salaryProjection.severance,
     projectedLiquidAssets: liquidAssetsFor(salaryProjection),
     employmentStartYears,
     preCareerFundingGap,

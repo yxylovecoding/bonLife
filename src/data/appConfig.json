@@ -15,6 +15,7 @@
   "fireETalentRecognitionYear": 3,
   "fireTalentSubsidyEnabled": true,
   "fireRentTaxDeductionEnabled": true,
+  "fireSeveranceEnabled": true,
   "fireHousingFundRentWithdrawalEnabled": true,
   "lifeExpectancy": 85,
   "investAllocTargets": {

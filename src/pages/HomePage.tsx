@@ -51,7 +51,7 @@ import {
 import { version as APP_VERSION } from '../../package.json';
 import { useSyncStatus } from '../utils/syncStatus';
 // 本版改动概括（≤6 字），随每次迭代更新
-const RELEASE_NOTE = '阅读免重绑';
+const RELEASE_NOTE = '离职补偿';
 const C = { blue: '#1a73e8', red: '#ea4335', green: '#0d9488', purple: '#7c3aed', sub: '#5f6368', orange: '#e8710a' };
 const DEFAULT_TAX_RULE_TEXT = TAX_RULE_PRESETS[0].text;
 const MIN_INVEST_ANNUAL_GROWTH_RATE = -0.99;
@@ -1083,6 +1083,7 @@ export default function HomePage() {
                 {fire.canReachTarget ? `${fireTargetYearLabel}达标` : `${fireTargetYearLabel}目标`} · 年涨薪 {(fire.salaryAnnualGrowthRate * 100).toFixed(0)}% · 首年到手 {fire.hasSalarySolution ? fmt万(fire.requiredAnnualSalaryNetIncome) : '—'}
                 {fireMode === 'allocation' && fire.hasSalarySolution && <span style={{ color: C.purple }}> · 消费/心愿 {fmt万(fire.requiredAnnualFlexibleSpending)}</span>}
                 {fire.requiredAnnualHousingFundRentWithdrawal > 0 && <span style={{ color: C.green }}> · 公积金可提 {fmt万(fire.requiredAnnualHousingFundRentWithdrawal)}</span>}
+                {fire.severance.net > 0 && <span style={{ color: C.green }}> · 预计离职 N+1 到手 {fmt万(fire.severance.net)}</span>}
                 {fire.majorWishTotal > 0 && <span style={{ color: C.purple }}> · 含愿望 {fmtW(fire.majorWishTotal)}</span>}
                 <span style={{ color: fire.hasSalarySolution ? (expectedWageMargin >= 0 ? C.green : C.orange) : C.sub }}> · 预期 {fmtW(expectedAnnualWageIncome)}</span>
               </div>
@@ -1247,6 +1248,17 @@ export default function HomePage() {
                   <span style={{ fontWeight: 600 }}>{fire.annualRentTaxDeduction > 0 ? `${fmt万(fire.annualRentTaxDeduction)}/年` : '添加租房后生效'}</span>
                 </label>
               )} />
+              <StatRow label="离职补偿 N+1" value={(
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', color: fire.severance.net > 0 ? C.green : C.sub }}>
+                  <input type="checkbox" aria-label="计入离职补偿 N+1" checked={config.fireSeveranceEnabled !== false} onChange={(e) => setConfig({ fireSeveranceEnabled: e.target.checked })} />
+                  <span style={{ fontWeight: 600 }}>{config.fireSeveranceEnabled === false ? '未计入' : `预计到手 ${fmt万(fire.severance.net)}`}</span>
+                </label>
+              )} />
+              {fire.severance.net > 0 && <>
+                <StatRow indent label={`经济补偿 · ${fire.severance.months} 个月${fire.severance.capped ? '（封顶）' : ''}`} value={fmt万(fire.severance.compensation)} />
+                <StatRow indent label="代通知金 · 1 个月" value={fmt万(fire.severance.notice)} />
+                {fire.severance.tax > 0 && <StatRow indent label="补偿预估个税" value={fmt万(fire.severance.tax)} />}
+              </>}
               <StatRow label="计入公积金提取" value={(
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', color: fire.requiredAnnualHousingFundRentWithdrawal > 0 ? C.green : C.sub }}>
                   <input type="checkbox" checked={config.fireHousingFundRentWithdrawalEnabled !== false} onChange={(e) => setConfig({ fireHousingFundRentWithdrawalEnabled: e.target.checked })} />

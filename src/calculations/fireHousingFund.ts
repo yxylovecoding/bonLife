@@ -4,7 +4,7 @@ export const FIRE_YEAR_MS = 365.25 * 86400000;
 export const HOUSING_FUND_EXIT_WAIT_YEARS = 0.5;
 const HANGZHOU_ANNUAL_RENT_WITHDRAWAL_LIMIT = 2000 * 12;
 
-function parseDate(value: string | undefined | null): Date | null {
+export function parseFireDate(value: string | undefined | null): Date | null {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const date = new Date(`${value}T00:00:00`);
   const [year, month, day] = value.split('-').map(Number);
@@ -13,7 +13,7 @@ function parseDate(value: string | undefined | null): Date | null {
 }
 
 export function getFireEmploymentStartYears(config: AppConfig, now: Date): number {
-  const graduation = parseDate(config.fireGraduationDate);
+  const graduation = parseFireDate(config.fireGraduationDate);
   return graduation ? Math.max((graduation.getTime() - now.getTime()) / FIRE_YEAR_MS, 0) : 0;
 }
 
@@ -22,8 +22,8 @@ export function getFireEmploymentStartYears(config: AppConfig, now: Date): numbe
 export function getFullHousingFundWithdrawalEndYears(config: AppConfig, now: Date): number {
   // bon 已确认非杭州户籍；旧配置未设置户籍时沿用此默认值。
   if (config.fireHasHangzhouHukou !== true) return Infinity;
-  const birth = parseDate(config.birthDate);
-  const hukou = parseDate(config.fireHangzhouHukouDate);
+  const birth = parseFireDate(config.birthDate);
+  const hukou = parseFireDate(config.fireHangzhouHukouDate);
   const youthEnd = birth ? new Date(birth.getFullYear() + 36, birth.getMonth(), 1).getTime() : now.getTime();
   const residentEnd = hukou && hukou <= now
     ? new Date(hukou.getFullYear() + 3, hukou.getMonth(), 1).getTime()

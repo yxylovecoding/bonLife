@@ -439,6 +439,7 @@ export interface AppConfig {
   fireETalentRecognitionYear?: number; // 预计第几个就业年度起完成 E 类认定
   fireTalentSubsidyEnabled?: boolean; // 是否将预期符合的杭州应届生补贴折算进 FIRE
   fireRentTaxDeductionEnabled?: boolean; // 杭州无房租金个税专项附加扣除
+  fireSeveranceEnabled?: boolean; // FIRE 时一次性收到 N+1 的情景
   fireHousingFundRentWithdrawalEnabled?: boolean; // 计入租赁提取及离职封存半年后的余额提取
   lifeExpectancy: number;     // 85
   investAllocTargets: InvestAllocTargets;
