@@ -74,11 +74,17 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const accountMode = req.headers.authorization === `Bearer ${READING_ACCOUNT_MODE}`;
   const respond = (result: unknown) => res.status(200).json({ jsonrpc: '2.0', id: rpc.id, result });
   if (accountMode) {
-    if (!subject) return res.status(403).json({ error: 'verified identity required' });
+    if (!subject) {
+      console.warn('[reading-mcp-status]', { stage: 'identity-rejected', configured: (process.env.BONFIT_AGENT_IDENTITY_SECRET?.trim().length ?? 0) >= 32 });
+      return res.status(403).json({ error: 'verified identity required' });
+    }
     // The catalog is fixed and contains no account data. Discovery must not
     // spend its shared deadline fetching account state three times. Every
     // actual tool call below still validates the live binding and connection.
-    if (rpc.method === 'initialize') return respond({ protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'bonlife-reading', version: '1.0.0' } });
+    if (rpc.method === 'initialize') {
+      console.info('[reading-mcp-status]', { stage: 'discovery-verified' });
+      return respond({ protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'bonlife-reading', version: '1.0.0' } });
+    }
     if (rpc.method.startsWith('notifications/')) return res.status(202).end();
     if (rpc.method === 'tools/list') return respond({ tools });
   }
@@ -88,7 +94,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (accountMode) {
     if (!subject) return res.status(403).json({ error: 'verified identity required' });
     linked = await linkedAccount(subject);
-    if (!linked) return res.status(403).json({ error: 'bonLife account or Reading List not connected' });
+    if (!linked) {
+      console.warn('[reading-mcp-status]', { stage: 'account-not-linked' });
+      return res.status(403).json({ error: 'bonLife account or Reading List not connected' });
+    }
     const saved = await kv.get<AccountGrant>(accountGrantKey(subject));
     const valid = saved?.account === linked.account && saved.version === linked.version
       && saved.subject === subject && saved.bindingId === linked.bindingId && saved.bindingVersion === linked.bindingVersion;
