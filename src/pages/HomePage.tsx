@@ -50,7 +50,7 @@ import { activeFireConfig, fireCityOf, FIRE_CITIES, FIRE_CONTRIBUTIONS, selectFi
 import { version as APP_VERSION } from '../../package.json';
 import { useSyncStatus } from '../utils/syncStatus';
 // 本版改动概括（≤6 字），随每次迭代更新
-const RELEASE_NOTE = '广杭双城测算';
+const RELEASE_NOTE = '收起城市切换';
 const C = { blue: '#1a73e8', red: '#ea4335', green: '#0d9488', purple: '#7c3aed', sub: '#5f6368', orange: '#e8710a' };
 const DEFAULT_TAX_RULE_TEXT = TAX_RULE_PRESETS[0].text;
 const MIN_INVEST_ANNUAL_GROWTH_RATE = -0.99;
@@ -1029,31 +1029,14 @@ export default function HomePage() {
       {/* FIRE */}
       <section style={{ backgroundColor: '#fff', borderRadius: 16, padding: '18px 20px', marginBottom: 12, boxShadow: '0 1px 3px rgba(0,0,0,0.08), 0 1px 2px rgba(0,0,0,0.06)', overflow: 'hidden' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flex: '1 0 auto' }}>
-            <button
-              onClick={() => setFireExpanded((v) => !v)}
-              style={{ display: 'flex', alignItems: 'center', gap: 7, border: 'none', background: 'transparent', padding: 0, cursor: 'pointer', color: '#202124', userSelect: 'none' }}
-            >
-              <span style={{ fontSize: 15, fontWeight: 700 }}>FIRE</span>
-              <span style={{ fontSize: 11, color: C.sub, transform: fireExpanded ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s', display: 'inline-block' }}>▼</span>
-            </button>
-            <div role="group" aria-label="FIRE 城市方案" style={{ display: 'flex', background: '#f1f3f4', borderRadius: 999, padding: 2, gap: 2 }}>
-              {(Object.keys(FIRE_CITIES) as FireCity[]).map(city => (
-                <button key={city} type="button" aria-pressed={city === fireCity}
-                  onClick={() => {
-                    if (city === fireCity) return;
-                    setFireExpectedWageDraft(null);
-                    setFireHousingFundRateDraft(null);
-                    setConfig(selectFireCity(config, city));
-                  }}
-                  style={{ border: 0, borderRadius: 999, padding: '5px 10px', fontSize: 12, fontWeight: 700, cursor: 'pointer',
-                    background: city === fireCity ? '#fff' : 'transparent', color: city === fireCity ? C.blue : C.sub,
-                    boxShadow: city === fireCity ? '0 1px 2px #0001' : 'none' }}>
-                  {FIRE_CITIES[city]}
-                </button>
-              ))}
-            </div>
-          </div>
+          <button
+            aria-expanded={fireExpanded}
+            onClick={() => setFireExpanded((v) => !v)}
+            style={{ display: 'flex', alignItems: 'center', gap: 7, border: 'none', background: 'transparent', padding: 0, cursor: 'pointer', color: '#202124', userSelect: 'none' }}
+          >
+            <span style={{ fontSize: 15, fontWeight: 700 }}>FIRE</span>
+            <span style={{ fontSize: 11, color: C.sub, transform: fireExpanded ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s', display: 'inline-block' }}>▼</span>
+          </button>
           <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexWrap: 'nowrap', minWidth: 0, maxWidth: '100%', overflowX: 'auto', scrollbarWidth: 'none' }}>
             <div style={{ display: 'flex', flex: '0 0 auto', backgroundColor: '#f1f3f4', borderRadius: 999, padding: 2, gap: 2 }} onClick={(e) => e.stopPropagation()}>
               {(Object.keys(FIRE_MODE_LABELS) as FireMode[]).map((mode) => {
@@ -1183,6 +1166,30 @@ export default function HomePage() {
                 </span>
               )} />
               <StatRow label="测算状态" value={<span style={{ fontWeight: 500, color: C.blue }}>{fire.employmentStartYears > 0 ? `在读 · ${fireConfig.fireGraduationDate} 后就业` : `就业期 · ${cityName}工资`}</span>} />
+              <StatRow label="城市方案" value={(
+                <span role="group" aria-label="FIRE 城市方案" style={{ display: 'flex', background: '#f1f3f4', borderRadius: 999, padding: 2, gap: 2 }}>
+                  {(Object.keys(FIRE_CITIES) as FireCity[]).map(city => (
+                    <button key={city} type="button" aria-pressed={city === fireCity}
+                      onClick={() => {
+                        if (city === fireCity) return;
+                        setFireExpectedWageDraft(null);
+                        setFireHousingFundRateDraft(null);
+                        setConfig(selectFireCity(config, city));
+                      }}
+                      style={{ border: 0, borderRadius: 999, padding: '5px 10px', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                        background: city === fireCity ? '#fff' : 'transparent', color: city === fireCity ? C.blue : C.sub,
+                        boxShadow: city === fireCity ? '0 1px 2px #0001' : 'none' }}>
+                      {FIRE_CITIES[city]}
+                    </button>
+                  ))}
+                </span>
+              )} />
+              <StatRow label="人才补贴" value={isGuangzhou ? "0 元" : (
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', color: config.fireTalentSubsidyEnabled === false ? C.sub : C.green }}>
+                  <input type="checkbox" checked={config.fireTalentSubsidyEnabled !== false} onChange={(e) => setConfig({ fireTalentSubsidyEnabled: e.target.checked })} />
+                  <span style={{ fontWeight: 600 }}>目标期计入 {fmt万(fire.talentSubsidyNominalTotal)}</span>
+                </label>
+              )} />
               {isGuangzhou ? <>
                 <StatRow label="广州住房" value={(
                   <select aria-label="广州住房" value={config.fireHasGuangzhouHome ? 'home' : 'no-home'}
@@ -1192,7 +1199,6 @@ export default function HomePage() {
                     <option value="home">广州有房</option>
                   </select>
                 )} />
-                <StatRow label="人才补贴" value="0 元" />
                 {fireConfig.fireHousingFundRentWithdrawalEnabled !== false && <>
                   <StatRow label="租房提取" value={(
                     <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
@@ -1285,12 +1291,6 @@ export default function HomePage() {
                       </select>
                     )}
                   </span>
-                )} />
-                <StatRow label="人才补贴方案" value={(
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', color: config.fireTalentSubsidyEnabled === false ? C.sub : C.green }}>
-                    <input type="checkbox" checked={config.fireTalentSubsidyEnabled !== false} onChange={(e) => setConfig({ fireTalentSubsidyEnabled: e.target.checked })} />
-                    <span style={{ fontWeight: 600 }}>目标期计入 {fmt万(fire.talentSubsidyNominalTotal)}</span>
-                  </label>
                 )} />
               </>}
               <StatRow label="租金个税扣除" value={(
