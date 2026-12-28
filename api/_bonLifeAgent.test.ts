@@ -5056,8 +5056,8 @@ describe('Orche 今日视图与重排试算', () => {
     const savedPlan = {
       date: TODAY, generatedAt: `${TODAY}T12:00:00+08:00`, saveSeq: 1,
       selected: [
-        { id: 'dated-unscheduled', projectId: 'p1', title: '测试有日期但没排进去', minutes: 15, reasons: ['尚无匹配的完成记录，优先补齐轮换'], start: `${TODAY}T14:00:00+08:00`, end: `${TODAY}T14:15:00+08:00` },
-        { id: 'unscheduled', projectId: 'inbox', title: '测试未排期待办', minutes: 15, reasons: ['尚无匹配的完成记录，优先补齐轮换'], start: `${TODAY}T14:15:00+08:00`, end: `${TODAY}T14:30:00+08:00` },
+        { id: 'dated-unscheduled', projectId: 'p1', title: '测试有日期但没排进去', minutes: 15, priority: 1, reasons: ['尚无匹配的完成记录，优先补齐轮换'], start: `${TODAY}T14:00:00+08:00`, end: `${TODAY}T14:15:00+08:00` },
+        { id: 'unscheduled', projectId: 'inbox', title: '测试未排期待办', minutes: 15, priority: 1, reasons: ['尚无匹配的完成记录，优先补齐轮换'], start: `${TODAY}T14:15:00+08:00`, end: `${TODAY}T14:30:00+08:00` },
       ],
       inputs: [{ id: 'internal-input', projectId: 'p1', title: '内部 inputs 明细', status: 0 }],
       breakdown: { remainingWindows: [{ start: `${TODAY}T14:00:00+08:00`, end: `${TODAY}T14:30:00+08:00` }], windowMinutes: 180, occupiedMinutes: 0, freeMinutes: 180, important: [], fixedAdditionalMinutes: 0, afterReservationsMinutes: 180, bufferMinutes: 0, allocationRatio: 1, afterBufferMinutes: 180, dailyLimitMinutes: 180, completedTodayMinutes: 0, dailyLimitReductionMinutes: 0, newTaskCapacityMinutes: 180, cycleTargetMinutes: 30, unallocatedMinutes: 150 },
@@ -5076,7 +5076,7 @@ describe('Orche 今日视图与重排试算', () => {
         connectionId,
         briefing: {
           date: '2027-01-03', generatedAt: '2027-01-03T12:00:00+08:00', saveSeq: 2,
-          selected: [{ id: 'hist', projectId: 'p1', title: '历史排期任务', minutes: 20, reasons: ['历史原因'] }],
+          selected: [{ id: 'hist', projectId: 'p1', title: '历史排期任务', minutes: 20, priority: 1, reasons: ['历史原因'] }],
         },
       });
     });
@@ -5113,8 +5113,8 @@ describe('Orche 今日视图与重排试算', () => {
       });
       expect(apiData1.today).toEqual((web1.body as Record<string, unknown>).today);
       expect(apiData1.today).toEqual([
-        { title: '测试有日期但没排进去', minutes: 15, reasons: ['尚无匹配的完成记录，优先补齐轮换'] },
-        { title: '测试未排期待办', minutes: 15, reasons: ['尚无匹配的完成记录，优先补齐轮换'] },
+        { title: '测试有日期但没排进去', minutes: 15, priority: 1, reasons: ['尚无匹配的完成记录，优先补齐轮换'] },
+        { title: '测试未排期待办', minutes: 15, priority: 1, reasons: ['尚无匹配的完成记录，优先补齐轮换'] },
       ]);
       expect(JSON.stringify(api1.body)).not.toContain('"inputs"');
       evidence.groups.push({ name: 'baseline', api: apiData1, webpage: web1.body });
@@ -5130,8 +5130,8 @@ describe('Orche 今日视图与重排试算', () => {
       expect(api2.status).toBe(200);
       expect(apiData2.today).toEqual((web2.body as Record<string, unknown>).today);
       expect(apiData2.today).toEqual([
-        { title: '改标题后 45分钟', minutes: 45, reasons: ['TickTick 当前安排在今天；暂无匹配的自动挑选记录'] },
-        { title: '测试未排期待办', minutes: 15, reasons: ['尚无匹配的完成记录，优先补齐轮换'] },
+        { title: '改标题后 45分钟', minutes: 45, priority: 1, reasons: ['TickTick 当前安排在今天；暂无匹配的自动挑选记录'] },
+        { title: '测试未排期待办', minutes: 15, priority: 1, reasons: ['尚无匹配的完成记录，优先补齐轮换'] },
       ]);
       expect(apiData2.summary).toEqual(savedSummary);
       expect(apiData2.planGeneratedAt).toBe(`${TODAY}T12:00:00+08:00`);
@@ -5150,7 +5150,7 @@ describe('Orche 今日视图与重排试算', () => {
       expect(api3.status).toBe(200);
       expect(apiData3.today).toEqual((web3.body as Record<string, unknown>).today);
       expect(apiData3.today).toEqual([
-        { title: '测试未排期待办', minutes: 15, reasons: ['尚无匹配的完成记录，优先补齐轮换'] },
+        { title: '测试未排期待办', minutes: 15, priority: 1, reasons: ['尚无匹配的完成记录，优先补齐轮换'] },
       ]);
       expect(apiData3.summary).toEqual(savedSummary);
       evidence.groups.push({ name: 'hide', api: apiData3, webpage: web3.body });
@@ -5165,8 +5165,8 @@ describe('Orche 今日视图与重排试算', () => {
       expect(api4.status).toBe(200);
       expect(apiData4.today).toEqual((web4.body as Record<string, unknown>).today);
       expect(apiData4.today).toEqual([
-        { title: '测试未排期待办', minutes: 15, reasons: ['尚无匹配的完成记录，优先补齐轮换'] },
-        { title: '测试重复待办', minutes: 30, reasons: ['按 TickTick 中的原定时间执行'] },
+        { title: '测试未排期待办', minutes: 15, priority: 1, reasons: ['尚无匹配的完成记录，优先补齐轮换'] },
+        { title: '测试重复待办', minutes: 30, priority: 1, reasons: ['按 TickTick 中的原定时间执行'] },
       ]);
       expect(apiData4.summary).toEqual(savedSummary);
       expect(apiData4.planGeneratedAt).toBe(`${TODAY}T12:00:00+08:00`);

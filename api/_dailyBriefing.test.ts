@@ -81,3 +81,13 @@ describe('每日邮件简报', () => {
     expect(html).toContain('1 项 · 约 15 分钟');
   });
 });
+
+
+it('今日事透传原优先级，缺失保持缺失并沿用筛选', () => {
+  const day = '2026-12-25';
+  const make = (id: string, priority?: number) => ({ id, projectId: 'p', title: id,
+    dueDate: day + 'T00:00:00+0000', status: 0, ...(priority === undefined ? {} : { priority }) });
+  const rows = buildTodayBriefing([make('medium', 2), make('high', 3), make('missing'), make('important', 5)], null, day);
+  expect(rows.map(r => [r.title, r.priority])).toEqual([['medium', 2], ['high', 3], ['missing', undefined]]);
+  expect(rows[2]).not.toHaveProperty('priority');
+});

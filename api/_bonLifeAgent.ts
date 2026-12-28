@@ -1306,7 +1306,7 @@ export async function bonlifeQuery(subject: string, params: Record<string, unkno
       start = `${params.month}-01`; end = `${params.month}-${String(last).padStart(2, '0')}`;
     }
     if (!start || !end || start.slice(0, 7) !== end.slice(0, 7)) return bonlifeError('INVALID', 400);
-    const result = await queryBonfit(subject, { startDate: start, endDate: end }, true);
+    const result = await queryBonfit(subject, { startDate: start, endDate: end }, true, false, true);
     if (result.status !== 200) {
       const error = (result.body as { error?: string }).error ?? '';
       return bonlifeError(error.includes('绑定') ? 'UNBOUND' : 'INVALID', result.status, error || undefined);

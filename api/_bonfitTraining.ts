@@ -215,7 +215,7 @@ function includeSyncedCompletions(date: string, saved: BonfitDayView | null, syn
 
 // Use the same account snapshot and schedule as the web calendar. Project only
 // exercise names; calendar notes, task details and cycle data stay on the server.
-async function calendarMonth(year: number, month: number, today: string) {
+async function calendarMonth(year: number, month: number, today: string, includeRest = false) {
   const { training, entries, cycle, periodDays } = await readBonFitYear(year);
   const forecast = new Map<string, BonfitDayView>();
   if (training.tasks.length || training.settings?.projects.length) {
@@ -223,9 +223,9 @@ async function calendarMonth(year: number, month: number, today: string) {
     const names = new Map(tasks.map(task => [trainingIdentity(task), task.name]));
     const { plans } = rollingTrainingPlan(year, month, today, training, cycle ?? DEFAULT_CYCLE, periodDays, entries);
     for (const [date, plan] of plans) {
-      if (date <= today || plan.completed || plan.effort === 'rest') continue;
+      if ((includeRest ? date < today : date <= today) || plan.completed || (!includeRest && plan.effort === 'rest')) continue;
       const projects = recordedTrainingProjects(plan, tasks).map(key => ({ key, name: names.get(key)! }));
-      if (projects.length) forecast.set(date, {
+      if (projects.length || (includeRest && plan.effort === 'rest')) forecast.set(date, {
         date, projects, completed: false, effort: plan.effort, mode: plan.mode ?? 'auto', revision: '', note: '',
       });
     }
@@ -243,7 +243,7 @@ async function recordedDays(year: number) {
   return { projects, entries: { ...stored, ...indexed }, completions, forecast: new Map<string, BonfitDayView>() };
 }
 
-export async function queryBonfit(wxUin: string, input: { startDate: string; endDate: string; project?: string }, existingOnly = false, includeCacheScope = false): Promise<BonfitResult> {
+export async function queryBonfit(wxUin: string, input: { startDate: string; endDate: string; project?: string }, existingOnly = false, includeCacheScope = false, includePlans = false): Promise<BonfitResult> {
   const dates = datesInRange(input.startDate, input.endDate);
   if (!dates) return invalid('日期范围无效');
   if (input.project !== undefined && !projectName(input.project)) return invalid('项目名称无效');
@@ -254,9 +254,9 @@ export async function queryBonfit(wxUin: string, input: { startDate: string; end
     const today = shanghaiDay();
     const month = Number(input.startDate.slice(5, 7));
     const fullMonth = input.startDate.endsWith('-01') && dates.length === new Date(Date.UTC(year, month, 0)).getUTCDate();
-    const { projects, entries, completions, forecast } = existingOnly && includeCacheScope && !input.project
-      && fullMonth && input.endDate > today
-      ? await calendarMonth(year, month, today)
+    const { projects, entries, completions, forecast } = existingOnly && !input.project && ((includeCacheScope && fullMonth && input.endDate > today)
+      || (includePlans && input.endDate >= today))
+      ? await calendarMonth(year, month, today, includePlans)
       : await recordedDays(year);
     const syncedByDate = new Map<string, string[]>();
     for (const { date, project } of completions) {

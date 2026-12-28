@@ -82,6 +82,7 @@ export function buildTodayBriefing(tasks: TickTickTask[], plan: DailyPlanState |
     .map((task) => {
       const decision = decisions.get(JSON.stringify([task.projectId, task.id]));
       return { title: task.title, minutes: estimateTaskMinutes(task),
+        ...(Number.isInteger(task.priority) ? { priority: task.priority } : {}),
         reasons: decision?.title === task.title ? decision.reasons : [task.isAllDay === false ? '按 TickTick 中的原定时间执行'
           : 'TickTick 当前安排在今天；暂无匹配的自动挑选记录'] };
     });

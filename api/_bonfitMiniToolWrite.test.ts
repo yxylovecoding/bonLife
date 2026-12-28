@@ -235,6 +235,15 @@ describe('BonFit 二期小工具：专用写授权、预览与只读拒绝', () 
       expect(days.find(d => d.date === '2026-12-31')).toMatchObject({ effort: 'rest' });
       expect(days.find(d => d.date === '2026-12-30')).toMatchObject({ completed: false, projects: [{ name: '游泳' }] });
       expect(await readEntry('training:2026-12-26', 2026)).toBeNull();
+      // BonLife uses the existing calendar contract for a selected day as well.
+      const subject = `mt:201:${uinA}`;
+      const single = await (await import('./_bonfitTraining.js')).queryBonfit(subject,
+        { startDate: '2026-12-26', endDate: '2026-12-26' }, true, false, true);
+      expect(single.status).toBe(200);
+      expect(single.body.days).toContainEqual({ date: '2026-12-26', completed: false,
+        effort: 'normal', projects: [{ name: '跑步' }] });
+      expect(await readEntry('training:2026-12-26', 2026)).toBeNull();
+
       const filtered = await send(uinA, '201', 'query-bonfit', { ...range, project: '跑步' });
       expect(JSON.stringify(filtered.body)).not.toContain('2026-12-26');
     } finally { clock.mockRestore(); }
