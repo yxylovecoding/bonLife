@@ -1,4 +1,4 @@
-import { accountTotals } from './investmentAccounts';
+import { accountTotals } from './investmentAccounts.js';
 import type {
   InvestHoldings,
   InvestKey,
@@ -7,8 +7,8 @@ import type {
   InvestPositionItems,
   MonthlyRecord,
 } from '../models/types';
-import { knownFundQuoteCurrency } from './fundCurrency';
-import { isPrefixedFundSymbol } from './investmentInstrument';
+import { knownFundQuoteCurrency } from './fundCurrency.js';
+import { isPrefixedFundSymbol } from './investmentInstrument.js';
 
 export const INVEST_POSITION_KEYS: InvestKey[] = ['us', 'eu', 'asia', 'a', 'longBond', 'usBond', 'gold'];
 export const INVEST_POSITION_GROUP_KEYS: InvestPositionGroupKey[] = [...INVEST_POSITION_KEYS, 'account', 'aggregate'];
