@@ -54,10 +54,11 @@ async function accountCall(method: string, name?: string, app = '123', user = '4
 function link(user = '456', account = 'a'.repeat(32)) {
   fixture.data.set(`auth:wx-bind:v1:${user}`, { bindingId: 'binding-' + user, bonAccountId: account, status: 'active', authVersion: 1 });
 }
-it('账号模式标识不是凭据，初始化及发现也必须验证 PA 身份和已有账号关联', async () => {
+it('账号模式标识不是凭据，固定工具发现只需可信身份，实际调用必须有账号关联', async () => {
   vi.stubEnv('BONFIT_AGENT_IDENTITY_SECRET', secret); link();
   expect((await accountCall('initialize', undefined, '123', '456', false)).code).toBe(403);
-  expect((await accountCall('tools/list', undefined, '123', '789')).code).toBe(403);
+  expect((await accountCall('tools/list', undefined, '123', '789')).code).toBe(200);
+  expect((await accountCall('tools/call', 'reading_bind', '123', '789')).code).toBe(403);
   expect((await accountCall('initialize')).code).toBe(200);
   expect((await accountCall('tools/list')).body.result.tools).toHaveLength(6);
   expect(fixture.reads).toEqual([]);

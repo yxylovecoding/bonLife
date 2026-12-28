@@ -72,6 +72,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // This public marker selects existing-account authentication. It is not a
   // credential: every request still needs PA's verified, body-bound identity.
   const accountMode = req.headers.authorization === `Bearer ${READING_ACCOUNT_MODE}`;
+  const respond = (result: unknown) => res.status(200).json({ jsonrpc: '2.0', id: rpc.id, result });
+  if (accountMode) {
+    if (!subject) return res.status(403).json({ error: 'verified identity required' });
+    // The catalog is fixed and contains no account data. Discovery must not
+    // spend its shared deadline fetching account state three times. Every
+    // actual tool call below still validates the live binding and connection.
+    if (rpc.method === 'initialize') return respond({ protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'bonlife-reading', version: '1.0.0' } });
+    if (rpc.method.startsWith('notifications/')) return res.status(202).end();
+    if (rpc.method === 'tools/list') return respond({ tools });
+  }
   const token = /^Bearer (blm1_[a-f0-9]{48})$/.exec(String(req.headers.authorization ?? ''))?.[1];
   let grant: Grant | null;
   let linked: Awaited<ReturnType<typeof linkedAccount>> = null;
@@ -87,9 +97,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     grant = token ? await kv.get<Grant>(grantKey(token)) : null;
     if (!token || !grant || (grant.expires && grant.expires <= Date.now())) return res.status(401).json({ error: 'unauthorized' });
   }
-  const connection = await readNotionConnection(grant.account);
+  const connection = linked ? { version: linked.version, encrypted: true } : await readNotionConnection(grant.account);
   if (connection?.version !== grant.version || !connection?.encrypted) return res.status(401).json({ error: 'authorization revoked' });
-  const respond = (result: unknown) => res.status(200).json({ jsonrpc: '2.0', id: rpc.id, result });
   if (rpc.method === 'initialize') return respond({ protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'bonlife-reading', version: '1.0.0' } });
   if (rpc.method.startsWith('notifications/')) return res.status(202).end();
   if (rpc.method === 'tools/list') return respond({ tools });
