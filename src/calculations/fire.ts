@@ -7,15 +7,8 @@ import {
   getHousingFundAnnualRentWithdrawalLimit,
   HOUSING_FUND_EXIT_WAIT_YEARS,
 } from './fireHousingFund';
-import {
-  calculateAnnualComprehensiveTax,
-  HANGZHOU_DEFAULT_HOUSING_FUND_RATE,
-  HANGZHOU_EMPLOYEE_SOCIAL_INSURANCE_RATE,
-  HANGZHOU_HOUSING_FUND_MONTHLY_BASE_MAX,
-  HANGZHOU_HOUSING_FUND_MONTHLY_BASE_MIN,
-  HANGZHOU_SOCIAL_INSURANCE_MONTHLY_BASE_MAX,
-  HANGZHOU_SOCIAL_INSURANCE_MONTHLY_BASE_MIN,
-} from '../utils/tax';
+import { calculateAnnualComprehensiveTax, HANGZHOU_DEFAULT_HOUSING_FUND_RATE } from '../utils/tax';
+import { activeFireConfig, fireCityOf, FIRE_CONTRIBUTIONS, guangzhouAnnualRentLimit, GUANGZHOU_SEVERANCE_CAP } from './fireCity';
 
 const DEFAULT_INVEST_ANNUAL_GROWTH_RATE = 0.04;
 const MIN_INVEST_ANNUAL_GROWTH_RATE = -0.99;
@@ -153,7 +146,7 @@ function calcEssentialExpenses(
   return { annualExpense: futureValue / totalFactor, currentAnnualExpense, periods };
 }
 
-const HANGZHOU_ANNUAL_RENT_TAX_DEDUCTION = 1500 * 12;
+const ANNUAL_RENT_TAX_DEDUCTION = 1500 * 12;
 const HANGZHOU_ANNUAL_GRADUATE_RENT_SUBSIDY = 10000;
 const HANGZHOU_GRADUATE_RENT_SUBSIDY_YEARS = 3;
 const HANGZHOU_E_TALENT_ANNUAL_RENT_SUBSIDY = 2500 * 12;
@@ -225,11 +218,15 @@ function calcTalentSubsidies(
 }
 
 export function calcFire(
-  config: AppConfig,
+  savedConfig: AppConfig,
   stats: CurrentStats,
   investTotal: number,
   options?: FireCalculationOptions,
 ): FireResult {
+  const config = activeFireConfig(savedConfig);
+  const city = fireCityOf(config);
+  const guangzhou = city === 'guangzhou';
+  const ownsHome = guangzhou ? config.fireHasGuangzhouHome : config.fireHasHangzhouHome;
   const now = options?.now ?? new Date();
   const age = getAge(config.birthDate, now);
   const annualExpense = stats.totalExpenseAvg * 12;
@@ -268,7 +265,8 @@ export function calcFire(
   const careerStart = Math.min(employmentStartYears, targetYears);
   const workingYears = targetYears - careerStart;
   const severancePlan = fireSeverancePlan(now, config.fireGraduationDate, targetYears,
-    config.fireSeveranceEnabled !== false && workingYears > 0, SALARY_ANNUAL_GROWTH_RATE);
+    config.fireSeveranceEnabled !== false && workingYears > 0, SALARY_ANNUAL_GROWTH_RATE,
+    guangzhou ? GUANGZHOU_SEVERANCE_CAP : undefined);
   const firstWorkingYearEnd = Math.min(careerStart + 1, targetYears);
   const firstWorkingYearFactor = calcFutureSavingsFactor(investAnnualGrowthRate, Math.min(workingYears, 1));
   let workExpensesFutureValue = 0;
@@ -312,25 +310,23 @@ export function calcFire(
     && Number.isFinite(config.fireHousingFundRate)
     ? Math.min(Math.max(config.fireHousingFundRate, 0.05), 0.12)
     : HANGZHOU_DEFAULT_HOUSING_FUND_RATE;
-  const annualRentTaxDeduction = config.fireHasHangzhouHome !== true
+  const annualRentTaxDeduction = !ownsHome
     && config.fireRentTaxDeductionEnabled !== false
     && annualRentExpense > 0
-    ? HANGZHOU_ANNUAL_RENT_TAX_DEDUCTION
+    ? ANNUAL_RENT_TAX_DEDUCTION
     : 0;
   const contributionPolicy = {
-    socialInsuranceRate: HANGZHOU_EMPLOYEE_SOCIAL_INSURANCE_RATE,
-    socialInsuranceMonthlyBaseMin: HANGZHOU_SOCIAL_INSURANCE_MONTHLY_BASE_MIN,
-    socialInsuranceMonthlyBaseMax: HANGZHOU_SOCIAL_INSURANCE_MONTHLY_BASE_MAX,
+    ...FIRE_CONTRIBUTIONS[city],
     housingFundRate,
-    housingFundMonthlyBaseMin: HANGZHOU_HOUSING_FUND_MONTHLY_BASE_MIN,
-    housingFundMonthlyBaseMax: HANGZHOU_HOUSING_FUND_MONTHLY_BASE_MAX,
     annualSpecialAdditionalDeduction: annualRentTaxDeduction,
   };
   const housingFundEnabled = config.fireHousingFundRentWithdrawalEnabled !== false;
-  const rentalEligible = housingFundEnabled && config.fireHasHangzhouHome !== true && annualRentExpense > 0;
+  const hangzhouRentalEligible = housingFundEnabled && !ownsHome && annualRentExpense > 0;
+  const guangzhouRentLimit = housingFundEnabled ? guangzhouAnnualRentLimit(config, annualRentExpense) : 0;
+  const exitEligible = housingFundEnabled && (!guangzhou || config.fireGuangzhouExitEligible === true);
   const initialHousingFundBalance = Number.isFinite(config.fireHousingFundBalance)
     ? Math.max(config.fireHousingFundBalance ?? 0, 0) : 0;
-  const fullWithdrawalEnd = getFullHousingFundWithdrawalEndYears(config, now);
+  const fullWithdrawalEnd = guangzhou ? Infinity : getFullHousingFundWithdrawalEndYears(config, now);
   // 按月累计缴存与提取；在毕业、资格变化、涨薪和支出阶段边界处分段。
   const boundaries = new Set([careerStart, targetYears]);
   for (let month = 1; month / 12 < workingYears; month++) boundaries.add(careerStart + month / 12);
@@ -367,12 +363,12 @@ export function calcFire(
       const tax = annualTaxes[period.salaryYear];
       const annualContribution = tax.housingFundAmount * 2;
       housingFundBalance += annualContribution * period.duration;
-      const annualRentLimit = rentalEligible
+      const annualRentLimit = guangzhou ? guangzhouRentLimit : hangzhouRentalEligible
         ? getHousingFundAnnualRentWithdrawalLimit(annualContribution, period.startYear < fullWithdrawalEnd)
         : 0;
       pendingRentAllowance += annualRentLimit * period.duration;
-      // 新就业连续缴存满3个月后申请；补提此前合资格月份，绝不透支账户。
-      const canWithdraw = employmentStartYears <= 0 || period.endYear - careerStart >= 0.25 - 1e-9;
+      // 杭州新就业连续缴存满3个月后申请，广州按月提取；补提此前合资格月份，绝不透支账户。
+      const canWithdraw = guangzhou || employmentStartYears <= 0 || period.endYear - careerStart >= 0.25 - 1e-9;
       const withdrawal = canWithdraw ? Math.min(housingFundBalance, pendingRentAllowance) : 0;
       if (canWithdraw) pendingRentAllowance = 0;
       housingFundBalance -= withdrawal;
@@ -386,7 +382,7 @@ export function calcFire(
       if (tax.netAnnualIncome + sustainableWithdrawal < period.minimumResources - 1e-7) coversExpenses = false;
     }
     // 未提取余额不预估利息；离职后封存半年再取，不能提前按投资收益复利。
-    const exitWithdrawal = housingFundEnabled && workingYears > 0 ? housingFundBalance : 0;
+    const exitWithdrawal = exitEligible && workingYears > 0 ? housingFundBalance : 0;
     const exitValueAtFire = exitWithdrawal / (1 + Math.max(investAnnualGrowthRate, 0)) ** HOUSING_FUND_EXIT_WAIT_YEARS;
     return {
       severance: severancePlan.estimate(firstYearGross),

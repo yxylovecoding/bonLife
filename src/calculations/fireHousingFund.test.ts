@@ -14,7 +14,7 @@ import {
 
 const now = new Date(2025, 0, 1);
 const config = {
-  ...DEFAULT_CONFIG,
+  ...DEFAULT_CONFIG, fireCity: 'hangzhou' as const,
   fireTalentSubsidyEnabled: false,
   fireSeveranceEnabled: false,
   fireHousingFundRentWithdrawalEnabled: true,

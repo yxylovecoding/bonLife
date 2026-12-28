@@ -43,15 +43,14 @@ import {
 } from '../utils/sp500Comparison';
 import type { PortfolioBacktestSeriesId } from '../utils/portfolioBacktest';
 import type { MarketChartResponse } from '../utils/dramDecision';
-import {
-  HANGZHOU_EMPLOYEE_SOCIAL_INSURANCE_RATE,
-  TAX_RULE_PRESETS,
-} from '../utils/tax';
+import { TAX_RULE_PRESETS } from '../utils/tax';
+import type { FireCity, FireCityInputs } from '../models/types';
+import { activeFireConfig, fireCityOf, FIRE_CITIES, FIRE_CONTRIBUTIONS, selectFireCity, updateFireInputs } from '../calculations/fireCity';
 
 import { version as APP_VERSION } from '../../package.json';
 import { useSyncStatus } from '../utils/syncStatus';
 // 本版改动概括（≤6 字），随每次迭代更新
-const RELEASE_NOTE = '离职补偿';
+const RELEASE_NOTE = '广杭双城测算';
 const C = { blue: '#1a73e8', red: '#ea4335', green: '#0d9488', purple: '#7c3aed', sub: '#5f6368', orange: '#e8710a' };
 const DEFAULT_TAX_RULE_TEXT = TAX_RULE_PRESETS[0].text;
 const MIN_INVEST_ANNUAL_GROWTH_RATE = -0.99;
@@ -320,8 +319,12 @@ export default function HomePage() {
   const [fireMode, setFireMode] = useState<FireMode>('all');
   const averageAnnualizedRate = useMemo(() => getAverageAnnualizedRate(records), [records]);
   const fireUseAverageAnnualRate = config.fireUseAverageAnnualRate !== false;
+  const fireCity = fireCityOf(config);
+  const isGuangzhou = fireCity === 'guangzhou';
+  const cityName = FIRE_CITIES[fireCity];
+  const setFireInputs = (changes: Partial<FireCityInputs>) => setConfig(updateFireInputs(config, changes));
   const fireConfig = useMemo(() => ({
-    ...config,
+    ...activeFireConfig(config),
     fireGraduationDate: getFireGraduationDate(config),
     investAnnualGrowthRate: fireUseAverageAnnualRate && averageAnnualizedRate !== null
       ? Math.max(averageAnnualizedRate, MIN_INVEST_ANNUAL_GROWTH_RATE)
@@ -343,14 +346,14 @@ export default function HomePage() {
   }), [stats]);
   const [sceneLocalOpenCategories, setSceneLocalOpenCategories] = useState<Set<string>>(new Set());
   const [sceneSharedOpenCategories, setSceneSharedOpenCategories] = useState<Set<string>>(new Set());
-  const futureFireExpenses = config.futureFireExpenses ?? [];
-  const syncFutureFireExpenses = (items: FutureFireExpense[]) => setConfig({ futureFireExpenses: items });
+  const futureFireExpenses = fireConfig.futureFireExpenses ?? [];
+  const syncFutureFireExpenses = (items: FutureFireExpense[]) => setFireInputs({ futureFireExpenses: items });
   const majorFireWishes = config.majorFireWishes ?? [];
   const [majorWishAmountDrafts, setMajorWishAmountDrafts] = useState<Record<string, string>>({});
   const syncMajorFireWishes = (items: MajorFireWish[]) => setConfig({ majorFireWishes: items });
   const postFireExpenses = useMemo(
-    () => calcPostFireExpenses(stats, futureFireExpenses, config.fireExpenseTagKind),
-    [stats, futureFireExpenses, config.fireExpenseTagKind],
+    () => calcPostFireExpenses(stats, futureFireExpenses, fireConfig.fireExpenseTagKind),
+    [stats, futureFireExpenses, fireConfig.fireExpenseTagKind],
   );
   const activeFutureFireMonthly = postFireExpenses.configuredMonthlyFixedExpense;
   const bonCvSyncedAtLabel = config.bonCvFireSnapshot?.syncedAt
@@ -440,7 +443,7 @@ export default function HomePage() {
         : undefined,
     },
   ), [fireConfig, fireMode, fireSavingsAllocationRate, fireStats, preFireStages, totalInvest, fireLiving.requiredAnnualGrossIncome]);
-  const expectedAnnualWageIncome = config.fireExpectedAnnualWageIncome ?? HANGZHOU_E_TALENT_WAGE_THRESHOLD;
+  const expectedAnnualWageIncome = fireConfig.fireExpectedAnnualWageIncome ?? HANGZHOU_E_TALENT_WAGE_THRESHOLD;
   const expectsETalent = config.fireExpectedTalentClass !== 'none';
   const eTalentIncomeThresholdMet = expectedAnnualWageIncome >= HANGZHOU_E_TALENT_WAGE_THRESHOLD;
   const eTalentRecognitionYear = Math.min(Math.max(Math.round(config.fireETalentRecognitionYear ?? 3), 2), 5);
@@ -478,7 +481,7 @@ export default function HomePage() {
     if (raw === '') return;
     const parsed = Number(normalizeDecimalPunctuation(raw));
     const next = Number.isFinite(parsed) ? Math.min(Math.max(parsed / 100, 0.05), 0.12) : 0.12;
-    setConfig({ fireHousingFundRate: next });
+    setFireInputs({ fireHousingFundRate: next });
   };
   const updateFireExpectedWageWan = (raw: string) => {
     const normalized = sanitizeDecimalNumberInput(raw);
@@ -486,7 +489,7 @@ export default function HomePage() {
     setFireExpectedWageDraft(normalized);
     if (normalized === '') return;
     const amountWan = Number(normalized);
-    setConfig({ fireExpectedAnnualWageIncome: Number.isFinite(amountWan) ? Math.max(amountWan, 0) * 10000 : HANGZHOU_E_TALENT_WAGE_THRESHOLD });
+    setFireInputs({ fireExpectedAnnualWageIncome: Number.isFinite(amountWan) ? Math.max(amountWan, 0) * 10000 : HANGZHOU_E_TALENT_WAGE_THRESHOLD });
   };
   const toggleScene = (tagKind: TagKind) => {
     setSceneExpanded((prev) => {
@@ -1026,13 +1029,31 @@ export default function HomePage() {
       {/* FIRE */}
       <section style={{ backgroundColor: '#fff', borderRadius: 16, padding: '18px 20px', marginBottom: 12, boxShadow: '0 1px 3px rgba(0,0,0,0.08), 0 1px 2px rgba(0,0,0,0.06)', overflow: 'hidden' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
-          <button
-            onClick={() => setFireExpanded((v) => !v)}
-            style={{ display: 'flex', alignItems: 'center', gap: 7, border: 'none', background: 'transparent', padding: 0, cursor: 'pointer', color: '#202124', userSelect: 'none' }}
-          >
-            <span style={{ fontSize: 15, fontWeight: 700 }}>FIRE</span>
-            <span style={{ fontSize: 11, color: C.sub, transform: fireExpanded ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s', display: 'inline-block' }}>▼</span>
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flex: '1 0 auto' }}>
+            <button
+              onClick={() => setFireExpanded((v) => !v)}
+              style={{ display: 'flex', alignItems: 'center', gap: 7, border: 'none', background: 'transparent', padding: 0, cursor: 'pointer', color: '#202124', userSelect: 'none' }}
+            >
+              <span style={{ fontSize: 15, fontWeight: 700 }}>FIRE</span>
+              <span style={{ fontSize: 11, color: C.sub, transform: fireExpanded ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s', display: 'inline-block' }}>▼</span>
+            </button>
+            <div role="group" aria-label="FIRE 城市方案" style={{ display: 'flex', background: '#f1f3f4', borderRadius: 999, padding: 2, gap: 2 }}>
+              {(Object.keys(FIRE_CITIES) as FireCity[]).map(city => (
+                <button key={city} type="button" aria-pressed={city === fireCity}
+                  onClick={() => {
+                    if (city === fireCity) return;
+                    setFireExpectedWageDraft(null);
+                    setFireHousingFundRateDraft(null);
+                    setConfig(selectFireCity(config, city));
+                  }}
+                  style={{ border: 0, borderRadius: 999, padding: '5px 10px', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                    background: city === fireCity ? '#fff' : 'transparent', color: city === fireCity ? C.blue : C.sub,
+                    boxShadow: city === fireCity ? '0 1px 2px #0001' : 'none' }}>
+                  {FIRE_CITIES[city]}
+                </button>
+              ))}
+            </div>
+          </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexWrap: 'nowrap', minWidth: 0, maxWidth: '100%', overflowX: 'auto', scrollbarWidth: 'none' }}>
             <div style={{ display: 'flex', flex: '0 0 auto', backgroundColor: '#f1f3f4', borderRadius: 999, padding: 2, gap: 2 }} onClick={(e) => e.stopPropagation()}>
               {(Object.keys(FIRE_MODE_LABELS) as FireMode[]).map((mode) => {
@@ -1045,8 +1066,8 @@ export default function HomePage() {
               })}
             </div>
             <FireScenarioToggle
-              scenario={config.fireExpenseTagKind}
-              onChange={(scenario) => setConfig({ fireExpenseTagKind: scenario })}
+              scenario={fireConfig.fireExpenseTagKind}
+              onChange={(scenario) => setFireInputs({ fireExpenseTagKind: scenario })}
             />
             <select
               value={fireTargetYearSelectValue}
@@ -1144,7 +1165,7 @@ export default function HomePage() {
               <StatRow label="未来固定支出" value={<span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 500, color: C.orange }}>{fmt万(postFireExpenses.monthlyFixedExpense * 12)}</span>} />
               {fireBaseScenario === 'independent' && <StatRow indent label="房租" value={<span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 500 }}>{postFireExpenses.monthlyRentExpense > 0 ? `${fmt万(postFireExpenses.monthlyRentExpense * 12)}/年` : '未设置'}</span>} />}
             </FireDetailGroup>
-            <FireDetailGroup title="杭州未来情景">
+            <FireDetailGroup title={cityName + '未来情景'}>
               <StatRow label="BonCV 联动" value={(
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                   <select
@@ -1161,47 +1182,75 @@ export default function HomePage() {
                   </span>
                 </span>
               )} />
-              <StatRow label="测算状态" value={<span style={{ fontWeight: 500, color: C.blue }}>{fire.employmentStartYears > 0 ? `在读 · ${fireConfig.fireGraduationDate} 后就业` : '就业期 · 杭州工资'}</span>} />
-              <StatRow label="人才身份" value={(
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <select
-                    value={config.fireTalentDegree ?? 'master'}
-                    onChange={(e) => setConfig({ fireTalentDegree: e.target.value as NonNullable<typeof config.fireTalentDegree> })}
-                    disabled={(config.fireProfileSource ?? 'boncv') === 'boncv' && Boolean(config.bonCvFireSnapshot)}
-                    style={{ border: '1px solid #e0e0e0', borderRadius: 7, backgroundColor: '#fff', color: '#202124', fontSize: 12, fontWeight: 600, padding: '3px 5px', outline: 'none' }}
-                  >
-                    {(Object.keys(FIRE_DEGREE_LABELS) as (keyof typeof FIRE_DEGREE_LABELS)[]).map((degree) => <option key={degree} value={degree}>{FIRE_DEGREE_LABELS[degree]}</option>)}
+              <StatRow label="测算状态" value={<span style={{ fontWeight: 500, color: C.blue }}>{fire.employmentStartYears > 0 ? `在读 · ${fireConfig.fireGraduationDate} 后就业` : `就业期 · ${cityName}工资`}</span>} />
+              {isGuangzhou ? <>
+                <StatRow label="广州住房" value={(
+                  <select aria-label="广州住房" value={config.fireHasGuangzhouHome ? 'home' : 'no-home'}
+                    onChange={e => setConfig({ fireHasGuangzhouHome: e.target.value === 'home' })}
+                    style={{ border: '1px solid #e0e0e0', borderRadius: 7, background: '#fff', fontSize: 12, padding: '3px 5px' }}>
+                    <option value="no-home">广州无房</option>
+                    <option value="home">广州有房</option>
                   </select>
-                  <select
-                    value={config.fireHasHangzhouHome === true ? 'home' : 'no-home'}
-                    onChange={(e) => setConfig({ fireHasHangzhouHome: e.target.value === 'home' })}
-                    style={{ border: '1px solid #e0e0e0', borderRadius: 7, backgroundColor: '#fff', color: '#202124', fontSize: 12, fontWeight: 600, padding: '3px 5px', outline: 'none' }}
-                  >
-                    <option value="no-home">杭州无房</option>
-                    <option value="home">杭州有房</option>
-                  </select>
-                </span>
-              )} />
-              <StatRow label="杭州户籍" value={(
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <select
-                    aria-label="杭州户籍"
-                    value={config.fireHasHangzhouHukou === true ? 'local' : 'non-local'}
-                    onChange={(e) => setConfig({ fireHasHangzhouHukou: e.target.value === 'local' })}
-                    style={{ border: '1px solid #e0e0e0', borderRadius: 7, backgroundColor: '#fff', color: '#202124', fontSize: 12, fontWeight: 600, padding: '3px 5px', outline: 'none' }}
-                  >
-                    <option value="non-local">非杭州户籍</option>
-                    <option value="local">杭州户籍</option>
-                  </select>
-                  {config.fireHasHangzhouHukou === true && <input
-                    type="date"
-                    aria-label="杭州落户日期"
-                    value={config.fireHangzhouHukouDate ?? ''}
-                    onChange={(e) => setConfig({ fireHangzhouHukouDate: e.target.value })}
-                    style={{ border: '1px solid #e0e0e0', borderRadius: 7, backgroundColor: '#fff', color: '#202124', fontSize: 12, padding: '3px 5px', outline: 'none' }}
-                  />}
-                </span>
-              )} />
+                )} />
+                <StatRow label="人才补贴" value="0 元" />
+                {fireConfig.fireHousingFundRentWithdrawalEnabled !== false && <>
+                  <StatRow label="租房提取" value={(
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                      <input type="checkbox" checked={!!config.fireGuangzhouLeaseRegistered}
+                        onChange={e => setConfig({ fireGuangzhouLeaseRegistered: e.target.checked })} />
+                      租赁合同已备案
+                    </label>
+                  )} />
+                  <StatRow label="离穗销户提取" value={(
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                      <input type="checkbox" checked={!!config.fireGuangzhouExitEligible}
+                        onChange={e => setConfig({ fireGuangzhouExitEligible: e.target.checked })} />
+                      非广州户籍且离穗停缴
+                    </label>
+                  )} />
+                </>}
+              </> : <>
+                <StatRow label="人才身份" value={(
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <select
+                      value={config.fireTalentDegree ?? 'master'}
+                      onChange={(e) => setConfig({ fireTalentDegree: e.target.value as NonNullable<typeof config.fireTalentDegree> })}
+                      disabled={(config.fireProfileSource ?? 'boncv') === 'boncv' && Boolean(config.bonCvFireSnapshot)}
+                      style={{ border: '1px solid #e0e0e0', borderRadius: 7, backgroundColor: '#fff', color: '#202124', fontSize: 12, fontWeight: 600, padding: '3px 5px', outline: 'none' }}
+                    >
+                      {(Object.keys(FIRE_DEGREE_LABELS) as (keyof typeof FIRE_DEGREE_LABELS)[]).map((degree) => <option key={degree} value={degree}>{FIRE_DEGREE_LABELS[degree]}</option>)}
+                    </select>
+                    <select
+                      value={config.fireHasHangzhouHome === true ? 'home' : 'no-home'}
+                      onChange={(e) => setConfig({ fireHasHangzhouHome: e.target.value === 'home' })}
+                      style={{ border: '1px solid #e0e0e0', borderRadius: 7, backgroundColor: '#fff', color: '#202124', fontSize: 12, fontWeight: 600, padding: '3px 5px', outline: 'none' }}
+                    >
+                      <option value="no-home">杭州无房</option>
+                      <option value="home">杭州有房</option>
+                    </select>
+                  </span>
+                )} />
+                <StatRow label="杭州户籍" value={(
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <select
+                      aria-label="杭州户籍"
+                      value={config.fireHasHangzhouHukou === true ? 'local' : 'non-local'}
+                      onChange={(e) => setConfig({ fireHasHangzhouHukou: e.target.value === 'local' })}
+                      style={{ border: '1px solid #e0e0e0', borderRadius: 7, backgroundColor: '#fff', color: '#202124', fontSize: 12, fontWeight: 600, padding: '3px 5px', outline: 'none' }}
+                    >
+                      <option value="non-local">非杭州户籍</option>
+                      <option value="local">杭州户籍</option>
+                    </select>
+                    {config.fireHasHangzhouHukou === true && <input
+                      type="date"
+                      aria-label="杭州落户日期"
+                      value={config.fireHangzhouHukouDate ?? ''}
+                      onChange={(e) => setConfig({ fireHangzhouHukouDate: e.target.value })}
+                      style={{ border: '1px solid #e0e0e0', borderRadius: 7, backgroundColor: '#fff', color: '#202124', fontSize: 12, padding: '3px 5px', outline: 'none' }}
+                    />}
+                  </span>
+                )} />
+              </>}
               <StatRow label="预期工资性收入" value={(
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                   <input
@@ -1212,46 +1261,48 @@ export default function HomePage() {
                     onFocus={(e) => e.target.select()}
                     onBlur={() => setFireExpectedWageDraft(null)}
                     aria-label="预期年工资性收入"
-                    style={{ width: 64, border: 'none', borderBottom: '1px solid #dadce0', outline: 'none', backgroundColor: 'transparent', fontSize: 12, fontWeight: 700, color: eTalentIncomeThresholdMet ? C.green : C.orange, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}
+                    style={{ width: 64, border: 'none', borderBottom: '1px solid #dadce0', outline: 'none', backgroundColor: 'transparent', fontSize: 12, fontWeight: 700, color: isGuangzhou ? C.blue : eTalentIncomeThresholdMet ? C.green : C.orange, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}
                   />
                   <span style={{ fontSize: 11, color: C.sub }}>w/年</span>
                   {fire.hasSalarySolution && <span style={{ fontSize: 11, color: expectedWageMargin >= 0 ? C.green : C.orange }}>· {expectedWageMargin >= 0 ? '高于' : '低于'}最低 {fmtW(Math.abs(expectedWageMargin))}</span>}
                 </span>
               )} />
-              <StatRow label="E 类人才预期" value={(
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', color: expectsETalent && eTalentIncomeThresholdMet ? C.green : C.sub }}>
-                    <input type="checkbox" checked={expectsETalent} onChange={(e) => setConfig({ fireExpectedTalentClass: e.target.checked ? 'e' : 'none' })} />
-                    <span style={{ fontWeight: 600 }}>{eTalentIncomeThresholdMet ? '收入达门槛' : '收入未达 50w'}</span>
+              {!isGuangzhou && <>
+                <StatRow label="E 类人才预期" value={(
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', color: expectsETalent && eTalentIncomeThresholdMet ? C.green : C.sub }}>
+                      <input type="checkbox" checked={expectsETalent} onChange={(e) => setConfig({ fireExpectedTalentClass: e.target.checked ? 'e' : 'none' })} />
+                      <span style={{ fontWeight: 600 }}>{eTalentIncomeThresholdMet ? '收入达门槛' : '收入未达 50w'}</span>
+                    </label>
+                    {expectsETalent && (
+                      <select
+                        value={eTalentRecognitionYear}
+                        onChange={(e) => setConfig({ fireETalentRecognitionYear: Number(e.target.value) })}
+                        aria-label="E 类人才预计认定年度"
+                        style={{ border: '1px solid #e0e0e0', borderRadius: 7, backgroundColor: '#fff', color: '#202124', fontSize: 12, fontWeight: 600, padding: '3px 5px', outline: 'none' }}
+                      >
+                        {[2, 3, 4, 5].map((year) => <option key={year} value={year}>第{year}就业年认定</option>)}
+                      </select>
+                    )}
+                  </span>
+                )} />
+                <StatRow label="人才补贴方案" value={(
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', color: config.fireTalentSubsidyEnabled === false ? C.sub : C.green }}>
+                    <input type="checkbox" checked={config.fireTalentSubsidyEnabled !== false} onChange={(e) => setConfig({ fireTalentSubsidyEnabled: e.target.checked })} />
+                    <span style={{ fontWeight: 600 }}>目标期计入 {fmt万(fire.talentSubsidyNominalTotal)}</span>
                   </label>
-                  {expectsETalent && (
-                    <select
-                      value={eTalentRecognitionYear}
-                      onChange={(e) => setConfig({ fireETalentRecognitionYear: Number(e.target.value) })}
-                      aria-label="E 类人才预计认定年度"
-                      style={{ border: '1px solid #e0e0e0', borderRadius: 7, backgroundColor: '#fff', color: '#202124', fontSize: 12, fontWeight: 600, padding: '3px 5px', outline: 'none' }}
-                    >
-                      {[2, 3, 4, 5].map((year) => <option key={year} value={year}>第{year}就业年认定</option>)}
-                    </select>
-                  )}
-                </span>
-              )} />
-              <StatRow label="人才补贴方案" value={(
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', color: config.fireTalentSubsidyEnabled === false ? C.sub : C.green }}>
-                  <input type="checkbox" checked={config.fireTalentSubsidyEnabled !== false} onChange={(e) => setConfig({ fireTalentSubsidyEnabled: e.target.checked })} />
-                  <span style={{ fontWeight: 600 }}>目标期计入 {fmt万(fire.talentSubsidyNominalTotal)}</span>
-                </label>
-              )} />
+                )} />
+              </>}
               <StatRow label="租金个税扣除" value={(
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', color: fire.annualRentTaxDeduction > 0 ? C.green : C.sub }}>
-                  <input type="checkbox" checked={config.fireRentTaxDeductionEnabled !== false} onChange={(e) => setConfig({ fireRentTaxDeductionEnabled: e.target.checked })} />
+                  <input type="checkbox" checked={fireConfig.fireRentTaxDeductionEnabled !== false} onChange={(e) => setFireInputs({ fireRentTaxDeductionEnabled: e.target.checked })} />
                   <span style={{ fontWeight: 600 }}>{fire.annualRentTaxDeduction > 0 ? `${fmt万(fire.annualRentTaxDeduction)}/年` : '添加租房后生效'}</span>
                 </label>
               )} />
               <StatRow label="离职补偿 N+1" value={(
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', color: fire.severance.net > 0 ? C.green : C.sub }}>
-                  <input type="checkbox" aria-label="计入离职补偿 N+1" checked={config.fireSeveranceEnabled !== false} onChange={(e) => setConfig({ fireSeveranceEnabled: e.target.checked })} />
-                  <span style={{ fontWeight: 600 }}>{config.fireSeveranceEnabled === false ? '未计入' : `预计到手 ${fmt万(fire.severance.net)}`}</span>
+                  <input type="checkbox" aria-label="计入离职补偿 N+1" checked={fireConfig.fireSeveranceEnabled !== false} onChange={(e) => setFireInputs({ fireSeveranceEnabled: e.target.checked })} />
+                  <span style={{ fontWeight: 600 }}>{fireConfig.fireSeveranceEnabled === false ? '未计入' : `预计到手 ${fmt万(fire.severance.net)}`}</span>
                 </label>
               )} />
               {fire.severance.net > 0 && <>
@@ -1261,18 +1312,18 @@ export default function HomePage() {
               </>}
               <StatRow label="计入公积金提取" value={(
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', color: fire.requiredAnnualHousingFundRentWithdrawal > 0 ? C.green : C.sub }}>
-                  <input type="checkbox" checked={config.fireHousingFundRentWithdrawalEnabled !== false} onChange={(e) => setConfig({ fireHousingFundRentWithdrawalEnabled: e.target.checked })} />
-                  <span style={{ fontWeight: 600 }}>{config.fireHousingFundRentWithdrawalEnabled === false ? '未计入' : '已计入'}</span>
+                  <input type="checkbox" checked={fireConfig.fireHousingFundRentWithdrawalEnabled !== false} onChange={(e) => setFireInputs({ fireHousingFundRentWithdrawalEnabled: e.target.checked })} />
+                  <span style={{ fontWeight: 600 }}>{fireConfig.fireHousingFundRentWithdrawalEnabled === false ? '未计入' : '已计入'}</span>
                 </label>
               )} />
-              <div style={{ marginTop: 6, padding: '8px 10px', borderRadius: 8, backgroundColor: '#f8f9fa', color: C.sub, fontSize: 11, lineHeight: 1.55 }}>
+              {!isGuangzhou && config.fireTalentSubsidyEnabled !== false && <div style={{ marginTop: 6, padding: '8px 10px', borderRadius: 8, backgroundColor: '#f8f9fa', color: C.sub, fontSize: 11, lineHeight: 1.55 }}>
                 {config.fireGraduationDate && <>BonCV 毕业日期：{config.fireGraduationDate}，人才补贴从毕业后的首个就业年度开始计入。<br /></>}
                 {expectsETalent && eTalentIncomeThresholdMet
                   ? `按保守口径：硕士生活补贴 3w；为保留 E 类租赁补贴资格，不叠加应届生租房补贴，预计第 ${eTalentRecognitionYear} 就业年起按 2500 元/月、最长 5 年计入。`
                   : '硕士生活补贴 3w；无房应届生实际租房时，再按 1w/年×3 测算租房补贴。'}
                 <br />
                 E 类收入通道还要求上一年度工资性收入及所在企业资质同时达标；50w offer 不等于必然认定。
-              </div>
+              </div>}
             </FireDetailGroup>
             <FireDetailGroup title="资产目标">
               <StatRow label={fireMode === 'allocation' ? '退休目标资产' : '目标资产'} value={<span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 500 }}>{fmt万(fire.fireTarget)}</span>} />
@@ -1339,14 +1390,14 @@ export default function HomePage() {
               <StatRow label={fireMode === 'allocation' ? '首年活+分配' : '首年支出+储蓄'} value={<span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 500 }}>{fmt万(fire.requiredAnnualNetIncome)}</span>} />
               <StatRow label="首年工资到手" value={<span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 500, color: C.blue }}>{fmt万(fire.requiredAnnualSalaryNetIncome)}</span>} />
               {fire.talentSubsidyFutureValue > 0 && <StatRow label="人才补贴" value={<span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 500, color: C.green }}>合计 {fmt万(fire.talentSubsidyNominalTotal)} · 折到目标 {fmt万(fire.talentSubsidyFutureValue)}</span>} />}
-              {fire.graduateLifeSubsidyTotal > 0 && <StatRow indent label="硕士生活补贴" value={<span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 500, color: C.green }}>{fmt万(fire.graduateLifeSubsidyTotal)}</span>} />}
+              {fire.graduateLifeSubsidyTotal > 0 && <StatRow indent label="应届生活补贴" value={<span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 500, color: C.green }}>{fmt万(fire.graduateLifeSubsidyTotal)}</span>} />}
               {fire.graduateRentSubsidyTotal > 0 && <StatRow indent label="应届租房补贴" value={<span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 500, color: C.green }}>{fmt万(fire.graduateRentSubsidyTotal)}</span>} />}
               {fire.eTalentRentSubsidyTotal > 0 && <StatRow indent label="E 类租赁补贴" value={<span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 500, color: C.green }}>{fmt万(fire.eTalentRentSubsidyTotal)}</span>} />}
-              <StatRow label="杭州五险一金" value={<span style={{ fontWeight: 500, color: C.purple, fontVariantNumeric: 'tabular-nums' }}>{fmt万(fire.requiredAnnualSocialContribution)}</span>} />
+              <StatRow label={cityName + '五险一金'} value={<span style={{ fontWeight: 500, color: C.purple, fontVariantNumeric: 'tabular-nums' }}>{fmt万(fire.requiredAnnualSocialContribution)}</span>} />
               <StatRow indent label="社保" value={(
                 <span style={{ fontVariantNumeric: 'tabular-nums' }}>
                   <span style={{ fontWeight: 500, color: C.purple }}>{fmt万(fire.requiredAnnualSocialInsurance)}</span>
-                  <span style={{ marginLeft: 4, fontSize: 11, color: C.sub }}>· 个人 {(HANGZHOU_EMPLOYEE_SOCIAL_INSURANCE_RATE * 100).toFixed(1)}%</span>
+                  <span style={{ marginLeft: 4, fontSize: 11, color: C.sub }}>· 个人 {(FIRE_CONTRIBUTIONS[fireCity].socialInsuranceRate * 100).toFixed(1)}%</span>
                 </span>
               )} />
               <StatRow indent label="公积金" value={(
@@ -1375,7 +1426,7 @@ export default function HomePage() {
             </FireDetailGroup>
             <div style={{ paddingTop: 10, borderTop: '1px solid #f1f3f4' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                <span style={{ fontSize: 12, fontWeight: 700, color: '#202124' }}>未来固定支出</span>
+                <span style={{ fontSize: 12, fontWeight: 700, color: '#202124' }}>{cityName} · 未来固定支出</span>
                 <button onClick={addFutureFireExpense} style={{ fontSize: 11, padding: '3px 8px', borderRadius: 999, border: 'none', backgroundColor: '#e8f0fe', color: C.blue, cursor: 'pointer', fontWeight: 600 }}>
                   + 添加
                 </button>
@@ -1387,7 +1438,7 @@ export default function HomePage() {
                   </div>
                 )}
                 {futureFireExpenses.map((item) => (
-                  <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 6, backgroundColor: item.isActive ? '#f8f9fa' : '#fff', border: `1px solid ${item.isActive ? '#e0e0e0' : '#f1f3f4'}`, borderRadius: 10, padding: '7px 8px' }}>
+                  <div key={fireCity + item.id} style={{ display: 'flex', alignItems: 'center', gap: 6, backgroundColor: item.isActive ? '#f8f9fa' : '#fff', border: `1px solid ${item.isActive ? '#e0e0e0' : '#f1f3f4'}`, borderRadius: 10, padding: '7px 8px' }}>
                     <button onClick={() => updateFutureFireExpense(item.id, 'isActive', !item.isActive)} style={{ flexShrink: 0, width: 16, height: 16, borderRadius: '50%', border: `2px solid ${item.isActive ? C.green : '#dadce0'}`, backgroundColor: item.isActive ? C.green : '#fff', cursor: 'pointer' }} />
                     <input
                       value={item.name}

@@ -28,6 +28,7 @@ export interface AnnualComprehensiveTaxSegment {
 
 export interface AnnualSocialContributionPolicy {
   socialInsuranceRate: number;
+  socialInsuranceBands?: readonly { rate: number; min: number; max: number }[];
   socialInsuranceMonthlyBaseMin: number;
   socialInsuranceMonthlyBaseMax: number;
   housingFundRate: number;
@@ -51,12 +52,12 @@ export const TAX_RULE_PRESETS = [
 
 const MONEY_ROUNDING = 100;
 const ANNUAL_BASIC_DEDUCTION = 60000;
-// 社保沿用2025年度口径；公积金按2026年度基数（2026-07至2027-06）。
+// 杭州社保按2026年度基数；公积金按2026年度基数（2026-07至2027-06）。
 // 杭州发布：https://hznews.hangzhou.com.cn/jingji/content/2026-07/25/content_9263759.htm
 export const HANGZHOU_EMPLOYEE_SOCIAL_INSURANCE_RATE = 0.105;
 export const HANGZHOU_DEFAULT_HOUSING_FUND_RATE = 0.12;
-export const HANGZHOU_SOCIAL_INSURANCE_MONTHLY_BASE_MIN = 4986;
-export const HANGZHOU_SOCIAL_INSURANCE_MONTHLY_BASE_MAX = 25299;
+export const HANGZHOU_SOCIAL_INSURANCE_MONTHLY_BASE_MIN = 5122;
+export const HANGZHOU_SOCIAL_INSURANCE_MONTHLY_BASE_MAX = 25611;
 export const HANGZHOU_HOUSING_FUND_MONTHLY_BASE_MIN = 2660;
 export const HANGZHOU_HOUSING_FUND_MONTHLY_BASE_MAX = 42151;
 const ANNUAL_COMPREHENSIVE_TAX_BRACKETS = [
@@ -130,12 +131,14 @@ export function calculateAnnualComprehensiveTax(
   const safeGross = roundMoney(Math.max(Number.isFinite(grossAnnualIncome) ? grossAnnualIncome : 0, 0));
   const socialInsuranceRate = normalizeRate(contributionPolicy?.socialInsuranceRate);
   const housingFundRate = normalizeRate(contributionPolicy?.housingFundRate);
-  const socialInsuranceAmount = calculateAnnualContribution(
-    safeGross,
-    socialInsuranceRate,
-    contributionPolicy?.socialInsuranceMonthlyBaseMin ?? 0,
-    contributionPolicy?.socialInsuranceMonthlyBaseMax ?? Infinity,
-  );
+  const bands = contributionPolicy?.socialInsuranceBands;
+  const socialInsuranceAmount = bands?.length
+    ? roundMoney(bands.reduce((sum, band) => sum + calculateAnnualContribution(safeGross, band.rate, band.min, band.max), 0))
+    : calculateAnnualContribution(
+      safeGross, socialInsuranceRate,
+      contributionPolicy?.socialInsuranceMonthlyBaseMin ?? 0,
+      contributionPolicy?.socialInsuranceMonthlyBaseMax ?? Infinity,
+    );
   const housingFundAmount = calculateAnnualContribution(
     safeGross,
     housingFundRate,

@@ -3,7 +3,7 @@ import { parseFireDate } from './fireHousingFund';
 
 // 预测期沿用杭州 2025 全市非私营单位就业人员月均工资三倍，作为当地工资基准的估值。
 // https://hznews.hangzhou.com.cn/jingji/content/2026-07/25/content_9263759.htm
-const MONTHLY_CAP = 42151;
+const HANGZHOU_MONTHLY_CAP = 42151;
 const money = (amount: number) => Math.round(amount * 100) / 100;
 
 function addMonths(date: Date, months: number) {
@@ -23,6 +23,7 @@ function elapsedMonths(start: Date, end: Date) {
 
 export function fireSeverancePlan(
   now: Date, graduation: string | null | undefined, targetYears: number, enabled: boolean, annualRaise: number,
+  monthlyCap = HANGZHOU_MONTHLY_CAP,
 ) {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const start = parseFireDate(graduation) ?? today;
@@ -39,7 +40,7 @@ export function fireSeverancePlan(
   const lastShare = lastYear === 0 ? 1 : salaryMonths / 12 - lastYear;
   const lastFactor = (1 + annualRaise) ** lastYear / 12;
   const averageFactor = lastFactor * (lastShare + (1 - lastShare) / (1 + annualRaise));
-  const capSalary = MONTHLY_CAP / averageFactor;
+  const capSalary = monthlyCap / averageFactor;
   return {
     // 高薪的 N 最多 12 个月。跨过上限时补偿可能下降，反推年薪需分段。
     salaryBreakpoint: n > 12 ? Math.floor(capSalary * 100) / 100 : Infinity,
@@ -47,12 +48,12 @@ export function fireSeverancePlan(
       const salary = n > 0 ? money(firstYearGross) : 0;
       const capped = salary > capSalary;
       const months = capped ? Math.min(n, 12) : n;
-      const compensation = money(months * (capped ? MONTHLY_CAP : salary * averageFactor));
+      const compensation = money(months * (capped ? monthlyCap : salary * averageFactor));
       // 《劳动合同法实施条例》第二十条，代通知金按上一个月工资，不套用 N 的封顶。
       const notice = money(salary * lastFactor);
       const gross = money(compensation + notice);
       // 假定整笔按解除劳动关系一次性补偿计税，超额单独适用年度税率表（财税〔2018〕164号）。
-      const tax = calculateAnnualBracketTax(Math.max(0, money(gross - MONTHLY_CAP * 12))).taxAmount;
+      const tax = calculateAnnualBracketTax(Math.max(0, money(gross - monthlyCap * 12))).taxAmount;
       return { months, capped, compensation, notice, tax, net: money(gross - tax) };
     },
   };

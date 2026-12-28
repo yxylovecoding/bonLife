@@ -89,7 +89,7 @@ describe('FIRE 家与独居', () => {
   });
 
   it('切换后的退休支出进入目标资产和最低年薪，工作期输入保持一致', () => {
-    const config = { ...DEFAULT_CONFIG, fireTargetYears: 10, fireTalentSubsidyEnabled: false, futureFireExpenses: [rent] };
+    const config = { ...DEFAULT_CONFIG, fireCity: 'hangzhou' as const, fireTargetYears: 10, fireTalentSubsidyEnabled: false, futureFireExpenses: [rent] };
     const identicalSamples = { ...stats, stateDailyAvg: { ...stats.stateDailyAvg, home: 30 } };
     const homeExpense = calcPostFireExpenses(identicalSamples, [rent], 'home');
     const independentExpense = calcPostFireExpenses(identicalSamples, [rent], 'independent');

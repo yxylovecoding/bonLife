@@ -409,7 +409,25 @@ export interface BudgetSwing {
   note: string;
 }
 
-export interface AppConfig {
+export type FireCity = 'guangzhou' | 'hangzhou';
+
+export interface FireCityInputs {
+  fireExpectedAnnualWageIncome?: number; // 预期年工资性收入，用于人才政策情景，不代替“最低年薪”
+  fireHousingFundRate?: number; // FIRE 个人公积金比例（5%–12%）
+  fireExpenseTagKind?: FireExpenseScenario; // FIRE 后家/独居场景；独居沿用校样本并加房租，兼容旧场景
+  fireRentTaxDeductionEnabled?: boolean; // 无房租金个税专项附加扣除
+  fireSeveranceEnabled?: boolean; // FIRE 时一次性收到 N+1 的情景
+  fireHousingFundRentWithdrawalEnabled?: boolean; // 计入租赁提取及离职封存半年后的余额提取
+  futureFireExpenses: FutureFireExpense[];
+}
+
+// 历史顶层字段继续保存杭州方案，城市切换只修改选中项。
+export interface AppConfig extends FireCityInputs {
+  fireCity?: FireCity;
+  fireGuangzhou?: FireCityInputs;
+  fireHasGuangzhouHome?: boolean;
+  fireGuangzhouLeaseRegistered?: boolean;
+  fireGuangzhouExitEligible?: boolean; // 非本市户籍、离穗停缴，符合封存提取条件
   homeCity?: SceneCity | null; // 寄
   schoolCity?: SceneCity | null; // 上学城市
   schoolPeriods?: SchoolPeriod[];
@@ -423,8 +441,6 @@ export interface AppConfig {
   safeWithdrawRate: number;   // 0.04
   investAnnualGrowthRate?: number; // FIRE 扣除通胀后的实际年化收益率，默认 0.04
   fireUseAverageAnnualRate?: boolean; // FIRE 默认随记录平均年化收益率更新；手填时关闭
-  fireHousingFundRate?: number; // FIRE 杭州口径中的个人公积金比例（5%–12%）
-  fireExpenseTagKind?: FireExpenseScenario; // FIRE 后家/独居场景；独居沿用校样本并加房租，兼容旧场景
   fireSavingsAllocationRate?: number; // FIRE“分配”模式中，覆盖“活”后收入的存入比例
   fireTalentDegree?: 'none' | 'bachelor' | 'master' | 'doctor';
   fireProfileSource?: 'boncv' | 'manual';
@@ -434,13 +450,9 @@ export interface AppConfig {
   fireHasHangzhouHukou?: boolean; // 默认非杭州户籍
   fireHangzhouHukouDate?: string; // 最近落户日期，用于新市民3年资格
   fireHousingFundBalance?: number; // 当前未提取余额，不含已计入理财的资金
-  fireExpectedAnnualWageIncome?: number; // 预期年工资性收入，用于人才政策情景，不代替“最低年薪”
   fireExpectedTalentClass?: 'none' | 'e';
   fireETalentRecognitionYear?: number; // 预计第几个就业年度起完成 E 类认定
   fireTalentSubsidyEnabled?: boolean; // 是否将预期符合的杭州应届生补贴折算进 FIRE
-  fireRentTaxDeductionEnabled?: boolean; // 杭州无房租金个税专项附加扣除
-  fireSeveranceEnabled?: boolean; // FIRE 时一次性收到 N+1 的情景
-  fireHousingFundRentWithdrawalEnabled?: boolean; // 计入租赁提取及离职封存半年后的余额提取
   lifeExpectancy: number;     // 85
   investAllocTargets: InvestAllocTargets;
   creditBillDate: number;     // 26
@@ -452,7 +464,6 @@ export interface AppConfig {
   raiseSavings?: RaiseSavingsSettings;
   longBondRepayThreshold?: number; // 长债自动还债线，默认 10000 元
   recurringIncomeBaseline?: number; // 涨薪优先储蓄的周期收入基本线，默认 4060 元/月
-  futureFireExpenses: FutureFireExpense[];
   majorFireWishes?: MajorFireWish[];
   wishes?: WishItem[];
   wishMerges?: WishMergeRecord[];

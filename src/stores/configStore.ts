@@ -16,6 +16,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   safeWithdrawRate: 0.04,
   investAnnualGrowthRate: 0.04,
   fireUseAverageAnnualRate: true,
+  fireCity: 'guangzhou',
   fireHousingFundRate: 0.12,
   fireExpenseTagKind: 'independent',
   fireSavingsAllocationRate: 0.5,

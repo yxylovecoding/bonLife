@@ -5,7 +5,7 @@ import { calcFire } from './fire';
 import { fireSeverancePlan } from './fireSeverance';
 
 const now = new Date(2025, 0, 1);
-const config = { ...DEFAULT_CONFIG, fireTargetYears: 8, fireTalentSubsidyEnabled: false,
+const config = { ...DEFAULT_CONFIG, fireCity: 'hangzhou' as const, fireTargetYears: 8, fireTalentSubsidyEnabled: false,
   fireHousingFundRentWithdrawalEnabled: false, investAnnualGrowthRate: 0 };
 const stats = { ...calcHistoryStats([]), totalExpenseAvg: 2000, monthlyIncomeAvg: 2000 };
 

@@ -3,6 +3,7 @@
   "retireAge": 55,
   "safeWithdrawRate": 0.04,
   "investAnnualGrowthRate": 0.04,
+  "fireCity": "guangzhou",
   "fireHousingFundRate": 0.12,
   "fireExpenseTagKind": "independent",
   "fireSavingsAllocationRate": 0.5,
