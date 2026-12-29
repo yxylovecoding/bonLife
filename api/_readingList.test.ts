@@ -84,14 +84,14 @@ it('页面合并并发查询，分隔账号、授权、范围和连接，刷新�
   const [first] = await Promise.all([open(), open()]);
   expect(first.rows[0]).toMatchObject({ type: '🎬戏剧', category: '影' });
   await open();
-  expect(sizes).toEqual([30]);
+  expect(sizes).toEqual([100]);
   await listReading(a, 'month', 'refresh-v1', access);
   await listReading(a, 'month', undefined, access);
   await listReading(a, 'year', 'list-v1', access);
   await listReading(b, 'month', 'list-v1', other);
   await listReading(a, 'month', 'list-v1', { ...access, scope: 'new-grant' });
   await listReading(a, 'month', 'list-v1', { ...access, connection: { ...access.connection, version: 'new' } });
-  expect(sizes).toEqual([30, 30, 5, 30, 30, 30, 30]);
+  expect(sizes).toEqual([100, 100, 5, 100, 100, 100, 100]);
   await expect(listReading(a, 'month', 'list-v1', { ...access, connection: { ...access.connection, disconnected: true } })).rejects.toThrow();
   vi.useFakeTimers();
   try { vi.advanceTimersByTime(301000); await open(); expect(sizes).toHaveLength(8); }
@@ -113,16 +113,46 @@ it('失败不缓存，长评论缩页不截断，续页检查范围和日期边�
   }));
   await expect(listReading(a, 'year', 'list-v1', access)).rejects.toThrow();
   const first = await listReading(a, 'year', 'list-v1', access);
-  expect(first.rows).toHaveLength(15);
+  expect(first.rows).toHaveLength(12);
   expect(first.rows[0].comment).toBe(review);
   await listReading(a, 'year', first.nextCursor!, access);
-  expect(calls[3].start_cursor).toBe('second');
+  expect(calls.map(call => call.page_size)).toEqual([100, 100, 50, 25, 12, 100]);
+  expect(calls.at(-1).start_cursor).toBe('second');
   await expect(listReading(a, 'previousYear', first.nextCursor!, access)).rejects.toThrow();
   vi.useFakeTimers();
   try {
     vi.setSystemTime(new Date('2037-01-01T00:00:00Z'));
     await expect(listReading(a, 'year', first.nextCursor!, access)).rejects.toThrow();
   } finally { vi.useRealTimers(); }
+});
+
+it('合并连续分页，剩下的记录可续读，不缓存不完整的前缀', async () => {
+  connect(a, 'source-a');
+  const access = { connection: (await readNotionConnection(a))!, scope: 'large' };
+  const calls: number[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    const { page_size, start_cursor } = JSON.parse(String(init.body));
+    const offset = Number(start_cursor || 0);
+    calls.push(offset);
+    const results = Array.from({ length: Math.min(page_size, 231 - offset) },
+      (_, i) => ({ id: String(offset + i), properties: {} }));
+    return Response.json({ results, has_more: offset + results.length < 231, next_cursor: String(offset + results.length) });
+  }));
+  const first = await listReading(a, 'year', 'list-v1', access);
+  const last = await listReading(a, 'year', first.nextCursor!, access);
+  expect(last.nextCursor).toBeNull();
+  expect([...first.rows, ...last.rows].map(r => r.id)).toEqual(Array.from({ length: 231 }, (_, i) => String(i)));
+  await listReading(a, 'year', 'list-v1', access);
+  expect(calls).toEqual([0, 100, 200, 0, 100]);
+});
+
+it('翻页缺失游标或游标停滞时拒绝不完整的结果', async () => {
+  connect(a, 'source-a');
+  const access = { connection: (await readNotionConnection(a))!, scope: 'bad-page' };
+  for (const next_cursor of [null, 'same']) {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ results: [], has_more: true, next_cursor })));
+    await expect(listReading(a, 'year', 'list-v1', access)).rejects.toThrow('分页异常');
+  }
 });
 
 it('清单写入后立即废弃缓存，跨范围重新查询', async () => {

@@ -58,7 +58,9 @@ export async function listReading(account: string, range: ReadingRange, cursor?:
   }
   const read = async (): Promise<ListPage> => {
     const token = unsealNotion(account, connection.encrypted!);
-    let size = browse ? 30 : 5;
+    const started = Date.now();
+    let size = browse ? 100 : 5;
+    let first: ListPage | undefined;
     for (;;) {
       const result = await request(token, `/v1/data_sources/${connection.sourceId}/query`, {
         page_size: size, start_cursor: startCursor, sorts: [{ property: 'Completed', direction: 'descending' }],
@@ -70,13 +72,25 @@ export async function listReading(account: string, range: ReadingRange, cursor?:
       });
       // MCP carries both text and structured output. Retry a smaller page at
       // the same cursor rather than truncating reviews or skipping records.
-      if (browse && size > 1 && Buffer.byteLength(JSON.stringify(rows)) > 210000) {
+      if (result.has_more && (typeof result.next_cursor !== 'string' || !result.next_cursor || result.next_cursor === startCursor)) {
+        throw new Error('清单分页异常，请刷新');
+      }
+      const combined = first ? first.rows.concat(rows) : rows;
+      const bytes = browse ? Buffer.byteLength(JSON.stringify(combined)) : 0;
+      if (bytes > 210000) {
+        if (first) return first;
+        if (size === 1) throw new Error('单条记录过大');
         size = Math.max(1, Math.floor(size / 2));
         continue;
       }
-      return { rows, nextCursor: result.has_more ? Buffer.from(JSON.stringify({
+      const page: ListPage = { rows: combined, nextCursor: result.has_more ? Buffer.from(JSON.stringify({
         version: connection.version, range, start, browse, cursor: result.next_cursor,
       })).toString('base64url') : null };
+      // Combine at most two small Notion pages per native call. The client
+      // follows any remaining cursor, including after a size-limited retry.
+      if (!browse || first || !page.nextCursor || size < 100 || bytes > 100000 || Date.now() - started > 4000) return page;
+      first = page;
+      startCursor = result.next_cursor;
     }
   };
   if (!firstPage) return read();
@@ -90,7 +104,12 @@ export async function listReading(account: string, range: ReadingRange, cursor?:
   if (pages.size >= 32) pages.delete(pages.keys().next().value!);
   const entry = { account, expires: now + 300000, result: read() };
   pages.set(key, entry);
-  try { return await entry.result; }
+  try {
+    const page = await entry.result;
+    // Don't splice a cached prefix onto a later live query.
+    if (page.nextCursor && pages.get(key) === entry) pages.delete(key);
+    return page;
+  }
   catch (error) { if (pages.get(key) === entry) pages.delete(key); throw error; }
 }
 export async function getReading(account: string, id: string) {
