@@ -241,7 +241,22 @@ describe('BonClothes 日期、地点和条件', () => {
     expect(deviceDate(now, 'America/Los_Angeles')).toBe('2026-10-04');
     expect(deviceDate(now, 'Asia/Shanghai')).toBe('2026-10-05');
   });
-  it('明确活动推断场景，未知场景待选择', () => {
+  it('日常推荐默认有室外、休闲，室内工作和单独的健身课不排除普通衣物', () => {
+    const day = emptyContext('2026-10-05', 'Asia/Shanghai');
+    const calendar = (...titles: string[]) => ({ connected: true, fetchedAt: '', events: titles.map(title => ({
+      title, allDay: true, startDate: day.date, endDate: '2026-10-06',
+    })) });
+    const defaults = { purpose: '休闲', scene: '有室外', active: false };
+    expect(effectiveContext(day, null)).toMatchObject(defaults);
+    expect(effectiveContext({ ...day, purpose: '休闲' }, calendar('实习', '私教 #运动'))).toMatchObject(defaults);
+    expect(effectiveContext(day, calendar('徒步'))).toMatchObject({ scene: '长时间室外', active: true });
+    expect(effectiveContext(day, calendar('走很多路'))).toMatchObject({ scene: '有室外', active: true });
+    expect(effectiveContext({ ...day, active: true }, null).active).toBe(true);
+    expect(effectiveContext({ ...day, scene: '基本室内', purpose: '见朋友' }, calendar('实习')))
+      .toMatchObject({ scene: '基本室内', purpose: '见朋友' });
+    expect(day).toMatchObject({ scene: null, active: null, purpose: null });
+  });
+  it('区分日历活动，手选场景优先', () => {
     const events = (title: string) => [{ title, allDay: true, startDate: '2026-10-05', endDate: '2026-10-06' }];
     expect(inferActivities(events('爬山'))).toEqual({ scene: '长时间室外', active: true });
     expect(inferActivities(events('电影'))).toEqual({ scene: '基本室内', active: false });

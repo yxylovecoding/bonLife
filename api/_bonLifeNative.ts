@@ -111,7 +111,7 @@ async function clothesLocationContext(date:string, params:Record<string,any>) {
 }
 async function clothesContext(date:string, params:Record<string,any>, location:Awaited<ReturnType<typeof clothesLocationContext>>) {
   const {context:located,cities}=location,calendar=await readClothesCalendar(date,'Asia/Shanghai');
-  let context=effectiveContext({...located,purpose:params.purpose??located.purpose??'休闲',...(params.scene&&SCENES.includes(params.scene)?{scene:params.scene}:{}),...(typeof params.active==='boolean'?{active:params.active}:{})},calendar);
+  const context=effectiveContext({...located,purpose:params.purpose??located.purpose,...(params.scene&&SCENES.includes(params.scene)?{scene:params.scene}:{}),...(typeof params.active==='boolean'?{active:params.active}:{})},calendar);
   let weather=null,warning='';
   if(!context.location)warning='请先确定当天的城市';
   else try { if(date>today()){const r=await readTripForecast(context.location,date,date,context.timezone);weather=r.days[date]??null;if(r.stale||r.error)warning=r.error||'天气使用上次结果';}else{const r=await readWeather(context.location,date,context.timezone);weather=r.weather; if(r.stale)warning='天气使用上次结果';}} catch{warning='暂时读不到天气，仍可手动选择衣物';}

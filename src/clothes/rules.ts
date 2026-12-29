@@ -9,7 +9,7 @@ export function deviceDate(now = new Date(), timezone = Intl.DateTimeFormat().re
 export function emptyContext(date: string, timezone: string): ClothesDayContext {
   return { date, timezone, revision: '', location: null, purpose: null, scene: null, active: null, manualWeather: null };
 }
-export function inferActivities(events: ClothesCalendar['events']): { scene: Scene | null; active: boolean | null } {
+export function inferActivities(events: ClothesCalendar['events'], purpose?: ClothesDayContext['purpose']): { scene: Scene | null; active: boolean | null } {
   let scene: Scene | null = null;
   let active: boolean | null = null;
   for (const event of events) {
@@ -18,19 +18,25 @@ export function inferActivities(events: ClothesCalendar['events']): { scene: Sce
     const outdoor = /散步|公园|户外|室外|动物园|游园|海滩|outdoor|walking/i.test(title);
     const sport = /运动|健身|跑步|打球|篮球|足球|羽毛球|乒乓球|网球|排球|高尔夫|瑜伽|普拉提|游泳|舞蹈|跳舞|攀岩|滑雪|滑冰|骑行|马拉松|gym|workout|running|cycling|swimming|yoga/i.test(title);
     const walking = /徒步|登山|爬山|暴走|健走|走很多路|多走路|长距离步行|万步|hiking|trekking|long walk/i.test(title);
+    const running = /跑步|running/i.test(title);
     const indoor = /上课|课程|课$|讲座|会议|办公室|居家|电影|展览|博物馆|图书馆|室内|实习|健身房|gym|lecture|meeting/i.test(title);
     if (long) scene = '长时间室外';
-    else if ((outdoor || /跑步|running/i.test(title)) && scene !== '长时间室外') scene = '有室外';
+    else if ((outdoor || running) && scene !== '长时间室外') scene = '有室外';
     else if (indoor && !scene) scene = '基本室内';
-    if (walking || sport) active = true;
+    // A separate gym session need not restrict a casual commute to activewear.
+    if (walking || (sport && (purpose !== '休闲' || long || outdoor || running))) active = true;
     else if ((indoor || outdoor || long) && active === null) active = false;
   }
   return { scene, active };
 }
 export { calendarDestinations } from '../boncal/destinations.js';
 export function effectiveContext(context: ClothesDayContext, calendar: ClothesCalendar | null): ClothesDayContext {
-  const inferred = inferActivities(calendar?.events ?? []);
-  return { ...context, scene: context.scene ?? inferred.scene, active: context.purpose === '运动' ? true : context.active ?? inferred.active };
+  const purpose = context.purpose ?? '休闲';
+  const inferred = inferActivities(calendar?.events ?? [], purpose);
+  // Even indoor appointments normally involve an outdoor commute.
+  const scene = context.scene ?? (inferred.scene === '长时间室外' ? '长时间室外' : '有室外');
+  const active = purpose === '运动' || (context.active ?? inferred.active ?? false);
+  return { ...context, purpose, scene, active };
 }
 export { chooseLocation } from '../boncal/clothesContext.js';
 export function weatherFor(context: ClothesDayContext, weather: WeatherSnapshot | null): WeatherSnapshot | null {

@@ -85,6 +85,14 @@ it('持仓专读不载入上千条物品；原资产查询仍保留物品，空�
  expect(empty.rows).toEqual([]);expect(empty.portfolio.rows).toEqual([]);expect(empty.portfolio.hint).toContain('还没有');
  });});
 
+it('今日推荐默认休闲出门，手选室内或运动可覆盖',async()=>{await scoped(async(a)=>{
+ const date='2026-12-28';
+ mocks.calendar.mockResolvedValue({events:[{title:'上课'},{title:'健身房'}]});
+ const read=async(params={})=>(await a.nativeQuery('clothes','recommend',date,params)).context;
+ expect(await read()).toMatchObject({scene:'有室外',purpose:'休闲',active:false});
+ expect(await read({scene:'基本室内',purpose:'运动'})).toMatchObject({scene:'基本室内',purpose:'运动',active:true});
+});});
+
 it('衣柜、搭配和替换只用当天城市与未设地址衣物，切换城市立即生效且不改原库',async()=>{await scoped(async(a,k)=>{
  const {ITEMS_KEY}=await import('./_bonClothes.js');
  const gz={name:'广州',latitude:23.12,longitude:113.26,source:'calendar'},bj={name:'北京',latitude:39.9,longitude:116.4,source:'calendar'};
