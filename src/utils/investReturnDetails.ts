@@ -195,6 +195,8 @@ export function buildInvestItemReturns(
   }
   const result: InvestItemReturns = {};
   for (const item of totals.values()) {
+    // 旧账每月各有一条汇总。先算完整个期间的差额，再略去抵消为零的占位行。
+    if (item.value === 0 && /^legacy-(?:\d{4}-\d{2}|month)-/.test(item.id)) continue;
     (result[item.category] ??= []).push({ id: item.id, name: item.name, value: item.value });
   }
   return result;

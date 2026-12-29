@@ -37,6 +37,22 @@ function positionItem(id: string, profit: number): InvestPositionItem {
 }
 
 describe('品类收益明细', () => {
+  it('年度明细隐藏已抵消的旧账汇总，保留期初扣减、期末余额和零收益的真实持仓', () => {
+    const records = ['2025-12', '2026-01', '2026-02'].map((month, index) => ({
+      ...record(month, {}, 0),
+      investPositionItems: {
+        account: [{ ...positionItem(`legacy-${month}-account`, 0), historicalProfitCny: [100, 120, 85][index] }],
+        aggregate: [positionItem(`legacy-${month}-aggregate`, 0)],
+        us: [positionItem(`legacy-${month}-us-holding`, 0), positionItem('fund', 0)],
+      },
+    }));
+    const items = buildInvestItemReturns(records, '2026-02-28', '2026');
+    expect(items.account?.map(item => item.value)).toEqual([-100, 85]);
+    expect(items.aggregate).toBeUndefined();
+    expect(items.us?.map(item => item.id)).toEqual(['fund']);
+    expect(buildInvestReturnCalendar(records, '2026-02-28').byYear['2026'].total).toBe(-15);
+  });
+
   it('按累计收益差额计算月、年与投资以来各品类收益', () => {
     const calendar = buildInvestReturnCalendar([
       record('2024-12', { us: 1000, gold: 200 }, 1200),
