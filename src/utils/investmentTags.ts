@@ -1,6 +1,6 @@
 import type { InvestPositionItem, MonthlyRecord } from '../models/types';
 import { canonicalInvestmentSymbol, isPrefixedFundSymbol } from './investmentInstrument';
-import type { InvestItemReturns } from './investReturnDetails';
+import { isLegacySummaryName, type InvestItemReturns } from './investReturnDetails';
 
 export function instrumentTagKey(item: Pick<InvestPositionItem, 'symbol' | 'quoteSource' | 'id'>) {
   const symbol = canonicalInvestmentSymbol(item.symbol);
@@ -38,7 +38,10 @@ export function groupedReturns(records: readonly MonthlyRecord[], items: InvestI
     group.cents += member.cents;
     groups.set(label, group);
   };
-  for (const member of combined.values()) add(tags[member.key]?.trim() || '未打标签', member);
+  for (const member of combined.values()) {
+    if (member.cents === 0 && isLegacySummaryName(member.name)) continue;
+    add(tags[member.key]?.trim() || '未打标签', member);
+  }
   if (total !== null && Math.round(total * 100) !== allocated) {
     add('未打标签', { key: 'remainder', name: '未分项收益', cents: Math.round(total * 100) - allocated });
   }

@@ -23,6 +23,11 @@ export interface InvestItemReturn {
 
 export type InvestItemReturns = Partial<Record<InvestPositionGroupKey, InvestItemReturn[]>>;
 
+// 旧汇总在结转后可能换了编号，仍沿用迁移时的名称。
+export function isLegacySummaryName(name: string): boolean {
+  return /^原(?:未分类收益|理财总额|(?:美股|欧股|亚股|A股|长债|美债|黄金)(?:汇总|历史))$/.test(name.trim());
+}
+
 export interface InvestReturnCalendar {
   allTime: PeriodProfits;
   byMonth: Record<string, PeriodProfits>;
@@ -196,7 +201,7 @@ export function buildInvestItemReturns(
   const result: InvestItemReturns = {};
   for (const item of totals.values()) {
     // 旧账每月各有一条汇总。先算完整个期间的差额，再略去抵消为零的占位行。
-    if (item.value === 0 && /^legacy-(?:\d{4}-\d{2}|month)-/.test(item.id)) continue;
+    if (item.value === 0 && (/^legacy-(?:\d{4}-\d{2}|month)-/.test(item.id) || isLegacySummaryName(item.name))) continue;
     (result[item.category] ??= []).push({ id: item.id, name: item.name, value: item.value });
   }
   return result;

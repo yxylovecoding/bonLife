@@ -76,6 +76,14 @@ describe('标签年度汇总', () => {
     expect(groupedReturns(records, returns, { [key]: '防守' }, 245, '2026-12')[0].label).toBe('防守');
     expect(groupedReturns(records, returns, {}, 250, '2026-12')[0]).toMatchObject({ label: '未打标签', cents: 25000 });
   });
+  it('标签合并后隐藏相抵的旧汇总，保留普通零收益账户', () => {
+    const groups = groupedReturns([], {
+      asia: [{ id: 'old', name: '原亚股汇总', value: 12 }],
+      us: [{ id: 'old', name: '原亚股汇总', value: -12 }],
+      account: [{ id: 'cash', name: '活期', value: 0 }],
+    }, {}, 0, '2026-12');
+    expect(groups[0].members.map(member => member.name)).toEqual(['活期']);
+  });
   it('跨品类汇总并保留负收益及未打标签项', () => {
     const record = month('2026-01', item);
     record.investPositionItems!.us = [{ ...item, id: 'two', symbol: 'ABC' }];

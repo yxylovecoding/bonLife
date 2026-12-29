@@ -43,12 +43,14 @@ describe('品类收益明细', () => {
       investPositionItems: {
         account: [{ ...positionItem(`legacy-${month}-account`, 0), historicalProfitCny: [100, 120, 85][index] }],
         aggregate: [positionItem(`legacy-${month}-aggregate`, 0)],
+        asia: [{ ...positionItem('carried', 0), name: '原亚股汇总' }],
         us: [positionItem(`legacy-${month}-us-holding`, 0), positionItem('fund', 0)],
       },
     }));
     const items = buildInvestItemReturns(records, '2026-02-28', '2026');
     expect(items.account?.map(item => item.value)).toEqual([-100, 85]);
     expect(items.aggregate).toBeUndefined();
+    expect(items.asia).toBeUndefined();
     expect(items.us?.map(item => item.id)).toEqual(['fund']);
     expect(buildInvestReturnCalendar(records, '2026-02-28').byYear['2026'].total).toBe(-15);
   });
