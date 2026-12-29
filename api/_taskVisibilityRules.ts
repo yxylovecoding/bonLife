@@ -1,4 +1,5 @@
 import { readBonCalInputs } from './_bonCal/repository.js';
+import { eyeDropVisibilityHolds, isEyeDrops } from './_ticktickEyeDrops.js';
 import { kv } from './_accountKv.js';
 import { readCalendarLocations } from './_calendarWeather.js';
 import { normalizedCityName } from '../src/utils/calendarPresentation.js';
@@ -56,6 +57,15 @@ export function visibilityReleaseBlocker(id: SchedulingRuleId, task: TickTickTas
     : id === 'visibility-sleep' ? visibilityRules.filter(rule => rule !== id) : [];
   return checks.find(rule => enabled.includes(rule) && visibilityDecision(rule, task, input) === true);
 }
+// Resolve preview conflicts from the whole series, before any rule can release hidden.
+export function timedEyeDropHolds(tasks: TickTickTask[], today: string, input: Parameters<typeof visibilityDecision>[2],
+  enabled: readonly SchedulingRuleId[]) {
+  const eligible = tasks.filter(t => isEyeDrops(t)
+    && visibilityDecision('visibility-timed', t, input) === false
+    && !visibilityReleaseBlocker('visibility-timed', t, input, enabled));
+  return eyeDropVisibilityHolds(eligible, today, input.now, input.timeZone);
+}
+
 export async function visibilityInputs(projectId: string, today: string, calendarState?: unknown) {
   const [journal, locations] = await Promise.all([
     kv.get<SleepTagJournal>(sleepTagStateKey(projectId)), readLocationVisibility(today, calendarState).catch(() => null),
@@ -64,13 +74,14 @@ export async function visibilityInputs(projectId: string, today: string, calenda
 }
 export function visibilityDecision(id: SchedulingRuleId, task: TickTickTask, input: {
   now: Date; timeZone: string; journal: SleepTagJournal; locations: LocationVisibility | null;
+  eyeDropHolds?: ReadonlySet<string>;
 }): boolean | null {
   if (!isPendingTickTickTask(task)) return null;
   if (id === 'visibility-location') return input.locations ? locationTaskHidden(task, input.locations) : null;
   if (id === 'visibility-reading') return readingHidden(task, input.now);
   if (id === 'visibility-hair') return hairWashHidden(task, input.now);
   if (id === 'visibility-night') return nightRoutineHidden(task, input.now, input.timeZone);
-  if (id === 'visibility-timed') return timedTaskHidden(task, input.now, input.timeZone);
+  if (id === 'visibility-timed') return input.eyeDropHolds?.has(task.id) ? true : timedTaskHidden(task, input.now, input.timeZone);
   if (id === 'visibility-sleep') {
     const window = sleepWindow(input.now);
     if (window.hidden) return inSleepFilterScope(task, window.day) || Boolean(input.journal[task.id]) ? true : null;

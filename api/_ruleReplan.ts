@@ -12,7 +12,7 @@ import { readSchedulingRules, executeRuleGraph, schedulingRuleFailureReason, RUL
 import { RuleTaskDraft, ruleTaskFailureReason } from './_ruleTaskDraft.js';
 import { precedes, withRulePolicy, withActiveRule } from './_rulePolicy.js';
 import { acquireTickTickLock, releaseTickTickLock } from './_ticktickLock.js';
-import { visibilityInputs, visibilityRules, visibilityDecision, visibilityReleaseBlocker } from './_taskVisibilityRules.js';
+import { timedEyeDropHolds, visibilityInputs, visibilityRules, visibilityDecision, visibilityReleaseBlocker } from './_taskVisibilityRules.js';
 import { sleepWindow, sleepTagStateKey } from './_ticktickSleepTags.js';
 import { hasHiddenTag } from './_ticktickNightRoutine.js';
 import { withHiddenTag } from './_ticktickHiddenTag.js';
@@ -186,7 +186,7 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
       const draft = new RuleTaskDraft(api, tasks, protectedDates);
       const heldLocationDates = new Set<string>();
       const heldDates = new Set<string>();
-      const visibility = await visibilityInputs(connection.projectId, today, calendarState);
+      const visibility = { ...await visibilityInputs(connection.projectId, today, calendarState), eyeDropHolds: new Set<string>() };
       if (locationError) visibility.locations = null;
       const locationUnavailable = () => !visibility.locations;
       const needsLocation = (task: TickTickTask) => hasTaskLocation(task, calendarState);
@@ -714,6 +714,16 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
       draft.preserveFields(heldDates, 'date');
       propagate();
       const refreshedVisibility = new Set(visibilityRules.filter(id => run.results.find(r => r.id === id)?.status === 'success'));
+      // Apply after date alignment so earlier occurrences can still advance.
+      // Location and sleep releases must also respect the single visible slot.
+      if (refreshedVisibility.has('visibility-timed') && !config.removed?.includes('latest-eye-drops')
+        && (options.scope === 'visibility' || allowed('latest-eye-drops'))) {
+        const context = { now, timeZone: connection.timeZone || 'Asia/Shanghai', ...visibility };
+        const eligible = draft.values().filter(t => isEyeDrops(t) && !protectedDates.has(t.id)
+          && !excluded.has(t.id) && !budgetHidden[t.id] && !heldDates.has(t.id)
+          && (!needsLocation(t) || (!locationUnavailable() && taskLocationAllowed(t, calendarState, today))));
+        visibility.eyeDropHolds = timedEyeDropHolds(eligible, today, context, enabledVisibility);
+      }
       draft.releaseVisibilityOwners(refreshedVisibility);
       for (const id of refreshedVisibility) {
         for (const taskId of Object.keys(visibilityOwners)) if (visibilityOwners[taskId] === id) {

@@ -1111,15 +1111,37 @@ describe('远端新增专项接入同一裁决', () => {
     expect(m.tasks.map(t => t.dueDate)).toEqual(['10', '13', '15'].map(hour => eyeDrop(hour, '2026-11-04').dueDate));
   });
 
-  it('眼药水和其他定时任务一样提前一小时显示，到点后才顺延前一条', async () => {
-    m.tasks = [eyeDrop('10'), eyeDrop('13'), eyeDrop('15')];
-    for (const hour of ['12', '13']) {
-      vi.setSystemTime(new Date(`${day}T${hour}:00:00+08:00`));
-      await runRuleReplan({ scope: 'hourly' });
-      expect(m.tasks.slice(0, 2)).toEqual([hour === '12' ? eyeDrop('10') : advancedEye('10'), eyeDrop('13')]);
-      expect(m.tasks[2].tags).toContain('hidden');
-    }
+  it.each(['full', 'hourly', 'visibility'] as const)('%s 眼药水有到点项时不同时显示预览，其他任务仍提前显示', async scope => {
+    vi.setSystemTime(new Date(day + 'T19:00:00+08:00'));
+    const other = { ...eyeDrop('20'), id: 'other', title: '其他定时任务' };
+    m.tasks = [eyeDrop('17'), eyeDrop('20'), other];
+    await runRuleReplan({ scope });
+    expect(m.tasks[0]).toEqual(eyeDrop('17'));
+    expect(m.tasks[1]).toEqual({ ...eyeDrop('20'), tags: [...eyeDrop('20').tags!, 'hidden'] });
+    expect(m.tasks[2].tags).not.toContain('hidden');
+    m.write.mockClear();
+    await runRuleReplan({ scope });
+    expect(m.write).not.toHaveBeenCalled();
+    vi.setSystemTime(new Date(day + 'T20:00:00+08:00'));
+    await runRuleReplan({ scope });
+    expect(m.tasks[1]).toEqual(eyeDrop('20'));
+    expect(m.tasks[0].tags).toContain('hidden');
+    if (scope === 'visibility') await runRuleReplan({ scope: 'hourly' });
+    expect(m.tasks[0]).toEqual(advancedEye('17'));
   });
+
+  it('上一条处理后下次排期恢复眼药水预览', async () => {
+    vi.setSystemTime(new Date(day + 'T19:25:00+08:00'));
+    m.tasks = [eyeDrop('17'), eyeDrop('20')];
+    await runRuleReplan({ scope: 'hourly' });
+    expect(m.tasks[1].tags).toContain('hidden');
+    m.history.push({ ...eyeDrop('17'), status: 2, completedTime: day + 'T19:26:00+0800' });
+    m.tasks.shift();
+    vi.setSystemTime(new Date(day + 'T19:30:00+08:00'));
+    await runRuleReplan({ scope: 'hourly' });
+    expect(m.tasks).toEqual([eyeDrop('20')]);
+  });
+
   it('模板内容与搬家日期合并后一次写入，完成项保留完成时的内容和日期', async () => {
     const make = (id: string, title: string, parentId?: string) => task(id, { title, parentId, tags: ['routine'], content: 'same', items: [{ id: `${id}-item`, title: '牙刷', status: 1 }] });
     const titles = ['🪥漱', '🧴护', '💄妆', '🛀浴', '📷相机', '🧥', '随身背包', '⚪️小袋子', '⚫️小袋子', '【⚪️】'];

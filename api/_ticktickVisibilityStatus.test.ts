@@ -44,3 +44,10 @@ it('诊断保留原始条件，并标明地点显示仍须等待具体时刻', a
     { rule: 'visibility-timed', hidden: true },
   ]);
 });
+
+it('眼药水的预览被上一条未完成提醒挡住时，检查结果与排期显隐一致', async () => {
+  const drop = (hour: string) => ({ ...task, title: '眼药水', id: hour, isAllDay: false,
+    repeatFlag: 'RRULE:FREQ=DAILY', dueDate: options.today + 'T' + hour + ':00:00+0800' });
+  const status = await inspectTickTickVisibility([drop('13'), drop('15')], options);
+  expect(status.map(s => s.decisions.find(d => d.rule === 'visibility-timed')?.hidden)).toEqual([false, true]);
+});

@@ -1,5 +1,5 @@
 import { kv } from './_accountKv.js';
-import { visibilityInputs, visibilityRules, visibilityDecision, visibilityReleaseBlocker } from './_taskVisibilityRules.js';
+import { timedEyeDropHolds, visibilityInputs, visibilityRules, visibilityDecision, visibilityReleaseBlocker } from './_taskVisibilityRules.js';
 import { readSchedulingRules, RULE_RUN_KEY } from './_schedulingRules.js';
 import { hasHiddenTag } from './_ticktickHiddenTag.js';
 import type { TickTickTask } from './_ticktickTrips.js';
@@ -19,13 +19,14 @@ export async function inspectTickTickVisibility(tasks: TickTickTask[], options: 
   ]);
   const now = options.now ?? new Date();
   const enabled = config.order.filter(id => visibilityRules.includes(id) && !config.removed?.includes(id));
+  const context = { ...input, now, timeZone: options.timeZone || 'Asia/Shanghai' };
+  const eyeDropHolds = enabled.includes('visibility-timed') && !config.removed?.includes('latest-eye-drops')
+    ? timedEyeDropHolds(tasks.filter(task => !budget?.[task.id]), options.today, context, enabled) : undefined;
+  const visibility = { ...context, eyeDropHolds };
   return tasks.map(task => {
     const decisions = enabled
-      .map(id => ({ rule: id, hidden: input.locations ? visibilityDecision(id, task, {
-        ...input, now, timeZone: options.timeZone || 'Asia/Shanghai',
-      }) : null })).filter(item => item.hidden !== null).map(item => ({ ...item,
-        ...(item.hidden === false ? { releaseBlockedBy: visibilityReleaseBlocker(item.rule, task,
-          { ...input, now, timeZone: options.timeZone || 'Asia/Shanghai' }, enabled) } : {}),
+      .map(id => ({ rule: id, hidden: input.locations ? visibilityDecision(id, task, visibility) : null })).filter(item => item.hidden !== null).map(item => ({ ...item,
+        ...(item.hidden === false ? { releaseBlockedBy: visibilityReleaseBlocker(item.rule, task, visibility, enabled) } : {}),
       }));
     return { hidden: hasHiddenTag(task), priority: task.priority,
       trainingShownDate: typeof trainingShownDate === 'string' ? trainingShownDate : null,

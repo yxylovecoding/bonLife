@@ -43,6 +43,20 @@ function nextOccurrence(task: TickTickTask, due: number, zone: string, now: numb
   throw new Error('眼药水下一次日期无法确认，保留原任务');
 }
 
+// The caller supplies only candidates allowed by the ordinary visibility rules.
+// A preview can fill an empty slot, but cannot displace a due reminder.
+export function eyeDropVisibilityHolds(tasks: TickTickTask[], today: string, now: Date, fallbackZone = 'Asia/Shanghai') {
+  const midnight = Date.parse(today + 'T00:00:00+08:00');
+  const candidates = tasks.filter(isEyeDrops).map(task => ({
+    id: task.id, time: instant(task.dueDate || task.startDate || '', task.timeZone || fallbackZone),
+  })).filter(t => t.time >= midnight && t.time < midnight + 86400000);
+  const due = candidates.filter(t => t.time <= now.getTime());
+  const [keep] = due.length
+    ? due.sort((a, b) => b.time - a.time || a.id.localeCompare(b.id))
+    : candidates.sort((a, b) => a.time - b.time || a.id.localeCompare(b.id));
+  return new Set(candidates.filter(t => t !== keep).map(t => t.id));
+}
+
 export function eyeDropAdvances(tasks: TickTickTask[], today: string, now: Date, fallbackZone = 'Asia/Shanghai') {
   const midnight = Date.parse(today + 'T00:00:00+08:00');
   const due = tasks.filter(task => isEyeDrops(task) && !hasHiddenTag(task) && (task.dueDate || task.startDate))
