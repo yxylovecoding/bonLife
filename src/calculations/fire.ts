@@ -60,6 +60,7 @@ export interface FireResult {
   requiredAnnualSocialContribution: number;
   requiredAnnualHousingFundRentWithdrawal: number;
   projectedHousingFundBalance: number;
+  housingFundExitEnabled: boolean;
   housingFundExitWithdrawal: number;
   housingFundExitValueAtFire: number;
   housingFundRentWithdrawalTotal: number;
@@ -323,7 +324,9 @@ export function calcFire(
   const housingFundEnabled = config.fireHousingFundRentWithdrawalEnabled !== false;
   const hangzhouRentalEligible = housingFundEnabled && !ownsHome && annualRentExpense > 0;
   const guangzhouRentLimit = housingFundEnabled ? guangzhouAnnualRentLimit(config, annualRentExpense) : 0;
-  const exitEligible = housingFundEnabled && (!guangzhou || config.fireGuangzhouExitEligible === true);
+  // 广州按非本市户籍离职离穗、异地未续缴且符合销户条件测算。等待期从公积金封存起算。
+  // https://gjj.gz.gov.cn/bsfw/qtfw/content/post_5804799.html
+  const housingFundExitEnabled = housingFundEnabled && (!guangzhou || config.fireGuangzhouExitEligible !== false);
   const initialHousingFundBalance = Number.isFinite(config.fireHousingFundBalance)
     ? Math.max(config.fireHousingFundBalance ?? 0, 0) : 0;
   const fullWithdrawalEnd = guangzhou ? Infinity : getFullHousingFundWithdrawalEndYears(config, now);
@@ -382,7 +385,7 @@ export function calcFire(
       if (tax.netAnnualIncome + sustainableWithdrawal < period.minimumResources - 1e-7) coversExpenses = false;
     }
     // 未提取余额不预估利息；离职后封存半年再取，不能提前按投资收益复利。
-    const exitWithdrawal = exitEligible && workingYears > 0 ? housingFundBalance : 0;
+    const exitWithdrawal = housingFundExitEnabled && workingYears > 0 ? housingFundBalance : 0;
     const exitValueAtFire = exitWithdrawal / (1 + Math.max(investAnnualGrowthRate, 0)) ** HOUSING_FUND_EXIT_WAIT_YEARS;
     return {
       severance: severancePlan.estimate(firstYearGross),
@@ -505,6 +508,7 @@ export function calcFire(
     requiredAnnualSocialContribution,
     requiredAnnualHousingFundRentWithdrawal,
     projectedHousingFundBalance: salaryProjection.housingFundBalance,
+    housingFundExitEnabled,
     housingFundExitWithdrawal: salaryProjection.exitWithdrawal,
     housingFundExitValueAtFire: salaryProjection.exitValueAtFire,
     housingFundRentWithdrawalTotal: salaryProjection.rentWithdrawalTotal,

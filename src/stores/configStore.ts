@@ -33,6 +33,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   fireRentTaxDeductionEnabled: true,
   fireSeveranceEnabled: true,
   fireHousingFundRentWithdrawalEnabled: true,
+  fireGuangzhouExitEligible: true,
   lifeExpectancy: 85,
   investAllocTargets: { us: 0.2333, eu: 0.0333, asia: 0.0333, a: 0.0333, longBond: 0.2333, usBond: 0.1, gold: 0.3333 },
   creditBillDate: 1,

@@ -50,7 +50,7 @@ import { activeFireConfig, fireCityOf, FIRE_CITIES, FIRE_CONTRIBUTIONS, selectFi
 import { version as APP_VERSION } from '../../package.json';
 import { useSyncStatus } from '../utils/syncStatus';
 // 本版改动概括（≤6 字），随每次迭代更新
-const RELEASE_NOTE = '眼药水去重';
+const RELEASE_NOTE = '公积金销户';
 const C = { blue: '#1a73e8', red: '#ea4335', green: '#0d9488', purple: '#7c3aed', sub: '#5f6368', orange: '#e8710a' };
 const DEFAULT_TAX_RULE_TEXT = TAX_RULE_PRESETS[0].text;
 const MIN_INVEST_ANNUAL_GROWTH_RATE = -0.99;
@@ -1119,7 +1119,8 @@ export default function HomePage() {
                 {!fire.canReachTarget && <span style={{ color: C.orange }}>{fire.preCareerFundingGap > 0 ? `在读预计缺口 ${fmt万(fire.preCareerFundingGap)}` : '就业前未达标'} · </span>}
                 {fire.canReachTarget ? `${fireTargetYearLabel}达标` : `${fireTargetYearLabel}目标`} · 年涨薪 {(fire.salaryAnnualGrowthRate * 100).toFixed(0)}% · 首年到手 {fire.hasSalarySolution ? fmt万(fire.requiredAnnualSalaryNetIncome) : '—'}
                 {fireMode === 'allocation' && fire.hasSalarySolution && <span style={{ color: C.purple }}> · 消费/心愿 {fmt万(fire.requiredAnnualFlexibleSpending)}</span>}
-                {fire.requiredAnnualHousingFundRentWithdrawal > 0 && <span style={{ color: C.green }}> · 公积金可提 {fmt万(fire.requiredAnnualHousingFundRentWithdrawal)}</span>}
+                {fire.requiredAnnualHousingFundRentWithdrawal > 0 && <span style={{ color: C.green }}> · 首年租房提取 {fmt万(fire.requiredAnnualHousingFundRentWithdrawal)}</span>}
+                {isGuangzhou && fire.housingFundExitWithdrawal > 0 && <span style={{ color: C.green }}> · 封存半年后预计可提 {fmt万(fire.housingFundExitWithdrawal)}</span>}
                 {fire.severance.net > 0 && <span style={{ color: C.green }}> · 预计离职 N+1 到手 {fmt万(fire.severance.net)}</span>}
                 {fire.majorWishTotal > 0 && <span style={{ color: C.purple }}> · 含愿望 {fmtW(fire.majorWishTotal)}</span>}
                 <span style={{ color: fire.hasSalarySolution ? (expectedWageMargin >= 0 ? C.green : C.orange) : C.sub }}> · 预期 {fmtW(expectedAnnualWageIncome)}</span>
@@ -1240,13 +1241,6 @@ export default function HomePage() {
                       租赁合同已备案
                     </label>
                   )} />
-                  <StatRow label="离穗销户提取" value={(
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
-                      <input type="checkbox" checked={!!config.fireGuangzhouExitEligible}
-                        onChange={e => setConfig({ fireGuangzhouExitEligible: e.target.checked })} />
-                      非广州户籍且离穗停缴
-                    </label>
-                  )} />
                 </>}
               </> : <>
                 <StatRow label="人才身份" value={(
@@ -1344,11 +1338,24 @@ export default function HomePage() {
                 {fire.severance.tax > 0 && <StatRow indent label="补偿预估个税" value={fmt万(fire.severance.tax)} />}
               </>}
               <StatRow label="计入公积金提取" value={(
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', color: fire.requiredAnnualHousingFundRentWithdrawal > 0 ? C.green : C.sub }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', color: fireConfig.fireHousingFundRentWithdrawalEnabled !== false ? C.green : C.sub }}>
                   <input type="checkbox" checked={fireConfig.fireHousingFundRentWithdrawalEnabled !== false} onChange={(e) => setFireInputs({ fireHousingFundRentWithdrawalEnabled: e.target.checked })} />
                   <span style={{ fontWeight: 600 }}>{fireConfig.fireHousingFundRentWithdrawalEnabled === false ? '未计入' : '已计入'}</span>
                 </label>
               )} />
+              {isGuangzhou && fireConfig.fireHousingFundRentWithdrawalEnabled !== false && <>
+                <StatRow indent label="离穗销户提取" value={(
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                    <input type="checkbox" aria-label="计入离穗销户提取" checked={fire.housingFundExitEnabled}
+                      onChange={e => setConfig({ fireGuangzhouExitEligible: e.target.checked })} />
+                    {fire.housingFundExitEnabled ? '计入全部余额' : '未计入'}
+                  </label>
+                )} />
+                <div style={{ marginTop: 6, padding: '8px 10px', borderRadius: 8, backgroundColor: '#f8f9fa', color: C.sub, fontSize: 11, lineHeight: 1.6 }}>
+                  按非广州户籍、离职离穗、未在异地续缴公积金测算。假设离职时封存公积金账户，满半年后可申请提取账户全部余额。已用于租房的公积金不重复计算。广州公积金贷款须结清，账户须符合
+                  <a href="https://gjj.gz.gov.cn/bsfw/qtfw/content/post_5804799.html" target="_blank" rel="noopener noreferrer" style={{ color: C.blue }}>销户条件</a>。
+                </div>
+              </>}
               {!isGuangzhou && config.fireTalentSubsidyEnabled !== false && <div style={{ marginTop: 6, padding: '8px 10px', borderRadius: 8, backgroundColor: '#f8f9fa', color: C.sub, fontSize: 11, lineHeight: 1.55 }}>
                 {config.fireGraduationDate && <>BonCV 毕业日期：{config.fireGraduationDate}，人才补贴从毕业后的首个就业年度开始计入。<br /></>}
                 {expectsETalent && eTalentIncomeThresholdMet
@@ -1383,7 +1390,12 @@ export default function HomePage() {
                   <span style={{ fontSize: 11, color: C.sub }}>元</span>
                 </span>
               )} />
-              {fire.housingFundExitWithdrawal > 0 && <StatRow label="离职可提余额" value={<span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 500, color: C.green }}>{fmt万(fire.housingFundExitWithdrawal)} · 封存半年后</span>} />}
+              {isGuangzhou && fire.housingFundExitEnabled && <>
+                <StatRow label="在职租房累计提取" value={fmt万(fire.housingFundRentWithdrawalTotal)} />
+                <StatRow label="封存半年后预计可提" value={<span style={{ color: C.green }}>{fmt万(fire.housingFundExitWithdrawal)}</span>} />
+                {fire.housingFundExitWithdrawal > 0 && <StatRow indent label="折算至离职时" value={fmt万(fire.housingFundExitValueAtFire)} />}
+              </>}
+              {!isGuangzhou && fire.housingFundExitWithdrawal > 0 && <StatRow label="离职可提余额" value={<span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 500, color: C.green }}>{fmt万(fire.housingFundExitWithdrawal)} · 封存半年后</span>} />}
               <StatRow label="实际年化收益" value={(
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                   <button

@@ -59,7 +59,8 @@ describe('广州海珠和杭州 FIRE 方案', () => {
     const regular = project(base);
     expect(regular.requiredAnnualHousingFundRentWithdrawal).toBeCloseTo(36000);
     expect(regular.annualRentTaxDeduction).toBe(18000);
-    expect(regular.housingFundExitWithdrawal).toBe(0);
+    expect(regular.housingFundExitWithdrawal).toBeGreaterThan(0);
+    expect(regular.housingFundExitWithdrawal).toBe(regular.projectedHousingFundBalance);
     const local = project({ ...base, fireHasGuangzhouHome: true });
     expect(local.annualRentTaxDeduction).toBe(0);
     expect(local.housingFundRentWithdrawalTotal).toBe(0);
@@ -70,6 +71,42 @@ describe('广州海珠和杭州 FIRE 方案', () => {
     expect(exit.housingFundExitWithdrawal).toBeGreaterThan(0);
     expect(exit.housingFundExitWithdrawal).toBe(exit.projectedHousingFundBalance);
     expect(exit.projectedLiquidAssets + exit.housingFundExitValueAtFire).toBeCloseTo(exit.fireTarget, 0);
+  });
+
+  it('旧广州方案默认计入双边缴存和期初余额，租房已提部分不再计入销户款', () => {
+    const config = { ...legacy, fireGuangzhouExitEligible: undefined, fireHousingFundBalance: 50000,
+      fireTargetYears: 1, investAnnualGrowthRate: 0.08 };
+    const result = project(config);
+    expect(result.housingFundExitEnabled).toBe(true);
+    expect(result.housingFundRentWithdrawalTotal).toBeCloseTo(36000);
+    expect(result.housingFundExitWithdrawal + result.housingFundRentWithdrawalTotal)
+      .toBeCloseTo(50000 + result.requiredAnnualHousingFund * 2);
+    expect(result.housingFundExitValueAtFire).toBeCloseTo(result.housingFundExitWithdrawal / Math.sqrt(1.08));
+    expect(result.projectedLiquidAssets + result.housingFundExitValueAtFire).toBeCloseTo(result.fireTarget, 0);
+    const disabled = project({ ...config, fireGuangzhouExitEligible: false });
+    expect(disabled.housingFundExitEnabled).toBe(false);
+    expect(disabled.housingFundExitWithdrawal).toBe(0);
+    expect(disabled.housingFundRentWithdrawalTotal).toBeCloseTo(36000);
+    expect(disabled.requiredAnnualGrossIncome).toBeGreaterThan(result.requiredAnnualGrossIncome);
+  });
+
+  it('广州无租房提取时全额销户，仍预留半年现金，关闭销户不影响杭州', () => {
+    const base = { ...legacy, fireHousingFundBalance: 5000000, fireHasGuangzhouHome: true, fireTargetYears: 1 };
+    const result = project(base);
+    expect(result.housingFundRentWithdrawalTotal).toBe(0);
+    expect(result.housingFundExitWithdrawal).toBeCloseTo(5000000 + result.requiredAnnualHousingFund * 2);
+    expect(result.projectedLiquidAssets).toBeGreaterThanOrEqual(stats.totalExpenseAvg * 6 - 0.01);
+    const hz = { ...base, fireCity: 'hangzhou' as const };
+    expect(project({ ...hz, fireGuangzhouExitEligible: false })).toEqual(project(hz));
+  });
+
+  it('广州开关按本地方案读取，租房已提完时销户金额为零', () => {
+    const current = { ...legacy, fireHousingFundRentWithdrawalEnabled: false,
+      fireGuangzhou: { fireHousingFundRentWithdrawalEnabled: true, futureFireExpenses: [rent] } };
+    const result = calcFire(current, stats, 2000000, { now, annualEssentialExpense: 24000 });
+    expect(result.housingFundExitEnabled).toBe(true);
+    expect(result.housingFundRentWithdrawalTotal).toBeGreaterThan(0);
+    expect(result.housingFundExitWithdrawal).toBe(0);
   });
 
   it('两地离职补偿使用各自基准，关闭广州公积金提取不留重复资金', () => {

@@ -18,6 +18,7 @@
   "fireRentTaxDeductionEnabled": true,
   "fireSeveranceEnabled": true,
   "fireHousingFundRentWithdrawalEnabled": true,
+  "fireGuangzhouExitEligible": true,
   "lifeExpectancy": 85,
   "investAllocTargets": {
     "us": 0.2333,

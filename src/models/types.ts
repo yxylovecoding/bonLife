@@ -427,7 +427,7 @@ export interface AppConfig extends FireCityInputs {
   fireGuangzhou?: FireCityInputs;
   fireHasGuangzhouHome?: boolean;
   fireGuangzhouLeaseRegistered?: boolean;
-  fireGuangzhouExitEligible?: boolean; // 非本市户籍、离穗停缴，符合封存提取条件
+  fireGuangzhouExitEligible?: boolean; // 默认按符合广州离职销户条件测算，false 时仅计租房提取
   homeCity?: SceneCity | null; // 寄
   schoolCity?: SceneCity | null; // 上学城市
   schoolPeriods?: SchoolPeriod[];
