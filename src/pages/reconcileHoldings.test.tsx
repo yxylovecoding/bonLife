@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import * as configs from '../stores/configStore';
 import * as snapshots from '../stores/snapshotStore';
 import type { InvestHoldings } from '../models/types';
 import ReconcilePage, { resolveReconcileTotalHoldings } from './ReconcilePage';
@@ -35,7 +36,7 @@ describe('resolveReconcileTotalHoldings', () => {
 });
 
 describe('对账持仓表', () => {
-  it('理财账户资金少于长债缺口时，需加栏优先显示这笔资金', () => {
+  it('长债处于首档时，需加栏显示全部理财资金', () => {
     const { DEFAULT_SNAPSHOT, useSnapshotStore } = snapshots;
     const snapshot = vi.spyOn(snapshots, 'useSnapshotStore').mockReturnValue({
       ...useSnapshotStore.getState(),
@@ -50,6 +51,30 @@ describe('对账持仓表', () => {
       expect(row).toContain('>+350.25<');
     } finally {
       snapshot.mockRestore();
+    }
+  });
+
+  it('按已保存的两万元目标展示当前档位、上限和长债需加金额', () => {
+    const { DEFAULT_SNAPSHOT, useSnapshotStore } = snapshots;
+    const state = configs.useConfigStore.getState();
+    const config = vi.spyOn(configs, 'useConfigStore').mockReturnValue({
+      ...state, config: { ...state.config, longBondRepayThreshold: 20000 },
+    });
+    const snapshot = vi.spyOn(snapshots, 'useSnapshotStore').mockReturnValue({
+      ...useSnapshotStore.getState(),
+      current: {
+        ...DEFAULT_SNAPSHOT, accounts: { ...DEFAULT_SNAPSHOT.accounts, investCnyBank: 3000.01 },
+        reconcileInvestHoldings: holdings({ longBond: 11000 }), reconcileInvestHoldingsVersion: 3,
+      },
+    });
+    try {
+      const html = renderToStaticMarkup(<ReconcilePage />);
+      expect(html).toContain('长债本档 50% · 本次补 ¥1,500.01');
+      expect(html).toContain('10,000 至不足 ¥15,000');
+      expect(html.split('aria-label="长债总金额"')[1].split('</tr>')[0]).toContain('>+1500.01<');
+    } finally {
+      snapshot.mockRestore();
+      config.mockRestore();
     }
   });
 

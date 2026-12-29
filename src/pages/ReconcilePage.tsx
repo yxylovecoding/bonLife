@@ -22,7 +22,7 @@ import { usePrefsStore } from '../stores/prefsStore';
 import { alignBudgetSwingDate, alignBudgetSwingsToWindow, budgetCalendarTags, budgetSwingDateBounds, budgetSwingsForWindow, calcBudget, normalizeBudgetSwings, rollBudgetMonths } from '../calculations/budget';
 import { calculateLivingTransfer, calculateRaiseSavings, calculateEssentialTransfers, resolveRaiseSavingsSettings, resolveRecurringIncomeBaseline, TRANSFER_KEYS, type TransferKey } from '../calculations/reconcileTransfers';
 import { calcHistoryStats } from '../calculations/history';
-import { calcAllocationRatios, calcRebalance, calcTopUpRebalance } from '../calculations/rebalance';
+import { calcAllocationRatios, calcRebalance, calcTopUpRebalance, longBondTopUpPlan } from '../calculations/rebalance';
 import { actualRecurringInvestments, calcRemainingRecurringInvestments, deductRecurringInvestments } from '../calculations/recurringInvestment';
 import { investMeta, tagMeta } from '../data/mockData';
 import type { AccountSnapshot, AppConfig, BudgetSwing, DailyTag, InvestAllocTargets, InvestHoldings, InvestKey, TagKind, UsStockHoldingItem } from '../models/types';
@@ -392,6 +392,9 @@ function RebalanceSettingsModal({
                 />
               </span>
             </label>
+            <div style={{ color: C.sub, fontSize: 11, lineHeight: 1.6, marginTop: 5 }}>
+              这条线同时是长债加仓目标。达到目标后停止补仓，超出部分可用于还款。
+            </div>
             {!thresholdValid && <div role="alert" style={{ fontSize: 11, color: C.red, marginTop: 4 }}>请输入不小于 0 的金额</div>}
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
@@ -1271,6 +1274,7 @@ export default function ReconcilePage() {
   }, [allowRebalanceSell, investKeys, rawRebalanceSuggested, rebalanceNewFunds, rebalanceSuggested]);
 
   const totalInvest = investKeys.reduce((s, k) => s + effectiveInvestHoldings[k], 0);
+  const bondPlan = longBondTopUpPlan(effectiveInvestHoldings.longBond, longBondRepayThreshold);
   const allocationRatios = calcAllocationRatios(effectiveInvestHoldings, investAllocTargets, longBondRepayThreshold);
   const rebalanceFunding = useMemo(() => {
     const isUsdKey = (k: InvestKey) => USD_INVEST_KEYS.includes(k);
@@ -2991,6 +2995,28 @@ export default function ReconcilePage() {
               ✓ 一键执行美元调拨
             </button>
           </div>
+        )}
+        {!allowRebalanceSell && rebalanceNewFunds > 0 && longBondRepayThreshold > 0 && (
+          <details style={{ color: C.sub, fontSize: 12, lineHeight: 1.7, marginBottom: 10, fontVariantNumeric: 'tabular-nums' }}>
+            <summary style={{ cursor: 'pointer' }}>
+              {effectiveInvestHoldings.longBond >= longBondRepayThreshold
+                ? '长债已达标'
+                : `长债本档 ${bondPlan.percent}% · 本次补 ¥${formatCurrency(rebalanceSuggested.longBond)}`}
+              {' · '}目标 ¥{longBondRepayThreshold.toLocaleString('zh-CN')}
+            </summary>
+            <div style={{ padding: '6px 0 0 14px' }}>
+              按加仓前长债净额 ¥{formatCurrency(effectiveInvestHoldings.longBond)} 定档，最多补到目标。剩余资金按其他品类的欠配额分配。
+              {bondPlan.tiers.map(({ percent, start, end }) => {
+                const active = percent === bondPlan.percent;
+                return (
+                  <div key={percent} style={{ display: 'flex', justifyContent: 'space-between', color: active ? C.green : C.sub, fontWeight: active ? 700 : 400 }}>
+                    <span>¥{start.toLocaleString('zh-CN')}{percent ? ` 至不足 ¥${end.toLocaleString('zh-CN')}` : ' 及以上'}</span>
+                    <span>{percent}%</span>
+                  </div>
+                );
+              })}
+            </div>
+          </details>
         )}
         {/* 色条 */}
         <div style={{ display: 'flex', height: 8, borderRadius: 4, overflow: 'hidden', marginBottom: 14 }}>

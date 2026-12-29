@@ -21,25 +21,46 @@ export function calcAllocationRatios(
   return ratios;
 }
 
+// 按加仓前的配置净额定档。档位随用户设置的长债目标等比例调整。
+export function longBondTopUpPlan(balance: number, target: number) {
+  const targetCents = Math.max(0, Math.round(target * 100));
+  const boundary = (quarter: number) => Math.ceil(targetCents * quarter / 4) / 100;
+  const tiers = [100, 70, 50, 30, 0].map((percent, index) => ({
+    percent, start: boundary(index), end: percent === 0 ? Infinity : boundary(index + 1),
+  })).filter(tier => tier.start < tier.end);
+  const percent = tiers.find(tier => balance < tier.end)?.percent ?? 0;
+  return { tiers, percent };
+}
+
 export function calcTopUpRebalance(
   holdings: InvestHoldings,
   targets: InvestAllocTargets,
   newFunds: number,
   longBondFloor: number,
 ): RebalanceResult {
-  const funds = Math.max(newFunds, 0);
-  const topUp = Math.min(funds, Math.max(longBondFloor - holdings.longBond, 0));
+  const fundsCents = Math.max(Math.round(newFunds * 100), 0);
+  const gapCents = Math.max(Math.round((longBondFloor - holdings.longBond) * 100), 0);
+  const { percent } = longBondTopUpPlan(holdings.longBond, longBondFloor);
+  const topUpCents = Math.min(gapCents, Math.round(fundsCents * percent / 100));
   const keys = Object.keys(holdings) as InvestKey[];
   const remainingWeight = keys.reduce((sum, key) => sum + (key === 'longBond' ? 0 : targets[key]), 0);
-  // 长债视为达标：剔除实际持仓和目标权重，其他品类按原相对权重计算欠配。
+  // 长债本次只分配一次，其余资金按其他品类原相对权重和欠配额分配。
   const allocationTargets = { ...targets };
   for (const key of keys) {
     allocationTargets[key] = key !== 'longBond' && remainingWeight > 0 ? targets[key] / remainingWeight : 0;
   }
   const result = calcRebalance(
-    { ...holdings, longBond: 0 }, allocationTargets, funds - topUp, false,
+    { ...holdings, longBond: 0 }, allocationTargets, (fundsCents - topUpCents) / 100, false,
   );
-  return { ...result, longBond: topUp };
+  // 按累计金额取整到分，避免各品类分别四舍五入后超出本次投入。
+  let cumulative = 0, assignedCents = 0;
+  for (const key of keys) {
+    cumulative += result[key];
+    const cents = Math.round(cumulative * 100);
+    result[key] = (cents - assignedCents) / 100;
+    assignedCents = cents;
+  }
+  return { ...result, longBond: topUpCents / 100 };
 }
 
 export function calcRebalance(

@@ -350,7 +350,7 @@ describe('涨薪存半开关与手动方式', () => {
   });
 });
 
-describe('长债只在理财加仓时优先补足', () => {
+describe('长债只在理财加仓时分档补足', () => {
   const input = {
     incomeBalance: 5000, raiseSavingsRemaining: 500, repaymentShortfall: 200,
     living: { need: 300, transfer: 300 },
@@ -366,8 +366,9 @@ describe('长债只在理财加仓时优先补足', () => {
       essentialTotal: 500, needsRedemption: 0, afterEssentials: 4000,
       invest: 2000, wishJar: 1600, consumption: 400,
     });
-    expect(calcTopUpRebalance(holdings, targets, allocation.invest, 10000))
-      .toEqual({ ...DEFAULT_SNAPSHOT.investHoldings, longBond: 2000 });
+    const { longBond, ...others } = calcTopUpRebalance(holdings, targets, allocation.invest, 10000);
+    expect(longBond).toBe(1000);
+    expect(Object.values(others).reduce((sum, value) => sum + value, 0)).toBeCloseTo(1000);
   });
 
   it('生活资金不足时仅提示实际缺口，没有理财资金就不补长债', () => {
