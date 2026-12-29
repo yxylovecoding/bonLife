@@ -40,7 +40,7 @@ export async function inspectTickTickTemplateSync() {
 }
 
 /** Authenticated template maintenance, using the same lock and draft as replanning. */
-export async function runTickTickTemplateSync() {
+export async function runTickTickTemplateSync(packingOnly = false) {
   const lock = await acquireTickTickLock();
   if (!lock) return { busy: true };
   try {
@@ -59,10 +59,10 @@ export async function runTickTickTemplateSync() {
       const draft = new RuleTaskDraft(api, tasks);
       let content: Awaited<ReturnType<typeof syncTickTickTemplates>> | undefined;
       for (const [id, mode] of [['template-content', 'content'], ['moving-date', 'dates']] as const) {
-        if (config.removed?.includes(id)) continue;
+        if ((packingOnly && mode === 'dates') || config.removed?.includes(id)) continue;
         const branch = draft.branch(id);
         const result = await syncTickTickTemplates(branch.api, connection.templateRootId, connectionId, {
-          mode, completedTasks: state.history, requireCompletionHistory: true,
+          mode, packingOnly, completedTasks: state.history, requireCompletionHistory: true,
           deferState: save => draft.saveAfterCommit(id, save), resolveIds: value => draft.resolveIds(value, true),
         });
         branch.accept();
@@ -70,7 +70,7 @@ export async function runTickTickTemplateSync() {
       }
       const updated = await draft.commit();
       await kv.set(DAILY_PLAN_KEY, state);
-      return { busy: false, updated, instances: content?.instanceSync ?? [] };
+      return { busy: false, updated, matched: content?.matched, instances: content?.instanceSync ?? [] };
     });
   } finally { await releaseTickTickLock(lock); }
 }

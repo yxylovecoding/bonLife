@@ -53,7 +53,7 @@ it('rebinds legacy cross-container pairs to matching samples without touching fu
   const saved = m.saved.get('ticktick:template-pairs:v1:conn:travel') as any;
   const pairs = templatePairs(m.tasks, 'travel', saved);
   expect(pairs['🪥漱']).toBeUndefined();
-  expect(pairs['🪥漱:小样']).toEqual({ ids: ['a0', 'sample'] });
+  expect(pairs['🪥漱:小样']).toEqual({ ids: ['a0', 'sample'], fullText: true });
   await syncTickTickTemplates(api, 'travel', 'conn');
   expect(travel).toMatchObject({ title: '🧳🪥漱', content: 'sample edit' });
   expect(sample.title).toBe('🧳🪥漱（小样）');
@@ -100,31 +100,28 @@ it('rejects duplicate candidates within one specification even with saved IDs', 
   expect(updateTask).not.toHaveBeenCalled();
 });
 
-it('搬家装箱标注不跨模板，旧基准中的标注不造成冲突，双向改名保留各自标注', async () => {
+it('两只行李箱同步完整标注，包括旧版基准升级、纯标注和双向改名', async () => {
   const travel = m.tasks.find(t => t.id === 'a1')!, moving = m.tasks.find(t => t.id === 'b1')!;
-  travel.title = '🧳🧴护（护肤）【兰蔻护肤包-🔵蓝色防水袋】';
+  travel.title = '🧳🧴护（护肤）【蓝袋】';
   moving.title = '🧳🧴护（护肤）「小袋」【白色】（小样）';
   travel.items![0].title = '牙刷【蓝色】';
   moving.items![0].title = '牙刷「白色」';
+  m.saved.set('ticktick:template-pairs:v1:conn:travel', { pairs: {
+    '🧴护:小样': { ids: ['a1', 'b1'], baseline: { title: '🧴护', items: ['牙刷'] } },
+  } });
   await syncTickTickTemplates(api, 'travel', 'conn');
-  expect(updateTask).not.toHaveBeenCalled();
-  const pair = (m.saved.get('ticktick:template-pairs:v1:conn:travel') as any).pairs['🧴护:小样'];
-  expect(pair.baseline).toMatchObject({ title: '🧴护', items: ['牙刷'] });
-  Object.assign(pair.baseline, { title: '🧴护（护肤）【旧袋】', items: ['牙刷「旧袋」'] });
-  travel.title = '🧳🧴护（护肤）【新袋】';
-  moving.title = '🧳🧴护（晚间）「小袋」【白色】（小样）';
+  expect(moving.title).toBe('🧳🧴护（护肤）【蓝袋】（小样）');
+  expect(moving.items![0]).toMatchObject({ title: '牙刷【蓝色】', id: 'b1-item', status: 1 });
+  moving.title = '🧳🧴护（晚间）（小样）';
+  moving.items![0].title = '牙刷(备用)';
+  moving.items!.push({ title: '【出门】', id: 'note' });
   await syncTickTickTemplates(api, 'travel', 'conn');
-  expect(updateTask).not.toHaveBeenCalled();
-  expect(travel.title).toBe('🧳🧴护（护肤）【新袋】');
+  expect(travel.title).toBe('🧳🧴护（晚间）');
+  expect(travel.items!.map(i => i.title)).toEqual(['牙刷(备用)', '【出门】']);
   travel.title = '🧳🧴护理(早晚)';
   await syncTickTickTemplates(api, 'travel', 'conn');
-  expect(moving.title).toBe('🧳🧴护理（晚间）「小袋」【白色】（小样）');
-  moving.title = '🧳🧴护「新版」早晚（小样）';
-  await syncTickTickTemplates(api, 'travel', 'conn');
-  expect(travel.title).toBe('🧳🧴护早晚(早晚)');
+  expect(moving.title).toBe('🧳🧴护理(早晚)（小样）');
   updateTask.mockClear();
-  moving.title = '🧳🧴护「🪥漱」早晚（小样）';
-  travel.items![0].title = '牙刷';
   await syncTickTickTemplates(api, 'travel', 'conn');
   expect(updateTask).not.toHaveBeenCalled();
 });
@@ -161,11 +158,12 @@ it('去掉两种规格后按图标配对，空容器和历史基准保留，缺�
   expect(pairs['白色行李袋:小样'].ids).toEqual(['a9', 'case']);
   sample.content = '新版本';
   await syncTickTickTemplates(api, 'travel', 'conn');
-  expect(travel).toMatchObject({ title: '🧳🪥漱', content: '新版本' });
+  expect(travel).toMatchObject({ title: '🧳🪥漱（清洁）', content: '新版本' });
   expect(full).toMatchObject({ title: '📦🪥漱(刷牙)', content: '箱子' });
   travel.title += '牙具(便携)';
   await syncTickTickTemplates(api, 'travel', 'conn');
-  expect(sample.title).toBe('🧳🪥漱牙具（清洁）');
+  expect(sample.title).toBe('🧳🪥漱（清洁）牙具(便携)');
+  expect(full.title).toBe('📦🪥漱牙具(刷牙)');
   m.tasks = m.tasks.filter(t => t.id !== 'sample');
   updateTask.mockClear();
   await syncTickTickTemplates(api, 'travel', 'conn');
@@ -210,7 +208,7 @@ it('pairs the labelled plain suitcase with the white travel bag and keeps specia
   expect(sample.title).toBe('🧳（小样）'); expect(full).toMatchObject({ title: '📦（正装）', content: 'full container' });
 });
 
-it('白色行李袋保留规格后的标注，搬家实例使用搬家自己的清单标注', async () => {
+it('白色行李袋保留容器标题，清单完整同步到搬家模板及实例', async () => {
   const travel = m.tasks.find(t => t.id === 'a9')!, moving = m.tasks.find(t => t.id === 'b9')!;
   travel.title = '🧳【⚪️】「出门」';
   moving.title = '🧳（小样）「搬家」';
@@ -221,9 +219,9 @@ it('白色行李袋保留规格后的标注，搬家实例使用搬家自己的�
   travel.items![0].title = '电动牙刷「随身」';
   await syncTickTickTemplates(api, 'travel', 'conn');
   expect(moving.title).toBe('🧳（小样）「搬家」');
-  expect(moving.items![0]).toMatchObject({ id: 'b9-item', title: '电动牙刷【收纳袋】', status: 1 });
+  expect(moving.items![0]).toMatchObject({ id: 'b9-item', title: '电动牙刷「随身」', status: 1 });
   const copy = m.tasks.find(t => t.title === '搬家-京广 · 🧳（小样）「搬家」');
-  expect(copy?.items?.[0].title).toBe('电动牙刷【收纳袋】');
+  expect(copy?.items?.[0].title).toBe('电动牙刷「随身」');
 });
 
 it('回读即使只丢失本地标注也拒绝保存同步基准', async () => {
@@ -447,4 +445,52 @@ it('保存整棵搬家实例的实际 ID 并合并延迟基准，下一轮不会
   expect(createTask).not.toHaveBeenCalled();
   expect(copied.items).toHaveLength(1);
   expect(copied.items![0]).toMatchObject({ title: '牙刷换新', status: 1 });
+});
+
+it('同轮对齐三份清单，首次合并双方独有物品，保留各自进度、标注和📌', async () => {
+  const travel = m.tasks.find(t => t.id === 'a0')!, box = m.tasks.find(t => t.id === 'b0')!;
+  const bag = make('case', '🧳🪥漱【蓝袋】', 'b');
+  travel.title = bag.title; box.title = '📦🪥漱（正装）';
+  travel.items = [{ id: 'travel', title: '牙刷（蓝）', status: 1 }, { id: 'pin', title: '灯📌' }];
+  bag.items = [{ id: 'bag', title: '牙刷（蓝）', status: 0 }, { id: 'new', title: '牙线(1m)' }];
+  box.items = [{ id: 'box', title: '牙刷（白）', status: 1 }, { id: 'soap', title: '肥皂【盒】' },
+    { id: 'local', title: '(只留此处)' }, { id: 'pin2', title: '尺子📌' }];
+  m.tasks.push(bag);
+  const run = () => syncTickTickTemplates(api, 'travel', 'conn', { packingOnly: true });
+  const items = (t: TickTickTask) => t.items!.map(i => i.title);
+  await run();
+  expect(items(bag)).toEqual(['牙刷（蓝）', '牙线(1m)', '肥皂']);
+  expect(items(travel)).toEqual(['牙刷（蓝）', '灯📌', '牙线(1m)', '肥皂']);
+  expect(items(box)).toEqual(['牙刷（白）', '牙线', '(只留此处)', '尺子📌', '肥皂【盒】']);
+  box.items![0].title = '软毛牙刷（白）'; box.title = '📦🪥漱新版（正装）';
+  await run();
+  expect(travel.title).toBe('🧳🪥漱新版【蓝袋】');
+  expect(travel.items![0]).toMatchObject({ id: 'travel', title: '软毛牙刷（蓝）', status: 1 });
+  expect(bag.items![0]).toMatchObject({ id: 'bag', title: '软毛牙刷（蓝）', status: 0 });
+  travel.items![0].title = '软毛牙刷（绿）';
+  await run();
+  expect(items(bag)[0]).toBe('软毛牙刷（绿）');
+  expect(box.items![0]).toMatchObject({ id: 'box', title: '软毛牙刷（白）', status: 1 });
+  travel.items!.splice(2, 1); await run();
+  expect(items(box)).not.toContain('牙线');
+  expect(items(bag)).not.toContain('牙线(1m)');
+  updateTask.mockClear(); await run(); expect(updateTask).not.toHaveBeenCalled();
+});
+
+it('搬家爱好独立配对，洗涤跨模板，专项同步跳过实例、阶段清单和日期', async () => {
+  const bag = make('h1', '🧳爱好', 'b'), box = make('h2', '📦爱好', 'b');
+  const travel = make('w1','🧳🧼洗','a'), wash = make('w2','🧳🧼洗','b'), parcel = make('w3','📦🧼洗','b');
+  box.items!.push({ id: 'h', title: '游泳（泳镜）' });
+  bag.desc = '出发前'; box.desc = '寄送前';
+  m.tasks.push(bag, box, travel, wash, parcel, make('instance', '搬家-测试-12.1'));
+  const run = () => syncTickTickTemplates(api, 'travel', 'conn', { packingOnly: true });
+  await run();
+  expect(bag.items![1].title).toBe('游泳');
+  expect([bag.desc, box.desc]).toEqual(['出发前','寄送前']);
+  travel.items![0].title = '衣架(折叠)';
+  await run();
+  expect(wash.items![0].title).toBe('衣架(折叠)');
+  expect(parcel.items![0].title).toBe('衣架');
+  expect(createTask).not.toHaveBeenCalled();
+  expect(m.saved.has('ticktick:template-sync-status:v1')).toBe(false);
 });

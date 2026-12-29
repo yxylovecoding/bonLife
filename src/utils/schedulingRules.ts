@@ -9,7 +9,7 @@ export const SCHEDULING_RULES = [
   ['visibility-hair', '洗头显隐', '洗头在北京时间 20:00 后显示，次日凌晨重新隐藏。', 'visibility'],
   ['visibility-night', '夜间 routine', '按自身开始时刻显隐，并维持高优先级；保留用户 routine 标签。', 'visibility'],
   ['visibility-timed', '具体时刻显隐', '每轮显示已到点、逾期和未来 60 分钟内开始的待办。未设开始时间时按截止时间判断。', 'visibility'],
-  ['template-content', '出门与搬家模板内容', '对齐十组模板内容，再同步已有搬家实例；保留标签、父子关系和完成进度。', 'generation'],
+  ['template-content', '出门与搬家模板内容', '出门和搬家的行李箱同步完整清单，搬家行李箱与包裹只同步括号外。📌 项各自保留。', 'generation'],
   ['moving-date', '搬家阶段日期', '按搬家标题日期安排各阶段和后代，保留原时刻与重复规则。', 'date'],
   ['scene-eligibility', '地点规则', '先匹配具体城市。休或班收窄居，寄和旅独立匹配。', 'date'],
   ['minimum-interval', '最短重复间隔', '带 at-least 的重复待办到达最短间隔后，才可固定今日或补入普通轮换。', 'selection'],

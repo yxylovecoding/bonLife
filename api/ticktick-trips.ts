@@ -305,7 +305,7 @@ async function handler(req: VercelRequest, res: VercelResponse) {
       }
       if (req.method !== 'POST') return res.status(405).json({ error: 'method not allowed' });
       const { runTickTickTemplateSync } = await import('./_ticktickTemplateRun.js');
-      const result = await runTickTickTemplateSync();
+      const result = await runTickTickTemplateSync(req.query?.scope === 'packing');
       return res.status(result.busy ? 202 : 200).json({ ok: !result.busy, ...result });
     }
     if (req.query?.action === 'replan-today') {

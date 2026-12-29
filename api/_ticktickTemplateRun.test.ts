@@ -60,3 +60,9 @@ it('a failed date pass does not publish a partially planned content change', asy
   await expect(runTickTickTemplateSync()).rejects.toThrow('dates unavailable');
   expect(m.write).not.toHaveBeenCalled(); expect(m.data.has('verified')).toBe(false);
 });
+it('专项装箱只提交模板内容草稿，跳过改期', async () => {
+  await runTickTickTemplateSync(true);
+  expect(m.sync).toHaveBeenCalledOnce();
+  expect(m.sync.mock.calls[0][3]).toMatchObject({ mode: 'content', packingOnly: true });
+  expect(m.data.get('verified')).toBe(true);
+});
