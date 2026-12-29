@@ -3,10 +3,12 @@ import { afterEach, expect, it, vi } from 'vitest';
 import handler, { READING_ACCOUNT_MODE, verifyReadingIdentity } from './_readingMcp.js';
 const fixture = vi.hoisted(() => ({ data: new Map<string, any>(), version: 'version-1', reads: [] as string[] }));
 vi.mock('./_storage.js', () => ({ kv: {
+  mget: async (...keys: string[]) => keys.map(key => key.startsWith('notion:connection:v2:')
+    ? { version: fixture.version, encrypted: 'encrypted', sourceId: 'source' } : fixture.data.get(key) ?? null),
   get: async (key: string) => fixture.data.get(key) ?? null,
   set: async (key: string, value: any, options?: { nx?: boolean }) => { if (options?.nx && fixture.data.has(key)) return null; fixture.data.set(key, value); return 'OK'; },
 } }));
-vi.mock('./_notionConnection.js', () => ({ readNotionConnection: async () => ({ version: fixture.version, encrypted: 'encrypted', sourceId: 'source' }) }));
+vi.mock('./_notionConnection.js', () => ({ notionConnectionKey: (account: string) => 'notion:connection:v2:' + account, readNotionConnection: async () => ({ version: fixture.version, encrypted: 'encrypted', sourceId: 'source' }) }));
 vi.mock('./_readingList.js', () => ({ listReading: async (account: string) => { fixture.reads.push(account); return { rows: [], nextCursor: null }; }, getReading: vi.fn(), writeReading: vi.fn() }));
 const secret = 'test-only-signing-secret-at-least-32-characters';
 const rpc = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { arguments: { range: 'month' }, name: 'reading_list' } };
@@ -131,4 +133,17 @@ it('按当前工具和 BonLife 既有复用源选择账号，不扫描或混合�
   fixture.data.clear();
   fixture.data.set('auth:wx-bind:v1:mt:999:456', { bindingId: 'unapproved-tool', bonAccountId: 'a'.repeat(32), status: 'active' });
   expect((await accountCall('tools/call', 'reading_bind')).code).toBe(403);
+});
+
+it('批量核验不把连接密文写入阅读授权，撤销后不能复用旧授权', async () => {
+  vi.stubEnv('BONFIT_AGENT_IDENTITY_SECRET', secret);
+  link('721');
+  await accountCall('tools/call', 'reading_bind', '123', '721');
+  const key = [...fixture.data.keys()].find(k => k.startsWith('notion:mcp-account-grant:'))!;
+  expect(fixture.data.get(key)).not.toHaveProperty('connection');
+  expect(JSON.stringify(fixture.data.get(key))).not.toContain('encrypted');
+  await accountCall('tools/call', 'reading_list', '123', '721');
+  fixture.data.delete(key);
+  expect((await accountCall('tools/call', 'reading_list', '123', '721')).body.result.isError).toBe(true);
+  expect(fixture.reads).toHaveLength(1);
 });

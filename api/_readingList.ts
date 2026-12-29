@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { notionCredentials, readNotionConnection } from './_notionConnection.js';
+import { notionCredentials, readNotionConnection, unsealNotion, type NotionConnection } from './_notionConnection.js';
 import { notionFetch } from './_notionApi.js';
 export type ReadingRange = 'month' | 'previousMonth' | 'year' | 'previousYear';
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -25,22 +25,73 @@ async function request(token: string, path: string, body?: unknown, method = 'PO
   if (!r.ok) throw new Error(r.status === 404 ? '记录不存在或没有访问权限' : 'Notion 请求失败，请稍后重试');
   return r.json;
 }
-export async function listReading(account: string, range: ReadingRange, cursor?: string) {
-  const { token, connection } = await notionCredentials(account);
+export function readingCategory(type: string) {
+  const name = type.replace(/^(?:📖|🎬|📺)\uFE0F?\s*/u, '').trim();
+  if (['书', '图书', '漫画'].includes(name)) return '书';
+  if (['影', '电影', '戏剧', '舞台剧'].includes(name)) return '影';
+  if (['剧', '剧集', '电视剧', '综艺', '动画'].includes(name)) return '剧';
+  return '其他';
+}
+
+type ListPage = { rows: (ReturnType<typeof readingRow> & { category: string })[]; nextCursor: string | null };
+type ListAccess = { connection: NotionConnection; scope: string };
+const pages = new Map<string, { account: string; expires: number; result: Promise<ListPage> }>();
+function invalidateLists(account: string) {
+  for (const [key, item] of pages) if (item.account === account) pages.delete(key);
+}
+
+export async function listReading(account: string, range: ReadingRange, cursor?: string, access?: ListAccess) {
+  const connection = access ? access.connection : await readNotionConnection(account);
+  if (!connection?.encrypted || connection.disconnected || !connection.sourceId) throw new Error('请先连接清单');
   const [start, end] = readingBounds(range);
-  // Bind opaque cursors to the connection version and range.
+  // The native page opts into larger, bounded responses via a first-page cursor.
+  // Standard chat requests retain their smaller page size and always read live.
+  const firstPage = !!access && (cursor === 'list-v1' || cursor === 'refresh-v1');
+  let browse = firstPage;
   let startCursor: string | undefined;
-  if (cursor) {
+  if (cursor && !firstPage) {
     const value = JSON.parse(Buffer.from(cursor, 'base64url').toString());
-    if (value.version !== connection.version || value.range !== range || typeof value.cursor !== 'string') throw new Error('列表已变化，请刷新');
+    if (value.version !== connection.version || value.range !== range || typeof value.cursor !== 'string'
+      || (value.start && value.start !== start)) throw new Error('列表已变化，请刷新');
     startCursor = value.cursor;
+    browse = !!access && value.browse === true;
   }
-  const result = await request(token, `/v1/data_sources/${connection.sourceId}/query`, {
-    page_size: 5, start_cursor: startCursor, sorts: [{ property: 'Completed', direction: 'descending' }],
-    filter: { and: [{ property: 'Completed', date: { on_or_after: start } }, { property: 'Completed', date: { before: end } }] },
-  });
-  return { rows: result.results.filter((p: any) => !p.in_trash && !p.archived).map(readingRow),
-    nextCursor: result.has_more ? Buffer.from(JSON.stringify({ version: connection.version, range, cursor: result.next_cursor })).toString('base64url') : null };
+  const read = async (): Promise<ListPage> => {
+    const token = unsealNotion(account, connection.encrypted!);
+    let size = browse ? 30 : 5;
+    for (;;) {
+      const result = await request(token, `/v1/data_sources/${connection.sourceId}/query`, {
+        page_size: size, start_cursor: startCursor, sorts: [{ property: 'Completed', direction: 'descending' }],
+        filter: { and: [{ property: 'Completed', date: { on_or_after: start } }, { property: 'Completed', date: { before: end } }] },
+      });
+      const rows = result.results.filter((p: any) => !p.in_trash && !p.archived).map((p: any) => {
+        const row = readingRow(p);
+        return { ...row, category: readingCategory(row.type) };
+      });
+      // MCP carries both text and structured output. Retry a smaller page at
+      // the same cursor rather than truncating reviews or skipping records.
+      if (browse && size > 1 && Buffer.byteLength(JSON.stringify(rows)) > 210000) {
+        size = Math.max(1, Math.floor(size / 2));
+        continue;
+      }
+      return { rows, nextCursor: result.has_more ? Buffer.from(JSON.stringify({
+        version: connection.version, range, start, browse, cursor: result.next_cursor,
+      })).toString('base64url') : null };
+    }
+  };
+  if (!firstPage) return read();
+  // Called only after live identity, grant and connection checks. No credentials
+  // or authorization decisions are cached. Bound memory and merge concurrent reads.
+  const key = JSON.stringify([account, access.scope, connection.version, connection.sourceId, range, start, end]);
+  const now = Date.now();
+  for (const [id, item] of pages) if (item.expires <= now) pages.delete(id);
+  const hit = pages.get(key);
+  if (hit && cursor !== 'refresh-v1') return hit.result;
+  if (pages.size >= 32) pages.delete(pages.keys().next().value!);
+  const entry = { account, expires: now + 300000, result: read() };
+  pages.set(key, entry);
+  try { return await entry.result; }
+  catch (error) { if (pages.get(key) === entry) pages.delete(key); throw error; }
 }
 export async function getReading(account: string, id: string) {
   if (!idPattern.test(id)) throw new Error('记录编号无效');
@@ -69,8 +120,12 @@ export async function writeReading(account: string, edit: ReadingEdit, id?: stri
   }
   if (!id && !properties.Name) throw new Error('作品名必填');
   if ((await readNotionConnection(account))?.version !== connection.version) throw new Error('Notion 授权已变化，请重新确认');
-  const result = id ? await request(token, `/v1/pages/${id}`, trash ? { in_trash: true } : { properties }, 'PATCH')
+  invalidateLists(account);
+  let result;
+  try {
+    result = id ? await request(token, `/v1/pages/${id}`, trash ? { in_trash: true } : { properties }, 'PATCH')
     : await request(token, '/v1/pages', { parent: { type: 'data_source_id', data_source_id: connection.sourceId }, properties });
+  } finally { invalidateLists(account); }
   if (trash) { const check = await request(token, `/v1/pages/${id}`); if (!check.in_trash) throw new Error('删除尚未确认'); return { deleted: true, id }; }
   const verified = await getReading(account, result.id);
   for (const [key, value] of Object.entries(edit)) {

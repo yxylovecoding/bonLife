@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { kv } from './_storage.js';
-import { readNotionConnection } from './_notionConnection.js';
+import { readNotionConnection, notionConnectionKey, type NotionConnection } from './_notionConnection.js';
 import { getReading, listReading, writeReading, type ReadingRange } from './_readingList.js';
 import { bindingAuthVersion, isBonAccountId, wxBindKey, type WxBinding } from './_bonfitBind.js';
 
@@ -9,30 +9,30 @@ interface Grant { account: string; version: string; subject?: string; expires?: 
 export const READING_ACCOUNT_MODE = 'bonlife_account_v1';
 interface AccountGrant extends Grant { bindingId: string; bindingVersion: number; bindingSubject: string }
 const accountGrantKey = (subject: string) => 'notion:mcp-account-grant:v1:' + createHash('sha256').update(subject).digest('hex');
+// Only a batching hint. Every authorization decision uses the live records below.
+const accountHints = new Map<string, string>();
 async function linkedAccount(subject: string) {
   const [app, user] = subject.split(':');
   const active = (binding: WxBinding | null) => binding?.status === 'active'
     && isBonAccountId(binding.bonAccountId) && Boolean(binding.bindingId);
   const directSubject = `mt:${app}:${user}`;
-  const direct = await kv.get<WxBinding>(wxBindKey(directSubject));
-  let binding: WxBinding | null = direct;
-  let parentSubject = directSubject;
-  if (!direct) {
-    // Reuse the configured BonLife tool for this reading integration, with
-    // compatibility for the original account-linking source. Never search other users/tools or choose an account from
-    // its Notion contents. A revoked explicit source cannot fall through to a
-    // different account association.
-    const legacy = process.env.BONLIFE_READING_SOURCE_APPUIN?.trim()
-      || process.env.BONFIT_LEGACY_TOOL_APPUIN?.trim() || '';
-    const legacySubject = /^[1-9]\d{0,9}$/.test(legacy) && Number(legacy) <= 0xffffffff ? `mt:${legacy}:${user}` : '';
-    parentSubject = legacySubject || user;
-    binding = await kv.get<WxBinding>(wxBindKey(parentSubject));
-  }
+  const legacy = process.env.BONLIFE_READING_SOURCE_APPUIN?.trim()
+    || process.env.BONFIT_LEGACY_TOOL_APPUIN?.trim() || '';
+  const fallback = /^[1-9]\d{0,9}$/.test(legacy) && Number(legacy) <= 0xffffffff ? `mt:${legacy}:${user}` : user;
+  const hint = accountHints.get(subject);
+  const [direct, inherited, saved, prefetched] = await kv.mget<
+    [WxBinding | null, WxBinding | null, AccountGrant | null, NotionConnection?]
+  >(wxBindKey(directSubject), wxBindKey(fallback), accountGrantKey(subject), ...(hint ? [notionConnectionKey(hint)] : []));
+  // A revoked direct association must never fall through to a different account.
+  const binding = direct ?? inherited;
   if (!binding || !active(binding)) return null;
-  const connection = await readNotionConnection(binding.bonAccountId);
-  if (!connection?.encrypted || !connection.sourceId) return null;
-  return { account: binding.bonAccountId, version: connection.version,
-    bindingId: binding.bindingId, bindingVersion: bindingAuthVersion(binding), bindingSubject: parentSubject };
+  const account = binding.bonAccountId;
+  const connection = hint === account ? prefetched : await readNotionConnection(account);
+  if (!connection?.encrypted || !connection.sourceId || connection.disconnected) return null;
+  if (accountHints.size >= 256) accountHints.delete(accountHints.keys().next().value!);
+  accountHints.set(subject, account);
+  return { saved, connection, link: { account, version: connection.version,
+    bindingId: binding.bindingId, bindingVersion: bindingAuthVersion(binding), bindingSubject: direct ? directSubject : fallback } };
 }
 const grantKey = (key: string) => 'notion:mcp-grant:v1:' + createHash('sha256').update(key).digest('hex');
 export async function issueReadingCode(account: string) {
@@ -106,15 +106,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
   const token = /^Bearer (blm1_[a-f0-9]{48})$/.exec(String(req.headers.authorization ?? ''))?.[1];
   let grant: Grant | null;
-  let linked: Awaited<ReturnType<typeof linkedAccount>> = null;
+  let linked: NonNullable<Awaited<ReturnType<typeof linkedAccount>>>['link'] | undefined;
+  let connection: NotionConnection | null;
   if (accountMode) {
     if (!subject) return res.status(403).json({ error: 'verified identity required' });
-    linked = await linkedAccount(subject);
-    if (!linked) {
+    const snapshot = await linkedAccount(subject);
+    if (!snapshot) {
       console.warn('[reading-mcp-status]', { stage: 'account-not-linked' });
       return res.status(403).json({ error: 'bonLife account or Reading List not connected' });
     }
-    const saved = await kv.get<AccountGrant>(accountGrantKey(subject));
+    const { saved } = snapshot;
+    linked = snapshot.link;
+    connection = snapshot.connection;
     const valid = saved?.account === linked.account && saved.version === linked.version
       && saved.subject === subject && saved.bindingId === linked.bindingId && saved.bindingVersion === linked.bindingVersion
       && saved.bindingSubject === linked.bindingSubject;
@@ -122,8 +125,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   } else {
     grant = token ? await kv.get<Grant>(grantKey(token)) : null;
     if (!token || !grant || (grant.expires && grant.expires <= Date.now())) return res.status(401).json({ error: 'unauthorized' });
+    connection = await readNotionConnection(grant.account);
   }
-  const connection = linked ? { version: linked.version, encrypted: true } : await readNotionConnection(grant.account);
   if (connection?.version !== grant.version || !connection?.encrypted) return res.status(401).json({ error: 'authorization revoked' });
   if (rpc.method === 'initialize') return respond({ protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'bonlife-reading', version: '1.0.0' } });
   if (rpc.method.startsWith('notifications/')) return res.status(202).end();
@@ -139,7 +142,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (name === 'reading_bind') {
       if (accountMode && linked) {
         const current = await linkedAccount(subject);
-        if (!current || JSON.stringify(current) !== JSON.stringify(linked)) throw new Error('账号关联已变化');
+        if (!current || JSON.stringify(current.link) !== JSON.stringify(linked)) throw new Error('账号关联已变化');
         await kv.set(accountGrantKey(subject), { ...linked, subject });
       } else if (!grant.subject && token) {
         const claim = 'notion:mcp-claim:v1:' + createHash('sha256').update(token).digest('hex');
@@ -149,7 +152,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       result = { bound: true };
     } else {
       if (!grant.subject) throw new Error('请先确认 reading_bind 绑定');
-      if (name === 'reading_list') result = await listReading(grant.account, args.range as ReadingRange, args.cursor);
+      if (name === 'reading_list') result = await listReading(grant.account, args.range as ReadingRange, args.cursor, { connection, scope: JSON.stringify([subject, linked?.bindingSubject, linked?.bindingId, linked?.bindingVersion]) });
       else if (name === 'reading_get') result = await getReading(grant.account, args.id);
       else {
         const { id, revision, requestId, ...edit } = args;

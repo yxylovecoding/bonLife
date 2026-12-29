@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { runAccountRequest } from './_accountScope.js';
-import { readingBounds, getReading, writeReading } from './_readingList.js';
+import { listReading, readingCategory, readingBounds, getReading, writeReading } from './_readingList.js';
 import { sealNotion, unsealNotion, readNotionConnection, disconnectNotion } from './_notionConnection.js';
 const m = vi.hoisted(() => ({ data: new Map<string, any>() }));
 vi.mock('./_storage.js', () => ({ kv: {
@@ -64,4 +64,78 @@ it('并发请求使用各自账号的密钥和清单', async () => {
   }));
   await Promise.all([runAccountRequest(() => getReading(a, pageId)), runAccountRequest(() => getReading(b, pageId))]);
   expect(tokens.sort()).toEqual([`Bearer token-${a}`, `Bearer token-${b}`]);
+});
+
+it('书影剧合并子类型，同时保留未知类型', () => {
+  expect(['📖书', '📖漫画', '🎬电影', '🎬戏剧', '舞台剧', '📺剧', '📺综艺', '📺动画', '🎮游戏', ''].map(readingCategory))
+    .toEqual(['书', '书', '影', '影', '影', '剧', '剧', '剧', '其他', '其他']);
+});
+
+it('页面合并并发查询，分隔账号、授权、范围和连接，刷新与普通对话读取最新数据', async () => {
+  connect(a, 'source-a'); connect(b, 'source-b');
+  const access = { connection: (await readNotionConnection(a))!, scope: 'session-a' };
+  const other = { connection: (await readNotionConnection(b))!, scope: 'session-b' };
+  const sizes: number[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    sizes.push(JSON.parse(String(init.body)).page_size);
+    return Response.json({ results: [{ id: pageId, properties: { Type: { select: { name: '🎬戏剧' } } } }] });
+  }));
+  const open = () => listReading(a, 'month', 'list-v1', access);
+  const [first] = await Promise.all([open(), open()]);
+  expect(first.rows[0]).toMatchObject({ type: '🎬戏剧', category: '影' });
+  await open();
+  expect(sizes).toEqual([30]);
+  await listReading(a, 'month', 'refresh-v1', access);
+  await listReading(a, 'month', undefined, access);
+  await listReading(a, 'year', 'list-v1', access);
+  await listReading(b, 'month', 'list-v1', other);
+  await listReading(a, 'month', 'list-v1', { ...access, scope: 'new-grant' });
+  await listReading(a, 'month', 'list-v1', { ...access, connection: { ...access.connection, version: 'new' } });
+  expect(sizes).toEqual([30, 30, 5, 30, 30, 30, 30]);
+  await expect(listReading(a, 'month', 'list-v1', { ...access, connection: { ...access.connection, disconnected: true } })).rejects.toThrow();
+  vi.useFakeTimers();
+  try { vi.advanceTimersByTime(301000); await open(); expect(sizes).toHaveLength(8); }
+  finally { vi.useRealTimers(); }
+});
+
+it('失败不缓存，长评论缩页不截断，续页检查范围和日期边界', async () => {
+  connect(a, 'source-a');
+  const access = { connection: (await readNotionConnection(a))!, scope: 'paging' };
+  const calls: any[] = [];
+  const review = '评'.repeat(4000);
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    calls.push(body);
+    if (calls.length === 1) return Response.json({}, { status: 502 });
+    return Response.json({ results: Array.from({ length: body.start_cursor ? 1 : body.page_size },
+      (_, i) => ({ id: String(i), properties: { 评论: { rich_text: [{ plain_text: review }] } } })),
+      has_more: !body.start_cursor, next_cursor: 'second' });
+  }));
+  await expect(listReading(a, 'year', 'list-v1', access)).rejects.toThrow();
+  const first = await listReading(a, 'year', 'list-v1', access);
+  expect(first.rows).toHaveLength(15);
+  expect(first.rows[0].comment).toBe(review);
+  await listReading(a, 'year', first.nextCursor!, access);
+  expect(calls[3].start_cursor).toBe('second');
+  await expect(listReading(a, 'previousYear', first.nextCursor!, access)).rejects.toThrow();
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date('2037-01-01T00:00:00Z'));
+    await expect(listReading(a, 'year', first.nextCursor!, access)).rejects.toThrow();
+  } finally { vi.useRealTimers(); }
+});
+
+it('清单写入后立即废弃缓存，跨范围重新查询', async () => {
+  connect(a, 'source-a');
+  const access = { connection: (await readNotionConnection(a))!, scope: 'edit' };
+  let queries = 0;
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.endsWith('/query')) { queries++; return Response.json({ results: [] }); }
+    return Response.json({ id: pageId, parent: { data_source_id: 'source-a' },
+      properties: { Name: { title: [{ plain_text: '示例' }] } } });
+  }));
+  const load = () => Promise.all([listReading(a, 'month', 'list-v1', access), listReading(a, 'year', 'list-v1', access)]);
+  await load(); await load(); expect(queries).toBe(2);
+  await writeReading(a, { title: '示例' });
+  await load(); expect(queries).toBe(4);
 });

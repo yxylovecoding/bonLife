@@ -4,7 +4,7 @@ import { readOwnerAccount } from './_auth.js';
 import { notionFetch } from './_notionApi.js';
 
 export interface NotionConnection { version: string; encrypted?: string; sourceId?: string; databaseId?: string; disconnected?: boolean }
-const keyFor = (account: string) => {
+export const notionConnectionKey = (account: string) => {
   if (account !== 'legacy' && !/^[a-f0-9]{32}$/.test(account)) throw new Error('账号无效');
   return `notion:connection:v2:${account}`;
 };
@@ -49,14 +49,14 @@ export async function saveNotionConnection(account: string, token: string) {
   if (!check.ok) throw new Error('Notion 授权无效');
   const source = await discoverReadingSource(token).catch(() => ({}));
   const value: NotionConnection = { version: randomUUID(), encrypted: sealNotion(account, token), ...source };
-  await kv.set(keyFor(account), value); return value;
+  await kv.set(notionConnectionKey(account), value); return value;
 }
 export async function disconnectNotion(account: string) {
   // Keep a tombstone so global migration can never resurrect a disconnected connection.
-  await kv.set(keyFor(account), { version: randomUUID(), disconnected: true });
+  await kv.set(notionConnectionKey(account), { version: randomUUID(), disconnected: true });
 }
 export async function readNotionConnection(account: string): Promise<NotionConnection | null> {
-  const key = keyFor(account), saved = await kv.get<NotionConnection>(key);
+  const key = notionConnectionKey(account), saved = await kv.get<NotionConnection>(key);
   if (saved) return saved;
   if (account !== 'legacy' || (await readOwnerAccount())?.accountId !== 'legacy') return null;
   const token = process.env.NOTION_TOKEN?.trim();
