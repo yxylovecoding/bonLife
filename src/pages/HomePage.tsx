@@ -50,7 +50,7 @@ import { activeFireConfig, fireCityOf, FIRE_CITIES, FIRE_CONTRIBUTIONS, selectFi
 import { version as APP_VERSION } from '../../package.json';
 import { useSyncStatus } from '../utils/syncStatus';
 // 本版改动概括（≤6 字），随每次迭代更新
-const RELEASE_NOTE = '模拟衣柜';
+const RELEASE_NOTE = '年限试算';
 const C = { blue: '#1a73e8', red: '#ea4335', green: '#0d9488', purple: '#7c3aed', sub: '#5f6368', orange: '#e8710a' };
 const DEFAULT_TAX_RULE_TEXT = TAX_RULE_PRESETS[0].text;
 const MIN_INVEST_ANNUAL_GROWTH_RATE = -0.99;
@@ -76,7 +76,7 @@ type UsdRateResponse = {
 
 function fmt万(v: number) { return (v / 10000).toFixed(2) + '万'; }
 function fmtW(v: number) { return (v / 10000).toFixed(2) + 'w'; }
-function fmt年(v: number) { return Number.isInteger(v) ? String(v) : v.toFixed(1); }
+function fmt年(v: number) { return String(Number(v.toFixed(2))); }
 function fmtRatio(v: number | null) { return v === null ? '—' : `${v.toFixed(2)}倍`; }
 function Divider() { return <div style={{ height: 1, backgroundColor: '#f1f3f4', margin: '8px 0' }} />; }
 
@@ -323,13 +323,18 @@ export default function HomePage() {
   const isGuangzhou = fireCity === 'guangzhou';
   const cityName = FIRE_CITIES[fireCity];
   const setFireInputs = (changes: Partial<FireCityInputs>) => setConfig(updateFireInputs(config, changes));
+  const [trialYearsInput, setTrialYearsInput] = useState<string | null>(null);
+  const trialYears = Number(trialYearsInput);
+  const tryingYears = Number.isFinite(trialYears) && trialYears > 0;
+  const targetYears = tryingYears ? trialYears : config.fireTargetYears;
   const fireConfig = useMemo(() => ({
     ...activeFireConfig(config),
+    fireTargetYears: targetYears,
     fireGraduationDate: getFireGraduationDate(config),
     investAnnualGrowthRate: fireUseAverageAnnualRate && averageAnnualizedRate !== null
       ? Math.max(averageAnnualizedRate, MIN_INVEST_ANNUAL_GROWTH_RATE)
       : config.investAnnualGrowthRate,
-  }), [averageAnnualizedRate, config, fireUseAverageAnnualRate]);
+  }), [averageAnnualizedRate, config, fireUseAverageAnnualRate, targetYears]);
   const [sceneDailyMode, setSceneDailyMode] = useState<'life' | 'all'>('life');
   const [scenePeriod, setScenePeriod] = useState<ScenePeriod>('day');
   const [fireExpanded, setFireExpanded] = useState(false);
@@ -457,9 +462,14 @@ export default function HomePage() {
     if (customFireTargetYears && !base.includes(customFireTargetYears)) base.push(customFireTargetYears);
     return base.filter((year) => year < fire.retireYearsLeft).sort((a, b) => a - b);
   }, [customFireTargetYears, fire.retireYearsLeft]);
-  const fireTargetYearSelectValue = customFireTargetYears ? String(customFireTargetYears) : 'retire';
-  const fireTargetYearLabel = customFireTargetYears ? `${fmt年(customFireTargetYears)}年` : '退休';
+  const fireTargetYearSelectValue = trialYearsInput !== null ? 'custom' : customFireTargetYears ? String(customFireTargetYears) : 'retire';
+  const fireTargetYearLabel = tryingYears || customFireTargetYears ? `${fmt年(fire.targetYears)}年` : '退休';
   const updateFireTargetYears = (raw: string) => {
+    if (raw === 'custom') {
+      setTrialYearsInput(fmt年(fire.targetYears));
+      return;
+    }
+    setTrialYearsInput(null);
     if (raw === 'retire') {
       setConfig({ fireTargetYears: undefined });
       return;
@@ -1053,6 +1063,7 @@ export default function HomePage() {
               onChange={(scenario) => setFireInputs({ fireExpenseTagKind: scenario })}
             />
             <select
+              aria-label="FIRE 目标年数"
               value={fireTargetYearSelectValue}
               onClick={(e) => e.stopPropagation()}
               onChange={(e) => updateFireTargetYears(e.target.value)}
@@ -1062,9 +1073,31 @@ export default function HomePage() {
               {fireTargetYearOptions.map((year) => (
                 <option key={year} value={year}>{fmt年(year)}年</option>
               ))}
+              <option value="custom">自定义</option>
             </select>
           </div>
         </div>
+        {trialYearsInput !== null && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', flexWrap: 'wrap', gap: 6, margin: '-4px 0 14px', fontSize: 12, color: C.sub }}>
+            <span aria-live="polite">{!tryingYears ? '请输入正数' : trialYears > fire.retireYearsLeft ? `按上限 ${fmt年(fire.retireYearsLeft)} 年试算` : '临时试算'}</span>
+            <input
+              aria-label="自定义目标年数" inputMode="decimal" autoFocus value={trialYearsInput}
+              aria-invalid={!tryingYears}
+              onFocus={(e) => e.currentTarget.select()}
+              onChange={(e) => {
+                const next = sanitizeDecimalNumberInput(e.target.value);
+                if (next !== null) setTrialYearsInput(next);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setTrialYearsInput(null);
+                if (e.key === 'Enter') e.currentTarget.blur();
+              }}
+              style={{ width: 68, padding: '4px 6px', textAlign: 'right', fontSize: 16, border: '1px solid #dadce0', borderRadius: 8, color: '#202124' }}
+            />
+            <span>年</span>
+            <button type="button" onClick={() => setTrialYearsInput(null)} style={{ border: 0, background: 'transparent', color: C.blue, fontSize: 12, padding: '6px 4px', cursor: 'pointer' }}>恢复</button>
+          </div>
+        )}
         {fireIncludesTravel && (
           <div style={{ margin: '-4px 0 12px', fontSize: 11, color: C.sub, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
             近两年旅行 {annualizedTravelDays.toFixed(1)}天/年 · {(recentTravelRatio * 100).toFixed(1)}%
