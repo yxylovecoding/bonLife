@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chooseLaundryDay, isLaundryTask, laundryAnchor, laundryBeforeTrip, laundryLocation, readLaundryForecast, syncLaundrySchedule,
   LAUNDRY_STATE_KEY, type LaundryForecast, type LaundryState, type LaundryWeather } from './_ticktickLaundry';
-import { buildTripSourcesFromSyncState, type TickTickApi, type TickTickTask } from './_ticktickTrips';
+import { abandonedTodayTaskIds } from './_ticktickAbandoned';
+import { buildTripSourcesFromSyncState, matchCompletedOccurrences, type TickTickApi, type TickTickTask } from './_ticktickTrips';
 import { refreshDailyHistory, type DailyPlanState } from './_ticktickDailyPlan';
 import { BEIJING, GUANGZHOU } from '../src/utils/internship';
 const { data, upstream } = vi.hoisted(() => ({ data: new Map<string, any>(), upstream: vi.fn() }));
@@ -194,6 +195,50 @@ describe('天气与日程选日', () => {
     const rainy = forecast(); rainy.days['2026-10-09'] = { ...wet, rain: 0.5, probability: 50 };
     rainy.days['2026-10-10'] = { ...wet, rain: 0.5, probability: 50 };
     expect(chooseLaundryDay(task(), '2026-10-10', options(), () => rainy)).toBe('2026-10-09');
+  });
+});
+
+describe('同名洗衣完成和放弃', () => {
+  const today = '2026-12-29', at = new Date(today + 'T11:19:00+0800');
+  const gz = task({ id: 'gz', tags: ['当天', '广州'], createdTime: '2026-10-05T02:51:38+0800',
+    startDate: today + 'T08:00:00+0800', dueDate: today + 'T08:00:00+0800', repeatFlag: 'RRULE:FREQ=WEEKLY;WKST=MO;INTERVAL=1' });
+  const bj = task({ id: 'bj', tags: ['当天', '北京', 'hidden'], createdTime: '2026-11-11T22:40:57+0800' });
+  const tasks = [gz, bj];
+  const previous = { ...gz, id: 'prev', status: 2, completedTime: '2026-12-23T08:41:21+0800' };
+  const closed = today + 'T10:40:36+0800';
+  const done = { ...gz, id: 'done', status: 2, repeatFlag: '', tags: ['hidden', '广州', '当天'],
+    completedTime: closed, createdTime: '2026-12-29T02:40:36Z' };
+
+  it('两次放弃都仅保护广州，随后完成从当天算下一周，不再倒排到出行前一天', async () => {
+    const skips = ['08:03:36', '10:13:59'].map(time => ({ ...gz, id: time, status: -1, repeatFlag: '',
+      completedTime: today + 'T' + time + '+0800' }));
+    expect(abandonedTodayTaskIds(tasks, skips, today, at)).toEqual(new Set(['gz']));
+    expect(laundryAnchor(gz, tasks, [previous, ...skips], state(), at)?.target).toBe('2026-12-30');
+    const wasCompleted = matchCompletedOccurrences(tasks, [done]);
+    expect(wasCompleted(gz)).toBe(true);
+    expect(wasCompleted(bj)).toBe(false);
+    expect(laundryAnchor(bj, tasks, [previous, done], state(), at)?.completion).toBeUndefined();
+    const c = client(gz);
+    const plan = options({ tasks, history: [previous, done], today, now: at, availability: undefined,
+      trips: [{ startDate: '2026-12-30', endDate: '2027-01-08' }] });
+    await syncLaundrySchedule(c.api, { ...plan, connectionId: 'connection' });
+    expect(Date.parse(c.current().startDate!)).toBe(Date.parse('2027-01-05T08:00:00+0800'));
+    expect(c.current().content).toContain('最近实际完成 2026-12-29');
+    expect(c.current().repeatFlag).toBe(gz.repeatFlag);
+    const next = c.current();
+    expect(laundryAnchor(next, [next, bj], [previous, done], state(), at)?.target).toBe('2027-01-05');
+    await syncLaundrySchedule(c.api, { ...plan, tasks: [next, bj], connectionId: 'connection' });
+    expect(c.api.updateTask).toHaveBeenCalledTimes(1);
+  });
+
+  it('不按通用标签、相同标签、不明创建时间、其他清单或父任务猜配', () => {
+    for (const row of [{ ...done, tags: ['当天'] }, { ...done, createdTime: undefined },
+      { ...done, parentId: 'parent' }, { ...done, projectId: 'other' }, { ...done, createdTime: '2026-12-28T12:00:00Z' }]) {
+      expect(matchCompletedOccurrences(tasks, [row])(gz)).toBe(false);
+    }
+    const twins = [gz, { ...bj, tags: ['广州', 'hidden'] }];
+    expect(matchCompletedOccurrences(twins, [done])(gz)).toBe(false);
+    expect(abandonedTodayTaskIds(twins, [{ ...done, status: -1 }], today, at).size).toBe(0);
   });
 });
 

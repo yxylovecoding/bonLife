@@ -1,3 +1,4 @@
+import { isHiddenTag } from './_ticktickHiddenTag.js';
 import { bonCalTrips } from '../src/boncal/trips.js';
 import { cleanTravelTitle } from '../src/boncal/events.js';
 import { isHairWashSource, isHairWashTitle } from '../src/utils/lifeSwimming.js';
@@ -765,6 +766,34 @@ export function routineOccurrenceKey(task: TickTickTask): string {
   return JSON.stringify([task.projectId, task.parentId ?? '', task.title]);
 }
 
+export const isLaundryTitle = (task: TickTickTask) => task.title.normalize('NFKC').trim() === '洗衣服';
+
+// Copies of closed occurrences usually keep the original series creation time.
+// In some TickTick clients it is reset to the instant the occurrence was closed.
+export function laundrySeries(record: TickTickTask, tasks: TickTickTask[]): TickTickTask | undefined {
+  const family = routineOccurrenceKey(record);
+  const candidates = tasks.filter(t => isPendingTickTickTask(t) && routineOccurrenceKey(t) === family);
+  const exact = candidates.find(t => t.id === record.id);
+  if (exact) return exact;
+  const created = (t: TickTickTask) => Date.parse(t.createdTime ?? '');
+  const origin = created(record);
+  if (!Number.isFinite(origin) || candidates.some(t => !Number.isFinite(created(t)))) {
+    return candidates.length === 1 ? candidates[0] : undefined;
+  }
+  const original = candidates.filter(t => created(t) === origin);
+  if (original.length) return original.length === 1 ? original[0] : undefined;
+  if (origin !== Date.parse(record.completedTime ?? '')) return undefined;
+  // The task date may already have advanced. Require a unique stable tag set,
+  // independent of ordering and the hidden flag. A generic 当天 tag alone is insufficient.
+  const labels = (t: TickTickTask) => (t.tags ?? []).map(tag => tag.normalize('NFKC').trim())
+    .filter(tag => tag && !isHiddenTag(tag) && tag !== '当天').sort();
+  const tags = labels(record);
+  if (!tags.length || candidates.some(t => !t.tags)) return undefined;
+  const matches = candidates.filter(t => JSON.stringify(labels(t)) === JSON.stringify(tags));
+  const match = matches.length === 1 ? matches[0] : undefined;
+  return match?.repeatFlag && created(match) < origin ? match : undefined;
+}
+
 function lastRoutineCompletionRecord(task: TickTickTask, tasks: TickTickTask[], history: TickTickTask[], now: Date) {
   const family = routineOccurrenceKey(task);
   const candidates = tasks.filter(candidate => (candidate.status ?? 0) === 0 && !candidate.completedTime
@@ -773,6 +802,7 @@ function lastRoutineCompletionRecord(task: TickTickTask, tasks: TickTickTask[], 
   const origin = created(task);
   const sameSeries = (record: TickTickTask) => {
     if (routineOccurrenceKey(record) !== family) return false;
+    if (isLaundryTitle(task)) return laundrySeries(record, candidates)?.id === task.id;
     // TickTick gives completed occurrences new IDs but retains the series creation time.
     const recordOrigin = created(record);
     if (Number.isFinite(origin) && Number.isFinite(recordOrigin)) {
@@ -795,6 +825,10 @@ export function matchCompletedOccurrences(tasks: TickTickTask[], completed: Tick
   const identity = (task: TickTickTask) => JSON.stringify([task.projectId, task.id]);
   const completedIds = new Set(completed.map(identity));
   const completedFamilies = new Set(completed.map(routineOccurrenceKey));
+  for (const record of completed.filter(isLaundryTitle)) {
+    const series = laundrySeries(record, tasks);
+    if (series?.repeatFlag) completedIds.add(identity(series));
+  }
   const familyCounts = new Map<string, number>();
   for (const task of tasks) {
     if (!isPendingTickTickTask(task)) continue;
@@ -803,6 +837,7 @@ export function matchCompletedOccurrences(tasks: TickTickTask[], completed: Tick
   }
   return (task: TickTickTask) => {
     if (completedIds.has(identity(task))) return true;
+    if (isLaundryTitle(task)) return false;
     const key = routineOccurrenceKey(task);
     return Boolean(task.repeatFlag) && familyCounts.get(key) === 1 && completedFamilies.has(key);
   };

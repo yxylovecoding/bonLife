@@ -9,7 +9,7 @@ import type { AppConfig, TagKind } from '../src/models/types.js';
 import type { OutlookAvailability } from '../src/utils/outlookCalendar.js';
 import { dayAvailability, type AvailabilityProfile } from './_dailyAvailability.js';
 import { estimateTaskMinutes } from './_ticktickDailyPlan.js';
-import { calendarDateInTimeZone, cycleEnd, nextRoutineSceneDate, isAlwaysTodayTask, lastRoutineCompletion, routineTaskDate, shiftTickTickDate,
+import { calendarDateInTimeZone, cycleEnd, nextRoutineSceneDate, isAlwaysTodayTask, isLaundryTitle, lastRoutineCompletion, routineTaskDate, shiftTickTickDate,
   type TickTickApi, type TickTickTask, type TickTickTripSource } from './_ticktickTrips.js';
 
 export const LAUNDRY_STATE_KEY = 'ticktick:laundry-weather:v1';
@@ -19,7 +19,7 @@ const WEATHER_DAY_OFFSETS = [-1, 0, 1, 2] as const;
 const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T12:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 const normalize = (text: string) => text.normalize('NFKC').trim();
 const pending = (task: TickTickTask) => (task.status ?? 0) === 0 && !task.completedTime;
-export const isLaundryTask = (task: TickTickTask) => normalize(task.title) === '洗衣服'
+export const isLaundryTask = (task: TickTickTask) => isLaundryTitle(task)
   && !(task.tags ?? []).some(tag => normalize(tag) === '不关我事');
 
 
@@ -255,6 +255,8 @@ export async function syncLaundrySchedule(api: TickTickApi, options: PlanOptions
   for (const task of tasks) {
     const anchor = laundryAnchor(task, tasks, options.history, state, options.now, options.availability?.events);
     if (!anchor) { decisions.push({ id: task.id, reason: '周期或日期不可用，保留原排期' }); continue; }
+    const completedDay = calendarDateInTimeZone(anchor.completion, task.timeZone);
+    const earliest = completedDay === options.today ? addDays(options.today, 1) : options.today;
     const scenes = taskSceneTags(task, options.calendarState);
     const travelOnly = scenes.includes('旅');
     // Travel-only laundry narrows the scene while still respecting explicit city tags.
@@ -264,7 +266,7 @@ export async function syncLaundrySchedule(api: TickTickApi, options: PlanOptions
     }) };
     let travelPlan: { date: string; reason: string } | { keep: string } | null = null;
     if (travelOnly && options.mode !== 'appointment') {
-      const sought = seekTaskLocationDate(travelTask, options.calendarState, options.today);
+      const sought = seekTaskLocationDate(travelTask, options.calendarState, earliest);
       if ('blocked' in sought) travelPlan = { keep: '旅日地点未确认，保留原排期' };
       else if ('date' in sought) {
         if (travelLocations?.[sought.date]?.error) travelPlan = { keep: '旅日地点未确认，保留原排期' };
@@ -290,7 +292,7 @@ export async function syncLaundrySchedule(api: TickTickApi, options: PlanOptions
       && defaultDay !== null && calendarDateInTimeZone(event.start) === defaultDay
       && Date.parse(event.end) > Date.parse(event.start)
       && (!anchor.completion || Date.parse(event.start) > Date.parse(anchor.completion)));
-    if ((!options.mode || options.mode === 'appointment') && day >= options.today && appointments.length === 1 && Date.parse(appointments[0].start) !== defaultStart
+    if ((!options.mode || options.mode === 'appointment') && day >= earliest && appointments.length === 1 && Date.parse(appointments[0].start) !== defaultStart
       && (!travelOnly || !travelLocations?.[day]?.error && taskLocationAllowed(travelTask, options.calendarState, day))) {
       managedTaskIds.add(task.id);
       // A same-day move is an explicit choice, even after the original slot has
@@ -317,7 +319,7 @@ export async function syncLaundrySchedule(api: TickTickApi, options: PlanOptions
     }
     // The completion-based anchor defines the cycle target for every cadence,
     // including four days; travel, weather and availability still choose the date.
-    const beforeTrip = laundryBeforeTrip(anchor.target, options.trips ?? [], calendarDateInTimeZone(anchor.completion, task.timeZone));
+    const beforeTrip = laundryBeforeTrip(anchor.target, options.trips ?? [], completedDay);
     if (beforeTrip && (!options.mode || options.mode === 'travel')) {
       managedTaskIds.add(task.id);
       if (beforeTrip < options.today) {
@@ -337,6 +339,16 @@ export async function syncLaundrySchedule(api: TickTickApi, options: PlanOptions
       continue;
     }
     if (options.mode === 'travel') continue;
+    // Missing weather cannot justify keeping a completed occurrence on today's list.
+    if (completedDay === options.today && day <= completedDay && anchor.target > completedDay) {
+      const reason = '本次已完成，恢复下一周期目标日';
+      const changed = await moveLaundry(api, task, anchor.target, laundryNote(task, anchor, anchor.target, options, reason));
+      if (changed) updated++;
+      decisions.push(changed === undefined
+        ? { id: task.id, target: anchor.target, reason: '任务已由用户更新，保留最新状态' }
+        : { id: task.id, target: anchor.target, date: anchor.target, reason });
+      continue;
+    }
     if (!WEATHER_DAY_OFFSETS.some(offset => laundryLocation(options.configState, addDays(anchor.target, offset), options.calendarState))) {
       decisions.push({ id: task.id, target: anchor.target, reason: '尚未设置居的城市，保留原排期' }); continue;
     }
@@ -352,7 +364,7 @@ export async function syncLaundrySchedule(api: TickTickApi, options: PlanOptions
       try { weatherByDay.set(date, await forecasts.get(key)!); names.set(date, location.name); }
       catch { /* An outage never means dry weather and never blocks unrelated planning. */ }
     }
-    const date = chooseLaundryDay(task, anchor.target, options, day => weatherByDay.get(day));
+    const date = chooseLaundryDay(task, anchor.target, { ...options, today: earliest }, day => weatherByDay.get(day));
     if (!date) { decisions.push({ id: task.id, target: anchor.target, reason: '暂无完整天气或合适空闲，保留原排期' }); continue; }
     const changed = await moveLaundry(api, task, date, laundryNote(task, anchor, date, options,
       '周期前一天至后两天内优先连续晴天并避开日程冲突，已核对 50 分钟空档', weatherByDay.get(date)));

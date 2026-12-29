@@ -1,4 +1,4 @@
-import { calendarDateInTimeZone, routineOccurrenceKey, type TickTickApi, type TickTickTask } from './_ticktickTrips.js';
+import { calendarDateInTimeZone, isLaundryTitle, laundrySeries, routineOccurrenceKey, type TickTickApi, type TickTickTask } from './_ticktickTrips.js';
 
 import { isPendingTickTickTask as pending } from './_ticktickTaskState.js';
 const identity = (task: TickTickTask) => JSON.stringify([task.projectId, task.id]);
@@ -29,7 +29,12 @@ export function abandonedTodayTaskIds(tasks: TickTickTask[], records: TickTickTa
       ids.add(identity(record));
       continue;
     }
-    families.add(routineOccurrenceKey(record));
+    if (isLaundryTitle(record)) {
+      const series = laundrySeries(record, open);
+      if (series?.repeatFlag) ids.add(identity(series));
+    } else {
+      families.add(routineOccurrenceKey(record));
+    }
     // TickTick can detach an abandoned copy from its parent. Only infer a
     // missing parent when the entire project has one open task of this name.
     if (!record.parentId) {
