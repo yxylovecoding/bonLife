@@ -11,6 +11,16 @@ function piece(id: string, category: Category = '上衣'): ClothesItem {
 }
 
 describe('模拟衣柜', () => {
+  it('挂架和当前预览直接加载实拍，未处理照片也有原图，已丢弃的图片不请求', () => {
+    const top = { ...piece('上衣'), photoId: 'top-photo' };
+    const shoe = { ...piece('球鞋', '鞋'), photoId: 'shoe-photo' };
+    const html = renderToStaticMarkup(<ClothesRack items={[top, shoe, { ...piece('旧衣'), status: '已丢弃', photoId: 'discarded-photo' }]}
+      action="选这件" onChoose={() => {}} />);
+    expect(html.match(/<img [^>]*src="[^"]*view=photo&amp;id=top-photo/g)).toHaveLength(2);
+    expect(html).toContain('view=photo&amp;id=shoe-photo');
+    expect(html).not.toContain('discarded-photo');
+  });
+
   it('同排按最佳推荐位置排序，未推荐的保留常搭顺序，已丢弃和删除的除外', () => {
     const a = piece('a'), b = piece('b'), c = piece('c'), d = piece('d');
     const choices = [a, b, c, d, { ...piece('e'), deleted: true }, { ...piece('f'), status: '已丢弃' as const }];

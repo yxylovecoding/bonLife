@@ -1,11 +1,21 @@
-import { useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import GarmentPhoto from './GarmentPhoto';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { photoUrl } from './client';
+import { garmentPreview } from './garmentImage';
 import { categoryLabel, type ClothesItem } from './types';
 import { garmentColors, itemLabel } from './wardrobe';
 import { rails, railFor } from './rack';
 import './rack.css';
 
 function HangingPiece({ item }: { item: ClothesItem }) {
+  const source = item.photoId && !item.deleted && item.status !== '已丢弃' ? photoUrl(item.photoId) : '';
+  const [preview, setPreview] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!failed || attempt) return;
+    const retry = window.setTimeout(() => { setAttempt(1); setFailed(false); }, 800);
+    return () => window.clearTimeout(retry);
+  }, [failed, attempt]);
   const category = categoryLabel(item.category);
   const shoe = category === '鞋', pants = category === '下装', dress = category === '连衣裙';
   const clip = pants || category === '配饰';
@@ -14,20 +24,33 @@ function HangingPiece({ item }: { item: ClothesItem }) {
     : category === '配饰' ? 'M51 36H129L117 154 84 150 74 120 57 138Z'
     : category === '文胸' ? 'M51 34H58L62 60Q83 51 90 79Q97 51 118 60L122 34H129L144 93Q111 107 90 93Q69 107 36 93Z'
     : 'M71 26Q90 48 109 26L145 43 171 102 146 115 128 79' + (dress ? 'L158 202Q90 220 22 202' : 'L132 160Q90 167 48 160') + 'L52 79 34 115 9 102 35 43Z';
-  return <svg viewBox={shoe ? '0 0 180 90' : '0 0 180 218'} aria-hidden="true">
-    {!shoe && <g fill="none" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M82 10C82 -2 99 -2 99 8Q99 13 90 18V26" stroke="#88684a" strokeWidth="3"/>
-      <path d="M83 9C83 0 98 -2 98 8" stroke="#fff3ce" strokeWidth="1.5"/>
-      <path d="M90 23L29 45Q22 50 31 50H149Q158 50 151 45Z" stroke="#9f6036" strokeWidth="4"/>
-      <path d="M25 47L85 23Q90 21 95 23L155 47" stroke="#d89d63" strokeWidth="7"/>
-      <path d="M25 44L85 20Q90 18 95 20L155 44" stroke="#f7cf95" strokeWidth="2"/>
-    </g>}
-    <GarmentPhoto item={item} bottom={shoe} box={shoe ? [8, 3, 164, 86] : clip ? [14, 41, 152, 171] : [2, 25, 176, 187]}>
-      <path d={shape} fill={garmentColors[item.color]} stroke="#624638" strokeOpacity=".22" strokeWidth="1.5"/>
-      {category === '外套' && <path d="M90 37V163M66 28L90 66 114 28" fill="none" stroke="#684532" strokeOpacity=".35" strokeWidth="2"/>}
-    </GarmentPhoto>
-    {clip && <path d="M50 36H60V53H50ZM120 36H130V53H120Z" fill="#c09563" stroke="#96693e"/>}
-  </svg>;
+  return <span className="rack-visual">
+    <svg viewBox={shoe ? '0 0 180 90' : '0 0 180 218'} aria-hidden="true">
+      {!shoe && <g fill="none" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M82 10C82 -2 99 -2 99 8Q99 13 90 18V26" stroke="#88684a" strokeWidth="3"/>
+        <path d="M83 9C83 0 98 -2 98 8" stroke="#fff3ce" strokeWidth="1.5"/>
+        <path d="M90 23L29 45Q22 50 31 50H149Q158 50 151 45Z" stroke="#9f6036" strokeWidth="4"/>
+        <path d="M25 47L85 23Q90 21 95 23L155 47" stroke="#d89d63" strokeWidth="7"/>
+        <path d="M25 44L85 20Q90 18 95 20L155 44" stroke="#f7cf95" strokeWidth="2"/>
+      </g>}
+      {(!source || failed) && <>
+        <path d={shape} fill={garmentColors[item.color]} stroke="#624638" strokeOpacity=".22" strokeWidth="1.5"/>
+        {category === '外套' && <path d="M90 37V163M66 28L90 66 114 28" fill="none" stroke="#684532" strokeOpacity=".35" strokeWidth="2"/>}
+      </>}
+    </svg>
+    {source && !failed && <img className={shoe ? 'rack-footwear' : clip ? 'rack-clipped' : 'rack-hanging'}
+      alt="" draggable={false} src={preview || source}
+      onLoad={event => {
+        if (preview === null) setPreview(garmentPreview(event.currentTarget) ?? '');
+      }}
+      onError={() => {
+        if (preview) setPreview('');
+        else setFailed(true);
+      }} />}
+    {clip && <svg className="rack-clips" viewBox="0 0 180 218" aria-hidden="true">
+      <path d="M50 36H60V53H50ZM120 36H130V53H120Z" fill="#c09563" stroke="#96693e"/>
+    </svg>}
+  </span>;
 }
 
 interface RackProps {
@@ -80,7 +103,7 @@ function Rail({ name, items, selected, onChoose, preview, onPreview, size }: Omi
           }} onFocus={() => onPreview(item)}
           style={{ '--x': x, '--depth': i, '--left': left, left: left + '%',
             right: (i === 0 ? 0 : 100 - (slots[i - 1] + x) / 2) + '%' } as CSSProperties}>
-          <span className="rack-piece"><HangingPiece item={item} /></span>
+          <span className="rack-piece"><HangingPiece key={item.photoId} item={item} /></span>
           {picked(item) && <b aria-label="已选">✓</b>}
         </button>;
       })}
@@ -109,7 +132,7 @@ export default function ClothesRack({ items, action, onChoose, selected }: RackP
       </div>)}
     </div>
     <div className="rack-detail">
-      <div className="rack-sample"><HangingPiece item={current} /></div>
+      <div className="rack-sample"><HangingPiece key={current.photoId} item={current} /></div>
       <strong aria-live="polite">{itemLabel(current)}</strong>
       <button type="button" onClick={() => onChoose(current)} aria-label={choose + itemLabel(current)}>{choose}</button>
     </div>

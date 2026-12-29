@@ -28,3 +28,24 @@ export function prepareGarment(data: Uint8ClampedArray, width: number, height: n
   if (right < left || bottom < top) return null;
   return { pixels, left, top, width: right - left + 1, height: bottom - top + 1 };
 }
+
+// A failed or unsupported canvas must not prevent the original photo from displaying.
+export function garmentPreview(image: HTMLImageElement): string | null {
+  try {
+    const scale = Math.min(1, 512 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale)); canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const ctx = canvas.getContext('2d'); if (!ctx) return null;
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const result = prepareGarment(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
+    if (!result) return null;
+    ctx.putImageData(new ImageData(result.pixels, canvas.width, canvas.height), 0, 0);
+    const cropped = document.createElement('canvas'); cropped.width = result.width; cropped.height = result.height;
+    const crop = cropped.getContext('2d'); if (!crop) return null;
+    crop.drawImage(canvas, result.left, result.top, result.width, result.height, 0, 0, result.width, result.height);
+    const url = cropped.toDataURL('image/png');
+    return url.startsWith('data:image/png') ? url : null;
+  } catch {
+    return null;
+  }
+}

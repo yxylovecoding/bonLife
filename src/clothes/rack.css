@@ -73,7 +73,14 @@
   z-index: calc(7 - var(--depth));
   transition: transform .24s ease, filter .2s, left .24s;
 }
-.rack-piece svg { width: 100%; display: block; }
+/* Keep the original image visible independently of SVG observers and canvas support. */
+.clothes-rack .rack-visual { display: block; margin: 0; position: relative; }
+.rack-visual svg { width: 100%; display: block; }
+.rack-visual .rack-clips { position: absolute; inset: 0; }
+.rack-visual img { position: absolute; object-fit: contain; object-position: center top; }
+.rack-hanging { left: 1%; top: 11.5%; width: 98%; height: 86%; }
+.rack-clipped { left: 8%; top: 19%; width: 84%; height: 78%; }
+.rack-visual .rack-footwear { left: 4%; bottom: 1%; width: 92%; height: 96%; object-position: center bottom; }
 .rack-slot[aria-pressed=true] .rack-piece {
   left: calc(max(min(22cqw, 101px), var(--x) * 1cqw) - var(--left) * 1cqw);
   transform: translateX(-50%);
@@ -98,7 +105,6 @@
 .rack-shoes .rack-piece { top: auto; bottom: 4%; transform-origin: bottom center; }
 .rack-detail { padding: 12px 3px 4px; }
 .rack-sample { width: 56px; flex: none; }
-.rack-sample svg { width: 100%; display: block; }
 .rack-detail strong { flex: 1; overflow-wrap: anywhere; font-weight: 500; }
 @container (max-width: 230px) {
   .clothes-rack .rack-piece { width: 50cqw; }
