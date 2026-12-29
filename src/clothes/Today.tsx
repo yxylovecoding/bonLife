@@ -212,9 +212,9 @@ export default function Today({ calendarLocation, owner, items, initial, records
           : <div className="clothes-empty">{!items.length ? <><p>衣柜还是空的</p><button className="clothes-link" onClick={onWardrobe}>添加衣物</button></> : !effective.purpose ? '请选择用途' : !effective.scene || effective.active === null ? '请补全当天条件' : !weatherFor(effective, weather) ? '请选择城市或手填天气' : '暂无合适衣物'}</div>}
       {outfit?.missing.length ? <p className="clothes-status">缺少：{outfit.missing.join('、')}</p> : null}
       {fixed.length > 0 && !candidates.length && <p className="clothes-status" role="status">已选衣物不适合当前条件</p>}
-      {replaceItem && <PiecePicker key={replaceItem.id} previous={replaceItem} choices={replacements(replaceItem, { items: fixed, missing: [], key: '' }, filtered, effective, weather)} selected={outfit!.items} pairCounts={pairs}
+      {replaceItem && <PiecePicker candidates={candidates} key={replaceItem.id} previous={replaceItem} choices={replacements(replaceItem, { items: fixed, missing: [], key: '' }, filtered, effective, weather)} selected={outfit!.items} pairCounts={pairs}
         onClose={() => setReplace(null)} onSelect={(item) => { setFixed((value) => pinReplacement(value, replaceItem, item)); setIndex(0); setReplace(null); }} />}
-      {adding && <PiecePicker title={`添加${adding}`} choices={eligibleItems(filtered, adding, effective, weatherFor(effective, weather)!, outfit?.items ?? [])} selected={outfit?.items ?? []} pairCounts={pairs}
+      {adding && <PiecePicker candidates={candidates} title={`添加${adding}`} choices={eligibleItems(filtered, adding, effective, weatherFor(effective, weather)!, outfit?.items ?? [])} selected={outfit?.items ?? []} pairCounts={pairs}
         onClose={() => setAdding(null)} onSelect={(item) => {
           setFixed((value) => {
             const existing = outfit?.items.filter((i) => categoryLabel(i.category) === adding && !value.some((v) => v.id === i.id)) ?? [];

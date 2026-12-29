@@ -4,10 +4,15 @@ import { categoryLabel, type CATEGORIES } from './types.js';
 import { estimateWarmth, hasThickness } from './warmth.js';
 import type { ClothesItem, ClothesLocation, WearLayer, WearRecord } from './types.js';
 
+export const garmentColors: Record<ClothesItem['color'], string> = {
+  黑: '#4d464e', 白: '#fffdf9', 灰: '#aca8b3', 米: '#efe0cc', 棕: '#b48b77', 蓝: '#93b0cd',
+  绿: '#94b7aa', 红: '#c2666b', 粉: '#edb7ca', 紫: '#baa3cf', 黄: '#ecd18f', 橙: '#edac87', 多色: '#af98a9',
+};
+
 export const itemLabel = (item: ClothesItem) => item.nickname?.trim() || item.name;
 export function matchesItem(item: ClothesItem, query: string) {
   const needle = query.trim().toLowerCase();
-  return item.name.toLowerCase().includes(needle) || itemLabel(item).toLowerCase().includes(needle) || (item.subtype ?? '').toLowerCase().includes(needle);
+  return item.name.toLowerCase().includes(needle) || itemLabel(item).toLowerCase().includes(needle) || categoryLabel(item.category).includes(needle) || (item.subtype ?? '').toLowerCase().includes(needle);
 }
 
 export function cityId(city: ClothesLocation) {

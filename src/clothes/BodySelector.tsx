@@ -1,3 +1,4 @@
+import { garmentColors as colors } from './wardrobe';
 import GarmentPhoto from './GarmentPhoto';
 import { categoryLabel, type Category, type ClothesItem, type WearLayer } from './types';
 import { itemLabel } from './wardrobe';
@@ -21,10 +22,16 @@ export function changeCut({ items, layers, alternate }: SetOfPieces & CutState, 
   };
 }
 
-const colors: Record<ClothesItem['color'], string> = {
-  黑: '#4d464e', 白: '#fffdf9', 灰: '#aca8b3', 米: '#efe0cc', 棕: '#b48b77', 蓝: '#93b0cd',
-  绿: '#94b7aa', 红: '#c2666b', 粉: '#edb7ca', 紫: '#baa3cf', 黄: '#ecd18f', 橙: '#edac87', 多色: '#af98a9',
-};
+// Picking from the whole wardrobe uses the same alternate outfit as the cut switch.
+export function toggleRackItem(state: SetOfPieces & CutState, item: ClothesItem) {
+  if (state.items.some(piece => piece.id === item.id)) return { items: state.items.filter(piece => piece.id !== item.id) };
+  const category = categoryLabel(item.category);
+  const cut = category === '连衣裙' ? '连衣' : category === '上衣' || category === '下装' ? '分体' : currentCut(state);
+  const switched = cut === currentCut(state) ? undefined : changeCut(state, cut);
+  const items = switched?.items ?? state.items;
+  return { ...switched, items: [...items.filter(piece => piece.id !== item.id), item] };
+}
+
 type Position = [Category, 'left' | 'right', number, number, number];
 
 export default function BodySelector({ items, layers, cut, active, onCut, onPick, readOnly = false, photoItems = [] }: SetOfPieces & {

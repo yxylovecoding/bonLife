@@ -6,7 +6,11 @@ import LoginPage from '../pages/LoginPage';
 import { invalidateAccountRequests, requestSession, restoreSession } from '../utils/authClient';
 import type { ClothesData, ClothesDayContext, ClothesItem, WearRecord } from './types';
 import { CATEGORIES, categoryLabel, wearId } from './types';
-import { deviceDate, emptyContext, totalWearCounts } from './rules';
+import ClothesRack from './ClothesRack';
+import { rankRack } from './rack';
+import { loadWeather, matchesDay } from './weatherLoader';
+import type { PairCounts, WeatherSnapshot } from './types';
+import { deviceDate, emptyContext, totalWearCounts, effectiveContext, recommend } from './rules';
 import { addTripDays } from './tripRules';
 import { ClothesError, clothesRequest, photoUrl, readLocal, writeLocal } from './client';
 import ItemEditor, { newItem, readItemDraft, type ItemDraft } from './ItemEditor';
@@ -62,6 +66,7 @@ function ClothesApp({ owner, onExpired }: { owner: string; onExpired: () => void
   const date = selectedDate ?? today;
   const tomorrow = date === addTripDays(today, 1), past = date < today;
   const [tab, setTab] = useState<'today' | 'wardrobe' | 'outfits'>('today');
+  const [rack, setRack] = useState(false);
   const [size, setSize] = useState(() => readLocal<'small' | 'medium' | 'large'>(`bonclothes:view:${owner}`, 'medium'));
   const [category, setCategory] = useState('全部'), [status, setStatus] = useState('全部状态');
   const [query, setQuery] = useState('');
@@ -137,9 +142,11 @@ function ClothesApp({ owner, onExpired }: { owner: string; onExpired: () => void
     }
     setEditor(draft ?? { item: { ...item }, photo: '', mutationId: crypto.randomUUID() });
   }
-  const wardrobe = (data?.items ?? []).filter((item) => !item.deleted && (item.status === '已丢弃') === discarded);
+  const wardrobe = useMemo(() => (data?.items ?? []).filter((item) => !item.deleted && (item.status === '已丢弃') === discarded), [data?.items, discarded]);
+  const history = useMemo(() => [...(data?.records ?? []), ...(data?.outfits ?? [])], [data?.records, data?.outfits]);
+  const pairs = useMemo(() => data?.pairCounts ?? outfitPairCounts(history), [data?.pairCounts, history]);
   const discardedCount = (data?.items ?? []).filter((item) => !item.deleted && item.status === '已丢弃').length;
-  const { filtered, control } = useWardrobe(wardrobe, context.location, date, true);
+  const { filtered, control, scopeKey } = useWardrobe(wardrobe, context.location, date, true);
   const items = (discarded ? wardrobe : filtered).filter((item) => (discarded || matchesItem(item, query)) && (category === '全部' || (category === '睡衣' ? item.sleepwear : itemCategories(item).some((role) => role === category))) && (discarded || status === '全部状态' || item.status === status));
   return <main className="life-shell clothes-shell">
     <header className="life-header"><h1><img src="/bonclothes.svg" alt="" width="27" height="27" />BonClothes</h1><div className="life-header-actions"><a href={APP_LINKS.log.url}>BonLog</a><InstallApp app="clothes" /><button onClick={async () => {
@@ -162,16 +169,37 @@ function ClothesApp({ owner, onExpired }: { owner: string; onExpired: () => void
           const draft = readItemDraft(owner); setEditor(draft ?? { item: newItem(), photo: '', mutationId: crypto.randomUUID() });
         }}>{hasDraft ? '继续编辑' : '新增衣物'}</button></div>}</div>
           {!discarded && <div className="clothes-wardrobe-search">{control}<input type="search" aria-label="搜索衣柜" placeholder="名称、昵称或分类" value={query} onChange={e => setQuery(e.target.value)} /></div>}
-          {!discarded && <div className="clothes-view" aria-label="衣柜视图"><span>图片大小</span>{([['small', '小'], ['medium', '中'], ['large', '大']] as const).map(([value, label]) => <button key={value} aria-pressed={size === value} onClick={() => { setSize(value); writeLocal(`bonclothes:view:${owner}`, value); }}>{label}</button>)}</div>}
+          {!discarded && <div className="clothes-view" aria-label="衣柜视图"><button type="button" aria-pressed={rack} onClick={() => setRack(!rack)}>模拟衣柜</button><span>图片大小</span>{([['small', '小'], ['medium', '中'], ['large', '大']] as const).map(([value, label]) => <button key={value} aria-pressed={!rack && size === value} onClick={() => { setRack(false); setSize(value); writeLocal(`bonclothes:view:${owner}`, value); }}>{label}</button>)}</div>}
           {discarded ? <div className="clothes-discarded-list">{items.map((item) => <button type="button" key={item.id} className="clothes-row" onClick={() => openItem(item)}><strong>{itemLabel(item)}</strong><span>{categoryLabel(item.category)} · {item.color} <span aria-hidden="true">›</span></span></button>)}</div>
+            : rack && items.length ? <WardrobeRack filterKey={JSON.stringify([date, category, status, query, scopeKey])} items={items} wardrobe={filtered}
+              context={context} records={history} wearCounts={data.wearCounts} pairs={pairs} onOpen={openItem} />
             : <div className={`clothes-grid clothes-wardrobe-grid clothes-size-${size}`}>{items.map((item) => <button className="clothes-card" key={item.id} onClick={() => openItem(item)}><img loading="lazy" src={photoUrl(item.photoId)} alt={itemLabel(item)} /><div className="clothes-card-caption"><div><strong>{itemLabel(item)}</strong>{item.storageCity && <span>{cityLabel(item.storageCity)}</span>}</div><span>{itemWarmth(item)}°C{item.sleepwear ? ' · 睡衣' : ''}{item.status === '收起' ? ' · 收起' : ''}</span></div></button>)}</div>}
           {!items.length && <div className="clothes-empty">{wardrobe.length ? '暂无符合条件的衣物' : discarded ? '还没有丢弃的衣物' : '添加第一件衣物'}</div>}
         </section>}
     <footer className="clothes-footer"><a href={APP_LINKS.bills.url}>BonBills</a>{tab === 'wardrobe' && <PhotoOptimizer storage={data?.photoStorage} onExpired={onExpired} />}<button disabled={loading} onClick={() => refreshData()}>{loading ? '刷新中…' : '刷新'}</button></footer>
     {editor && <ItemEditor recent={data?.recentLayers ?? []} temperatures={data?.layerWarmth ?? {}} wardrobe={data?.items ?? []} currentCity={date === today ? context.location : todayCity?.date === today ? todayCity.city : null} initial={editor} owner={owner} onClose={() => { setEditor(null); setHasDraft(Boolean(readItemDraft(owner))); }} onSaved={saved} onExpired={onExpired} />}
-    {wearEditor && data && <WearEditor recent={data.recentLayers ?? []} temperatures={data.layerWarmth ?? {}} initial={wearEditor.draft} storageKey={wearEditor.storageKey} items={data.items} pairCounts={data.pairCounts ?? outfitPairCounts([...data.records, ...(data.outfits ?? [])])} onSaved={(record) => {
+    {wearEditor && data && <WearEditor records={history} wearCounts={data.wearCounts} recent={data.recentLayers ?? []} temperatures={data.layerWarmth ?? {}} initial={wearEditor.draft} storageKey={wearEditor.storageKey} items={data.items} pairCounts={pairs} onSaved={(record) => {
       onRecord(record); refreshData(); setWearEditor(null); setHasWearDraft(Boolean(readWearDraft(owner, date))); setTab(record.kind === 'styled' ? 'outfits' : 'today');
       if (record.kind !== 'styled') setSelectedDate(record.date === today ? null : record.date);
     }} onClose={() => { setWearEditor(null); setHasWearDraft(Boolean(readWearDraft(owner, date))); }} onExpired={onExpired} onRefresh={() => refreshData()} />}
   </main>;
+}
+
+function WardrobeRack({ filterKey, items, wardrobe, context, records, wearCounts, pairs, onOpen }: {
+  filterKey: string; items: ClothesItem[]; wardrobe: ClothesItem[]; context: ClothesDayContext; records: WearRecord[];
+  wearCounts?: Record<string, number>; pairs: PairCounts; onOpen: (item: ClothesItem) => void;
+}) {
+  const [weather, setWeather] = useState<WeatherSnapshot | null>(null);
+  useEffect(() => {
+    if (context.manualWeather || !context.location) return;
+    let live = true;
+    void loadWeather(context.location, context.date, context.timezone).then(result => {
+      if (live && matchesDay(context, result.weather)) setWeather(result.weather);
+    }).catch(() => { /* The wardrobe can still be browsed offline. */ });
+    return () => { live = false; };
+  }, [context]);
+  const candidates = useMemo(() => recommend(wardrobe, effectiveContext(context, null), matchesDay(context, weather) ? weather : null, records, wearCounts, { pairCounts: pairs }),
+    [wardrobe, context, weather, records, wearCounts, pairs]);
+  const ranked = rankRack(items, candidates, [], pairs).map(entry => entry.item);
+  return <ClothesRack key={filterKey} items={ranked} action="编辑" onChoose={onOpen} />;
 }

@@ -1,0 +1,116 @@
+.clothes-view.rack-view { margin: 0 0 10px; gap: 3px; }
+.clothes-view.rack-view button { padding: 7px 12px; }
+.clothes-rack { font-size: 13px; color: #604535; }
+.rack-cabinet {
+  background: linear-gradient(100deg, #c79669, #edcb9f 24%, #d6a77d 80%, #c18d60);
+  border: 1px solid #b98559;
+  border-radius: 9px 9px 5px 5px;
+  padding: 10px 7px 8px;
+  box-shadow: inset 0 3px #f9deb5, inset 0 -4px #b38057, 0 5px 9px -6px #52341c8c;
+}
+.rack-shelf { display: flex; gap: 6px; }
+.rack-row {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 47px, #ba8b6017 48px, #fff5e7 49px, transparent 50px),
+    radial-gradient(ellipse at 70% 25%, #fff9ec, #f5e7d6 55%, #d9bfa3);
+  box-shadow: inset 0 9px 15px -8px #8d613e99, inset 0 -3px 6px #83573440;
+}
+.rack-row:first-child:not(:last-child) { flex: 1.2; }
+.rack-heading, .rack-detail { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rack-heading {
+  justify-content: center;
+  min-height: 30px;
+  gap: 0;
+  background: linear-gradient(#eed1ad, #f8e3c8 55%, #e8c69c);
+  box-shadow: inset 0 2px #fae7cd, inset 0 -2px #c29770;
+}
+.rack-heading small { color: #765138; font-size: 11px; font-variant-numeric: tabular-nums; text-align: center; }
+.clothes-rack .rack-heading button { flex: 1; height: 30px; padding: 0; color: #795537; font-size: 23px; line-height: 1; }
+.rack-stage {
+  flex: 1;
+  container-type: inline-size;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+}
+.rack-stage::before {
+  content: '';
+  display: block;
+  height: clamp(120px, 63cqw, 290px);
+}
+.rack-stage::after {
+  content: '';
+  position: absolute;
+  left: 1.5%;
+  right: 1.5%;
+  top: 6%;
+  height: clamp(3px, 1.6cqw, 6px);
+  transform-origin: left;
+  transform: skewY(3deg);
+  border-radius: 3px;
+  background: linear-gradient(#946844, #ffe6b2 35%, #bd8854 70%, #90633f);
+  box-shadow: 0 4px 5px #73452846;
+}
+.clothes-rack .rack-slot { position: absolute; inset-block: 0; padding: 0; border-radius: 0; }
+.rack-slot:focus-visible { outline-offset: -3px; }
+.clothes-rack .rack-piece {
+  position: absolute;
+  display: block;
+  margin: 0;
+  pointer-events: none;
+  width: min(43cqw, 196px);
+  top: calc(6% + var(--x) * .0524cqw);
+  left: calc((var(--x) - var(--left)) * 1cqw);
+  transform-origin: top center;
+  transform: translateX(-50%) scaleX(.45) scaleY(calc(.94 - var(--depth) * .055)) skewY(-7deg);
+  filter: drop-shadow(-5px 5px 4px #4b311e38);
+  z-index: calc(7 - var(--depth));
+  transition: transform .24s ease, filter .2s, left .24s;
+}
+.rack-piece svg { width: 100%; display: block; }
+.rack-slot[aria-pressed=true] .rack-piece {
+  left: calc(max(min(22cqw, 101px), var(--x) * 1cqw) - var(--left) * 1cqw);
+  transform: translateX(-50%);
+  z-index: 8;
+  filter: drop-shadow(-6px 8px 6px #582d1c45);
+}
+.rack-slot b {
+  position: absolute;
+  bottom: 5%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9;
+  border-radius: 50%;
+  color: white;
+  background: var(--life-accent);
+  font-size: 12px;
+  line-height: 19px;
+  width: 19px;
+}
+.rack-shoes .rack-stage::before { height: clamp(82px, 28cqw, 148px); }
+.rack-shoes .rack-stage::after { display: none; }
+.rack-shoes .rack-piece { top: auto; bottom: 4%; transform-origin: bottom center; }
+.rack-detail { padding: 12px 3px 4px; }
+.rack-sample { width: 56px; flex: none; }
+.rack-sample svg { width: 100%; display: block; }
+.rack-detail strong { flex: 1; overflow-wrap: anywhere; font-weight: 500; }
+@container (max-width: 230px) {
+  .clothes-rack .rack-piece { width: 50cqw; }
+  .rack-stage::before { height: max(108px, 72cqw); }
+  .rack-slot[aria-pressed=true] .rack-piece { left: calc((max(25, var(--x)) - var(--left)) * 1cqw); }
+}
+.clothes-rack .rack-detail button {
+  flex: none;
+  background: var(--life-accent);
+  color: white;
+  border-radius: 20px;
+  padding: 9px 15px;
+  font-size: 12px;
+}
+@media (prefers-reduced-motion: reduce) { .rack-piece { transition: none; } }

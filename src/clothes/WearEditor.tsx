@@ -3,15 +3,17 @@ import { useWardrobe } from './WardrobeFilter';
 import { LayerPicker, SelectedLayers } from './LayerPicker';
 import { itemLabel, matchesItem, layerValue } from './wardrobe';
 import type { WearLayer } from './types';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { MAX_OUTFIT_ITEMS, PURPOSES, PURPOSE_LABELS, SENSATIONS, DAY_PERIODS, categoryLabel, wearId, type DayPeriod, type WearFeelings, type PeriodFeeling, type Category, type PairCounts, type ClothesDayContext, type ClothesItem, type Purpose, type Sensation, type WearKind, type WearRecord, type WeatherSnapshot } from './types';
 import { ClothesError, clothesRequest, photoUrl, readLocal, writeLocal } from './client';
 import { wornIndoors, wearable } from './warmth';
 import OutfitWarmth from './OutfitWarmth';
 import { blankFeeling, outdoorTemperatureForPeriod, recordFeelings, timePeriod } from './feelings';
-import { itemCategories, wearAs, pairingScore } from './pairing';
-import { deviceDate } from './rules';
-import BodySelector, { changeCut, currentCut, type CutState } from './BodySelector';
+import { itemCategories, wearAs } from './pairing';
+import { rankRack } from './rack';
+import { PickerView } from './ClothesRack';
+import { deviceDate, effectiveContext, recommend } from './rules';
+import BodySelector, { changeCut, currentCut, toggleRackItem, type CutState } from './BodySelector';
 import { replacementChoices, replaceSelectedItem } from './outfitSelection';
 
 export interface WearDraft extends CutState {
@@ -38,8 +40,8 @@ export function createWearDraft(context: ClothesDayContext, weather: WeatherSnap
     time: record?.time ?? new Date().toTimeString().slice(0, 5), context: record?.context ?? context,
     weather: record ? record.weather : weather, mutationId: crypto.randomUUID() };
 }
-export default function WearEditor({ recent, temperatures, initial, storageKey, items, pairCounts, onSaved, onClose, onExpired, onRefresh }: {
-  recent: WearLayer[]; temperatures: Record<string, number>;
+export default function WearEditor({ records, wearCounts, recent, temperatures, initial, storageKey, items, pairCounts, onSaved, onClose, onExpired, onRefresh }: {
+  records: WearRecord[]; wearCounts?: Record<string, number>; recent: WearLayer[]; temperatures: Record<string, number>;
   initial: WearDraft; storageKey: string; items: ClothesItem[]; pairCounts: PairCounts; onSaved: (record: WearRecord) => void;
   onClose: () => void; onExpired: () => void; onRefresh: () => void;
 }) {
@@ -48,11 +50,11 @@ export default function WearEditor({ recent, temperatures, initial, storageKey, 
   const [retry, setRetry] = useState(0);
   const [query, setQuery] = useState('');
   const [replace, setReplace] = useState<string | null>(null);
-  const { filtered, control } = useWardrobe(items, draft.context.location, draft.context.date);
+  const { filtered, control, scopeKey } = useWardrobe(items, draft.context.location, draft.context.date);
   const layers = draft.layers ?? [];
   const count = draft.items.length + layers.length;
   const pieces = [...draft.items, ...layers.map(layer => ({ ...layer, warmth: layer.warmth ?? layerValue(layer, temperatures) }))];
-  const [active, setActive] = useState<Category | null>(null);
+  const [active, setActive] = useState<Category | '全部' | null>('全部');
   const [period, setPeriod] = useState<DayPeriod>(timePeriod(initial.time));
   const [shownTemperature, setShownTemperature] = useState<'indoor' | 'outdoor' | null>(null);
   const [conflict, setConflict] = useState<{ revision: string } | null>(null);
@@ -95,22 +97,36 @@ export default function WearEditor({ recent, temperatures, initial, storageKey, 
   const selectedItems = draft.items.filter(piece => categoryLabel(piece.category) === active);
   const selectedLayers = layers.filter(piece => categoryLabel(piece.category) === active);
   const otherLayers = layers.filter(piece => categoryLabel(piece.category) !== active);
-  const choices = (replaceItem ? replacementChoices(replaceItem, draft.items, filtered) : filtered)
-    .filter(item => active && wearable(item) && matchesItem(item, query) && itemCategories(item).includes(categoryLabel(active)))
-    .sort((a, b) => pairingScore(b, draft.items, pairCounts) - pairingScore(a, draft.items, pairCounts)
-      || itemLabel(a).localeCompare(itemLabel(b), 'zh-CN'));
-  function pick(category: Category | null) {
+  const all = active === '全部';
+  const candidates = useMemo(() => draft.purpose === '睡觉' ? [] : recommend(filtered,
+    effectiveContext({ ...draft.context, purpose: draft.purpose || null }, null), draft.weather, records, wearCounts, { pairCounts }),
+    [filtered, draft.context, draft.purpose, draft.weather, records, wearCounts, pairCounts]);
+  const choices = useMemo(() => {
+    if (!active) return [];
+    const matching = (replaceItem ? replacementChoices(replaceItem, draft.items, filtered) : filtered)
+      .filter(item => wearable(item) && matchesItem(item, query) && (active === '全部' || itemCategories(item).includes(categoryLabel(active))));
+    const sorted = rankRack(matching, candidates, draft.items.filter(piece => piece.id !== replaceItem?.id), pairCounts);
+    if (draft.purpose === '睡觉') sorted.sort((a, b) => Number(!!b.item.sleepwear) - Number(!!a.item.sleepwear));
+    return sorted.map(entry => entry.item);
+  }, [active, replaceItem, draft.items, draft.purpose, filtered, query, candidates, pairCounts]);
+  function pick(category: Category | '全部' | null) {
     setActive(category === active ? null : category);
     setQuery(''); setReplace(null);
   }
-  function select(item: ClothesItem, category: Category) {
+  const chosen = all ? draft.items : selectedItems;
+  function select(item: ClothesItem) {
+    if (active === '全部') {
+      change(toggleRackItem({ ...draft, layers }, item));
+      return;
+    }
+    if (!active) return;
     if (replaceItem) {
       change({ items: replaceSelectedItem(draft.items, replaceItem, item) });
       setReplace(null);
       return;
     }
     const selected = selectedItems.some(piece => piece.id === item.id);
-    change({ items: [...draft.items.filter(piece => piece.id !== item.id), ...(selected ? [] : [wearAs(item, category)])] });
+    change({ items: [...draft.items.filter(piece => piece.id !== item.id), ...(selected ? [] : [wearAs(item, active)])] });
   }
   async function save() {
     if (busy) return;
@@ -134,41 +150,46 @@ export default function WearEditor({ recent, temperatures, initial, storageKey, 
       <div className="persistent-form-body">
       <div className="life-editor-heading"><div className="clothes-row"><h2 id="wear-title">{draft.revision ? '编辑穿搭' : '记录穿搭'}</h2><button type="button" className="clothes-save" disabled={busy} aria-label={`当前${styled ? '搭了' : '穿了'}，切换为${styled ? '穿了' : '搭了'}`} onClick={() => change({ kind: styled ? 'worn' : 'styled' })}>{styled ? '搭了' : '穿了'}</button></div><button type="button" disabled={busy} onClick={onClose}>稍后继续</button></div>
       <fieldset disabled={busy}>
-        <div className="clothes-row clothes-selected-heading"><h3>{styled ? '我搭了什么' : '我穿了什么'}</h3><span className="clothes-muted">{count} 件</span></div>
-        <BodySelector cut={cut} items={draft.items} layers={layers} active={active} onPick={pick}
+        <div className="clothes-row clothes-selected-heading"><h3>{styled ? '我搭了什么' : '我穿了什么'}</h3><button type="button" className="clothes-link" aria-expanded={all} onClick={() => pick('全部')}>模拟衣柜 · 已选 {count} 件</button></div>
+        <BodySelector cut={cut} items={draft.items} layers={layers} active={active === '全部' ? null : active} onPick={pick}
           onCut={next => { change(changeCut({ ...draft, layers }, next)); pick(null); }} />
         {active && <section className="clothes-part-panel" aria-label={active + '选衣'} key={active}>
           <div className="clothes-row">
             <strong>{replaceItem ? '替换' + itemLabel(replaceItem) : active}</strong>
             <button type="button" className="clothes-link" onClick={() => pick(null)}>收起</button>
           </div>
-          {selectedItems.map(item => <div className="clothes-layer-row" key={item.id}>
-            <button type="button" className="clothes-picked" aria-label={'替换' + itemLabel(item)} aria-pressed={replace === item.id}
-              onClick={() => { setReplace(replace === item.id ? null : item.id); setQuery(''); }}>
-              <img src={photoUrl(item.photoId)} alt="" /><span>{itemLabel(item)}</span><small>{replace === item.id ? '取消替换' : '替换'}</small>
-            </button>
-            <button type="button" aria-label={'移除' + itemLabel(item)} onClick={() => {
-              change({ items: draft.items.filter(piece => piece.id !== item.id) }); setReplace(null);
-            }}>×</button>
-          </div>)}
-          <SelectedLayers layers={selectedLayers} onChange={next => change({ layers: [...otherLayers, ...next] })} />
-          <LayerPicker category={active} recent={recent} onAdd={layer => {
-            change({ layers: [...layers, layer], items: draft.items.filter(piece => piece.id !== replace) });
-            setReplace(null);
-          }} />
+          {active !== '全部' && <>
+            {selectedItems.map(item => <div className="clothes-layer-row" key={item.id}>
+              <button type="button" className="clothes-picked" aria-label={'替换' + itemLabel(item)} aria-pressed={replace === item.id}
+                onClick={() => { setReplace(replace === item.id ? null : item.id); setQuery(''); }}>
+                <img src={photoUrl(item.photoId)} alt="" /><span>{itemLabel(item)}</span><small>{replace === item.id ? '取消替换' : '替换'}</small>
+              </button>
+              <button type="button" aria-label={'移除' + itemLabel(item)} onClick={() => {
+                change({ items: draft.items.filter(piece => piece.id !== item.id) }); setReplace(null);
+              }}>×</button>
+            </div>)}
+            <SelectedLayers layers={selectedLayers} onChange={next => change({ layers: [...otherLayers, ...next] })} />
+            <LayerPicker category={active} recent={recent} onAdd={layer => {
+              change({ layers: [...layers, layer], items: draft.items.filter(piece => piece.id !== replace) });
+              setReplace(null);
+            }} />
+          </>}
           <div className="clothes-wardrobe-search">
             {control}
             <input type="search" value={query} aria-label="搜索衣物" placeholder="名称、昵称或分类" onChange={e => setQuery(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }} />
           </div>
-          {choices.length > 0 && <div className="clothes-grid clothes-picker-grid clothes-photo-choices">{choices.map(item => {
-            const selected = selectedItems.some(piece => piece.id === item.id);
-            return <button type="button" className="clothes-card" key={item.id} aria-pressed={selected}
-              aria-label={`${selected ? '取消选择' : '选择'}${itemLabel(item)}作${active}`} onClick={() => select(item, active)}>
-              <img loading="lazy" src={photoUrl(item.photoId)} alt="" /><span className="clothes-piece-nickname">{itemLabel(item)}</span>
-              {selected && <span className="clothes-choice-mark" aria-hidden="true">✓</span>}
-            </button>;
-          })}</div>}
+          {choices.length > 0 ? <PickerView key={JSON.stringify([scopeKey, query, replace])} items={choices} selected={chosen}
+            action={replaceItem ? '换成' : '选这件'} onChoose={select}>
+            <div className="clothes-grid clothes-picker-grid clothes-photo-choices">{choices.map(item => {
+              const selected = chosen.some(piece => piece.id === item.id);
+              return <button type="button" className="clothes-card" key={item.id} aria-pressed={selected}
+                aria-label={`${selected ? '取消选择' : '选择'}${itemLabel(item)}作${all ? item.category : active}`} onClick={() => select(item)}>
+                <img loading="lazy" src={photoUrl(item.photoId)} alt="" /><span className="clothes-piece-nickname">{itemLabel(item)}</span>
+                {selected && <span className="clothes-choice-mark" aria-hidden="true">✓</span>}
+              </button>;
+            })}</div>
+          </PickerView> : <p className="clothes-muted">暂无符合条件的衣物</p>}
         </section>}
         <OutfitWarmth items={pieces} indoorCoat={draft.indoorCoat} indoorOnly={draft.purpose === '睡觉'} />
         <div className="clothes-fields">
