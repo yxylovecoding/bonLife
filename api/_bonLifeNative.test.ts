@@ -95,7 +95,7 @@ it('衣柜、搭配和替换只用当天城市与未设地址衣物，切换城�
  mocks.locations.mockResolvedValue(day(gz));mocks.weather.mockResolvedValue({weather:{date:'2026-12-28',timezone:'Asia/Shanghai',temperature:24,apparent:24,min:22,max:26,apparentMin:22,precipitation:0,wind:0},stale:false});
  const local=await a.nativeQuery('clothes','item','2026-12-28');expect(local.rows.map((i:any)=>i.id)).toEqual([items[0].id,items[2].id,items[3].id]);expect(mocks.weather).not.toHaveBeenCalled();
  const candidates=await a.nativeQuery('clothes','outfit','2026-12-28');expect(candidates.items.map((i:any)=>i.id)).toEqual(local.rows.map((i:any)=>i.id));
- const rec=await a.nativeQuery('clothes','recommend','2026-12-28');expect(rec.rows.length).toBeGreaterThan(0);expect(rec.items.map((i:any)=>i.id)).toEqual(local.rows.map((i:any)=>i.id));expect(rec.rows.flatMap((r:any)=>r.itemIds)).not.toContain(items[1].id);
+ const rec=await a.nativeQuery('clothes','recommend','2026-12-28');expect(rec.rows.length).toBeGreaterThan(0);expect(rec.items.map((i:any)=>i.id)).toEqual(local.rows.map((i:any)=>i.id));expect(rec.items[0]).toMatchObject({name:items[0].name,subtype:'',revision:local.rows[0].revision});expect(rec.rows.flatMap((r:any)=>r.itemIds)).not.toContain(items[1].id);
  await expect(a.nativeQuery('clothes','recommend','2026-12-28',{itemIds:[items[1].id]})).rejects.toThrow('衣柜已变化');
  const replacement=await a.nativeQuery('clothes','recommend','2026-12-28',{itemIds:[items[0].id],replace:items[0].id,target:items[1].id});expect(replacement.rows).toEqual([]);
  mocks.locations.mockResolvedValue(day(bj));expect((await a.nativeQuery('clothes','item','2026-12-28')).rows.map((i:any)=>i.id)).toEqual([items[1].id,items[2].id,items[3].id]);

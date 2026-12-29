@@ -142,7 +142,7 @@ async function queryClothes(kind:string,date:string,params:Record<string,any>) {
   if(kind==='outfit') {
     view.rows=records.filter(x=>x.date===date).map(x=>({...row(wearId(x),date,x.kind==='styled'?'搭配方案':'实际穿着',x.items.map(i=>i.nickname||i.name).join('、'),{purpose:x.purpose??x.context.purpose??'休闲',kind:x.kind==='styled'?'搭配方案':'实际穿着',time:x.time??'08:00',notes:x.notes??'',indoor:x.indoor??'未记录',outdoor:x.outdoor??'未记录',...(x.indoorCoat===undefined?{}:{indoorCoat:x.indoorCoat?'是':'否'})},x),itemIds:x.items.map(i=>i.id)}));
     const localIds=new Set(localOriginal.map(i=>i.id)),recordIds=new Set(records.filter(x=>x.date===date).flatMap(x=>x.items.map(i=>i.id)));
-    view.items=original.filter(i=>localIds.has(i.id)||recordIds.has(i.id)).map(i=>({id:i.id,title:i.nickname||i.name,category:i.category,color:i.color,status:i.status,photoId:i.photoId,historicalOnly:!localIds.has(i.id)}));return view;
+    view.items=original.filter(i=>localIds.has(i.id)||recordIds.has(i.id)).map(i=>({id:i.id,title:i.nickname||i.name,name:i.name,subtype:i.subtype??'',revision:revision(i),category:i.category,color:i.color,status:i.status,photoId:i.photoId,historicalOnly:!localIds.has(i.id)}));return view;
   }
   const {context,weather,warning,cities}=await clothesContext(date,params,location);
   view.context=context;view.weather=weather;view.hint=warning;view.cities=cities;
@@ -155,7 +155,7 @@ async function queryClothes(kind:string,date:string,params:Record<string,any>) {
   let outfits=recommend(clean,context,weather,records,undefined,{fixedItems:fixed}).slice(0,6);
   if(params.replace && fixed.length){const previous=fixed.find(i=>i.id===params.replace);if(!previous)throw Error('请先选中要替换的单品');const outfit={items:fixed,missing:[],key:'selected'};const options=replacements(previous,outfit,clean,context,weather).filter(i=>!params.target||i.id===params.target);outfits=options.map(next=>replacePiece(outfit,previous.id,next,clean,context,weather)).slice(0,12);}
   view.rows=outfits.map((x,i)=>({...row('suggestion-'+i,date,'搭配 '+(i+1),x.items.map(p=>p.nickname||p.name).join('、'),{purpose:context.purpose??'休闲',kind:'搭配方案',time:'08:00',notes:'',scene:context.scene??'',active:context.active?'是':'否'},x),itemIds:x.items.map(p=>p.id)}));
-  view.items=filterWardrobe(original,context.location,context.location?'local':'unset').map(i=>({id:i.id,title:i.nickname||i.name,category:i.category,color:i.color,status:i.status,photoId:i.photoId}));
+  view.items=filterWardrobe(original,context.location,context.location?'local':'unset').map(i=>({id:i.id,title:i.nickname||i.name,name:i.name,subtype:i.subtype??'',revision:revision(i),category:i.category,color:i.color,status:i.status,photoId:i.photoId}));
   return view;
 }
 async function queryBills(kind:string,date:string,params:Record<string,any>) {
