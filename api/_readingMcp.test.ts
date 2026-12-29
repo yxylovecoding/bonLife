@@ -46,8 +46,8 @@ it('复制 Key、换微信用户或撤销连接后都无法执行 MCP 数据查�
   expect(await call(sign(rpc, Math.floor(Date.now() / 1000), '123', '789'))).toBe(401);
 });
 
-async function accountCall(method: string, name?: string, app = '123', user = '456', signed = true) {
-  const body = { jsonrpc: '2.0', id: 1, method, ...(name ? { params: { name, arguments: name === 'reading_list' ? { range: 'month' } : {} } } : {}) };
+async function accountCall(method: string, name?: string, app = '123', user = '456', signed = true, cursor?: string) {
+  const body = { jsonrpc: '2.0', id: 1, method, ...(name ? { params: { name, arguments: name === 'reading_list' ? { range: 'month', ...(cursor ? { cursor } : {}) } : {} } } : {}) };
   const res: any = { code: 0, body: null, setHeader() {}, status(value: number) { this.code = value; return this; }, json(value: unknown) { this.body = value; return this; }, end() { return this; } };
   await handler({ method: 'POST', headers: { authorization: `Bearer ${READING_ACCOUNT_MODE}`,
     ...(signed ? { 'x-pa-reading-identity': sign(body, Math.floor(Date.now() / 1000), app, user) } : {}) }, body } as any, res);
@@ -146,4 +146,31 @@ it('批量核验不把连接密文写入阅读授权，撤销后不能复用旧�
   fixture.data.delete(key);
   expect((await accountCall('tools/call', 'reading_list', '123', '721')).body.result.isError).toBe(true);
   expect(fixture.reads).toHaveLength(1);
+});
+
+it('清单缓存分区只在授权后签发，覆盖微信、工具、账号、绑定和连接变更', async () => {
+  vi.stubEnv('BONFIT_AGENT_IDENTITY_SECRET', secret);
+  const read = async (app = '123', user = '901', cursor = 'list-v1') =>
+    (await accountCall('tools/call', 'reading_list', app, user, true, cursor)).body.result?.structuredContent?.cacheScope;
+  const bind = async (app = '123', user = '901') => {
+    await accountCall('tools/call', 'reading_bind', app, user);
+    return read(app, user);
+  };
+  link('901'); link('902');
+  expect(await read()).toBeUndefined();
+  const first = await bind();
+  expect(first).toMatch(/^[a-f0-9]{64}$/);
+  expect(await read('123', '901', 'refresh-v1')).toBe(first);
+  expect(await read('123', '901', '')).toBeUndefined();
+  const otherTool = await bind('124'), otherUser = await bind('123', '902');
+  link('901', 'b'.repeat(32));
+  expect(await read()).toBeUndefined();
+  const otherAccount = await bind();
+  fixture.data.get('auth:wx-bind:v1:901').authVersion++;
+  expect(await read()).toBeUndefined();
+  const renewed = await bind();
+  fixture.version = 'new-connection';
+  expect(await read()).toBeUndefined();
+  const reconnected = await bind();
+  expect(new Set([first, otherTool, otherUser, otherAccount, renewed, reconnected]).size).toBe(6);
 });

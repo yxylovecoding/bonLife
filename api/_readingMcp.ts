@@ -152,8 +152,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       result = { bound: true };
     } else {
       if (!grant.subject) throw new Error('请先确认 reading_bind 绑定');
-      if (name === 'reading_list') result = await listReading(grant.account, args.range as ReadingRange, args.cursor, { connection, scope: JSON.stringify([subject, linked?.bindingSubject, linked?.bindingId, linked?.bindingVersion]) });
-      else if (name === 'reading_get') result = await getReading(grant.account, args.id);
+      if (name === 'reading_list') {
+        // Opaque local cache partition. Never accept it as an identity or credential.
+        const scope = createHmac('sha256', process.env.BONFIT_AGENT_IDENTITY_SECRET!.trim())
+          .update('reading-list-cache:v1\n')
+          .update(JSON.stringify([subject, grant.account, grant.version, connection.sourceId,
+            linked?.bindingSubject, linked?.bindingId, linked?.bindingVersion]))
+          .digest('hex');
+        const page = await listReading(grant.account, args.range as ReadingRange, args.cursor, { connection, scope });
+        result = args.cursor && linked ? { ...page, cacheScope: scope } : page;
+      } else if (name === 'reading_get') result = await getReading(grant.account, args.id);
       else {
         const { id, revision, requestId, ...edit } = args;
         if (!/^[a-zA-Z0-9_-]{16,80}$/.test(requestId)) throw new Error('请求编号无效');
