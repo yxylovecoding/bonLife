@@ -4,7 +4,7 @@ import { getAccountStorage } from '../utils/accountCache';
 import { mergeSyncValue } from '../utils/syncMerge';
 import { DEFAULT_CONFIG, useConfigStore } from '../stores/configStore';
 import { DEFAULT_SNAPSHOT, useSnapshotStore } from '../stores/snapshotStore';
-import { calcAdditionalRebalance } from './rebalance';
+import { calcTopUpRebalance } from './rebalance';
 import { calculateEssentialTransfers, calculateLivingTransfer, calculateRaiseSavings, calculateTransferAllocation, resolveRaiseSavingsSettings, resolveRecurringIncomeBaseline } from './reconcileTransfers';
 
 const today = '2026-10-21';
@@ -350,60 +350,55 @@ describe('涨薪存半开关与手动方式', () => {
   });
 });
 
-describe('补充必要里的长债', () => {
+describe('长债只在理财加仓时优先补足', () => {
   const input = {
     incomeBalance: 5000, raiseSavingsRemaining: 500, repaymentShortfall: 200,
-    living: { need: 300, transfer: 300 }, longBond: 6000, longBondFloor: 8000.25,
+    living: { need: 300, transfer: 300 },
   };
+  const holdings = { ...DEFAULT_SNAPSHOT.investHoldings, longBond: 6000 };
+  const targets = DEFAULT_CONFIG.investAllocTargets;
   const initial = useSnapshotStore.getState().current;
   afterEach(() => { useSnapshotStore.setState({ current: initial }); });
 
-  it('先扣长债缺口再分配，分次转入只减少缺口，不重复扣减可分配金额', () => {
-    const resolved = { ...DEFAULT_SNAPSHOT.investHoldings, longBond: 6000, gold: 500 };
+  it('长债缺口超过理财份额时不挤占消费或心愿罐，也不触发赎回', () => {
+    const allocation = calculateEssentialTransfers(input);
+    expect(allocation).toEqual({
+      essentialTotal: 500, needsRedemption: 0, afterEssentials: 4000,
+      invest: 2000, wishJar: 1600, consumption: 400,
+    });
+    expect(calcTopUpRebalance(holdings, targets, allocation.invest, 10000))
+      .toEqual({ ...DEFAULT_SNAPSHOT.investHoldings, longBond: 2000 });
+  });
+
+  it('生活资金不足时仅提示实际缺口，没有理财资金就不补长债', () => {
+    const allocation = calculateEssentialTransfers({
+      ...input, incomeBalance: 900, living: { need: 300, transfer: 200 },
+    });
+    expect(allocation).toMatchObject({
+      essentialTotal: 400, needsRedemption: 100, afterEssentials: 0, invest: 0, wishJar: 0, consumption: 0,
+    });
+    expect(calcTopUpRebalance(holdings, targets, allocation.invest, 10000)).toEqual(DEFAULT_SNAPSHOT.investHoldings);
+  });
+
+  it.each([[6500.25, 500.25], [6000, 0], [5000, 0], [0, 0]])(
+    '优先补到自定义长债线 %s，剩余理财资金分配给其他品类',
+    (floor, expected) => {
+      const { longBond, ...others } = calcTopUpRebalance(holdings, targets, 2000, floor);
+      expect(longBond).toBe(expected);
+      expect(Object.values(others).reduce((sum, value) => sum + value, 0)).toBeCloseTo(2000 - expected);
+    },
+  );
+
+  it('理财转账只入理财账户，旧版长债转账字段不再扣款或直接增加持仓', () => {
     useSnapshotStore.setState({ current: {
       ...DEFAULT_SNAPSHOT, accounts: { ...DEFAULT_SNAPSHOT.accounts, incomeBank: 5000 },
+      reconcileInvestHoldings: holdings, reconcileInvestHoldingsVersion: 3,
     } });
-    const store = useSnapshotStore.getState();
-    const remaining = () => {
-      const { current } = useSnapshotStore.getState();
-      return calculateEssentialTransfers({ ...input, incomeBalance: current.accounts.incomeBank,
-        longBond: current.reconcileInvestHoldings!.longBond });
-    };
-    expect(calculateEssentialTransfers(input)).toMatchObject({
-      essentialTotal: 2500.25, longBondTopUp: 2000.25, afterEssentials: 1999.75,
-      invest: 1000, wishJar: 800, consumption: 199.75,
-    });
-    store.executeTransfers({ longBondTopUp: 500.25 }, month, resolved);
-    expect(remaining()).toMatchObject({ longBondTopUp: 1500, afterEssentials: 1999.75 });
-    store.executeTransfers({ longBondTopUp: 1500, invest: 1000 }, month);
+    const transfers = { invest: 2000, longBondTopUp: 1000 };
+    useSnapshotStore.getState().executeTransfers(transfers, month);
     const { current } = useSnapshotStore.getState();
-    expect(current.accounts).toMatchObject({ incomeBank: 1999.75, investCnyBank: 1000 });
-    expect(current.reconcileInvestHoldings).toEqual({ ...resolved, longBond: 8000.25 });
-    expect(current.reconcileInvestHoldingsVersion).toBe(3);
+    expect(current.accounts).toMatchObject({ incomeBank: 3000, investCnyBank: 2000 });
+    expect(current.reconcileInvestHoldings).toEqual(holdings);
     expect(current.investHoldings).toEqual(DEFAULT_SNAPSHOT.investHoldings);
-    expect(remaining()).toMatchObject({ longBondTopUp: 0, afterEssentials: 999.75 });
-    store.restoreCurrent(initial);
-    expect(useSnapshotStore.getState().current).toEqual(initial);
-  });
-
-  it('资金不足时保留必要缺口，不再分配消费、心愿和理财', () => {
-    expect(calculateEssentialTransfers({ ...input, incomeBalance: 1500 })).toMatchObject({
-      longBondTopUp: 2000.25, needsRedemption: 1500.25, afterEssentials: 0, invest: 0, wishJar: 0, consumption: 0,
-    });
-    const store = useSnapshotStore.getState();
-    store.executeTransfers({ longBondTopUp: -100 }, month);
-    expect(useSnapshotStore.getState().current).toBe(store.current);
-  });
-
-  it.each([0, 5000, 6000])('基础线 %s 已达到时不占用剩余资金', longBondFloor => {
-    expect(calculateEssentialTransfers({ ...input, longBondFloor })).toMatchObject({
-      longBondTopUp: 0, essentialTotal: 500, afterEssentials: 4000,
-    });
-  });
-
-  it('普通加仓不再预留长债', () => {
-    const result = calcAdditionalRebalance(DEFAULT_SNAPSHOT.investHoldings, DEFAULT_CONFIG.investAllocTargets, 2000);
-    expect(result.longBond).toBe(0);
-    expect(Object.values(result).reduce((sum, value) => sum + value, 0)).toBeCloseTo(2000);
   });
 });

@@ -42,7 +42,6 @@ export const DEFAULT_SNAPSHOT: AccountSnapshot = {
     campusCard: 0,
     repayment: 0,
     living: 0,
-    longBondTopUp: 0,
     consumption: 0,
     wishJar: 0,
     invest: 0,
@@ -58,7 +57,7 @@ interface SnapshotStore {
     sync: Partial<Record<AutoAccountBalanceKey, AccountBalanceSyncCursor>>,
   ) => void;
   updateTransfers: (transfers: Partial<AccountSnapshot['transfersDone']>) => void;
-  executeTransfers: (transfers: Partial<Record<TransferKey, number>>, yearMonth: string, reconcileHoldings?: AccountSnapshot['investHoldings']) => void;
+  executeTransfers: (transfers: Partial<Record<TransferKey, number>>, yearMonth: string) => void;
   updateHoldings: (holdings: Partial<AccountSnapshot['investHoldings']>) => void;
   updateReconcileHoldings: (holdings: AccountSnapshot['investHoldings']) => void;
   updateUsStockHoldings: (items: AccountSnapshot['usStockHoldings']) => void;
@@ -74,17 +73,13 @@ export const useSnapshotStore = create<SnapshotStore>()(
       history: [],
       updateAccounts: (accounts) =>
         set((s) => ({ current: withUpdatedAccounts(s.current, accounts) })),
-      executeTransfers: (transfers, yearMonth, reconcileHoldings) =>
+      executeTransfers: (transfers, yearMonth) =>
         set((s) => {
-          const changes = calculateTransferChanges(s.current, transfers, yearMonth, reconcileHoldings);
+          const changes = calculateTransferChanges(s.current, transfers, yearMonth);
           if (Object.keys(changes.accounts).length === 0) return s;
           return {
             current: {
               ...withUpdatedAccounts(s.current, changes.accounts),
-              ...(changes.updatedHoldings && {
-                reconcileInvestHoldings: changes.updatedHoldings,
-                reconcileInvestHoldingsVersion: 3 as const,
-              }),
               raiseSavingsByMonth: changes.raiseSavingsByMonth,
               transfersDone: Object.fromEntries(TRANSFER_KEYS.map((key) => [key, 0])) as AccountSnapshot['transfersDone'],
             },

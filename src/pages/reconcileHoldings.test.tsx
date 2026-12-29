@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as snapshots from '../stores/snapshotStore';
 import type { InvestHoldings } from '../models/types';
 import ReconcilePage, { resolveReconcileTotalHoldings } from './ReconcilePage';
 
@@ -34,10 +35,28 @@ describe('resolveReconcileTotalHoldings', () => {
 });
 
 describe('对账持仓表', () => {
+  it('理财账户资金少于长债缺口时，需加栏优先显示这笔资金', () => {
+    const { DEFAULT_SNAPSHOT, useSnapshotStore } = snapshots;
+    const snapshot = vi.spyOn(snapshots, 'useSnapshotStore').mockReturnValue({
+      ...useSnapshotStore.getState(),
+      current: {
+        ...DEFAULT_SNAPSHOT, accounts: { ...DEFAULT_SNAPSHOT.accounts, investCnyBank: 350.25 },
+        reconcileInvestHoldings: holdings(), reconcileInvestHoldingsVersion: 3,
+      },
+    });
+    try {
+      const html = renderToStaticMarkup(<ReconcilePage />);
+      const row = html.split('aria-label="长债总金额"')[1].split('</tr>')[0];
+      expect(row).toContain('>+350.25<');
+    } finally {
+      snapshot.mockRestore();
+    }
+  });
+
   it('只显示可手填的总金额和获取持仓', () => {
     const html = renderToStaticMarkup(<ReconcilePage />);
-    const transferRows = html.slice(html.indexOf('补充必要'), html.indexOf('可分配</span>'));
-    expect(transferRows).toContain('长债补足已转');
+    expect(html).toContain('补充必要');
+    expect(html).not.toContain('长债补足已转');
     const holdings = html.slice(html.indexOf('class="reconcile-holdings"'));
 
     expect(holdings).toContain('>总金额<');

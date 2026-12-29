@@ -22,7 +22,7 @@ import { usePrefsStore } from '../stores/prefsStore';
 import { alignBudgetSwingDate, alignBudgetSwingsToWindow, budgetCalendarTags, budgetSwingDateBounds, budgetSwingsForWindow, calcBudget, normalizeBudgetSwings, rollBudgetMonths } from '../calculations/budget';
 import { calculateLivingTransfer, calculateRaiseSavings, calculateEssentialTransfers, resolveRaiseSavingsSettings, resolveRecurringIncomeBaseline, TRANSFER_KEYS, type TransferKey } from '../calculations/reconcileTransfers';
 import { calcHistoryStats } from '../calculations/history';
-import { calcAllocationRatios, calcRebalance, calcAdditionalRebalance } from '../calculations/rebalance';
+import { calcAllocationRatios, calcRebalance, calcTopUpRebalance } from '../calculations/rebalance';
 import { actualRecurringInvestments, calcRemainingRecurringInvestments, deductRecurringInvestments } from '../calculations/recurringInvestment';
 import { investMeta, tagMeta } from '../data/mockData';
 import type { AccountSnapshot, AppConfig, BudgetSwing, DailyTag, InvestAllocTargets, InvestHoldings, InvestKey, TagKind, UsStockHoldingItem } from '../models/types';
@@ -502,7 +502,6 @@ const TRANSFER_META: Record<TransferKey, { label: string }> = {
   campusCard:  { label: '🎓 校园卡' },
   repayment:   { label: '💳 还款' },
   living:      { label: '🏦 生活' },
-  longBondTopUp: { label: '🟢 长债补足' },
   consumption: { label: '💼 消费' },
   wishJar:     { label: '🏺 心愿罐' },
   invest:      { label: '📈 理财' },
@@ -1210,10 +1209,10 @@ export default function ReconcilePage() {
   const recurringInvestments = calcRemainingRecurringInvestments(today, holidayDataByYear);
   const grossRebalanceSuggested = useMemo(() => {
     if (!allowRebalanceSell && rebalanceNewFunds > 0) {
-      return calcAdditionalRebalance(effectiveInvestHoldings, investAllocTargets, rebalanceNewFunds);
+      return calcTopUpRebalance(effectiveInvestHoldings, investAllocTargets, rebalanceNewFunds, longBondRepayThreshold);
     }
     return calcRebalance(effectiveInvestHoldings, investAllocTargets, rebalanceNewFunds, allowRebalanceSell);
-  }, [effectiveInvestHoldings, investAllocTargets, rebalanceNewFunds, allowRebalanceSell]);
+  }, [effectiveInvestHoldings, investAllocTargets, rebalanceNewFunds, allowRebalanceSell, longBondRepayThreshold]);
   const appliedRecurringInvestments = useMemo(
     () => actualRecurringInvestments(grossRebalanceSuggested, recurringInvestments),
     [grossRebalanceSuggested, recurringInvestments.us, recurringInvestments.asia],
@@ -1241,7 +1240,12 @@ export default function ReconcilePage() {
     ));
     if (cnyNeed <= cnyCapacity || cnyNeed <= 0) return rounded;
 
-    const factor = cnyCapacity / cnyNeed;
+    const longBondTopUp = Math.max(rawRebalanceSuggested.longBond ?? 0, 0);
+    const reservedTopUp = Math.min(cnyCapacity, longBondTopUp);
+    rounded.longBond = roundMoney(reservedTopUp);
+    const otherCapacity = roundMoney(Math.max(cnyCapacity - reservedTopUp, 0));
+    const otherNeed = cnyNeed - longBondTopUp;
+    const factor = otherNeed > 0 ? otherCapacity / otherNeed : 0;
     const cnyKeys = investKeys.filter((k) => k !== 'longBond' && !isUsdKey(k) && (rawRebalanceSuggested[k] ?? 0) > 0);
     let scaledTotal = 0;
     let largestKey: InvestKey | null = null;
@@ -1253,7 +1257,7 @@ export default function ReconcilePage() {
         largestKey = k;
       }
     }
-    const drift = roundMoney(cnyCapacity - scaledTotal);
+    const drift = roundMoney(otherCapacity - scaledTotal);
     if (largestKey && Math.abs(drift) >= 0.01) {
       rounded[largestKey] = roundMoney(Math.max(rounded[largestKey] + drift, 0));
     }
@@ -1389,7 +1393,7 @@ export default function ReconcilePage() {
   // 校园卡 例外：钱来自信用卡刷一笔，所以不扣 incomeBank，而是挂到信用卡总待还
   const handleExecuteAll = () => {
     const amounts = Object.fromEntries(TRANSFER_KEYS.map((key) => [key, key === 'raiseSavings' && config.raiseSavings?.enabled === false ? 0 : parseAmountPart(localTransferred[key])])) as Record<TransferKey, number>;
-    executeTransfers(amounts, curYM, reconcileHoldings);
+    executeTransfers(amounts, curYM);
     const updatedAccounts = useSnapshotStore.getState().current.accounts;
     setLocalAccounts((previous) => {
       const next = { ...previous };
@@ -1406,7 +1410,7 @@ export default function ReconcilePage() {
 
   const hasTransferChanges = TRANSFER_KEYS.some((k) => (
     k === 'raiseSavings' ? config.raiseSavings?.enabled !== false && parseAmountPart(localTransferred[k]) > 0
-      : k === 'longBondTopUp' ? parseAmountPart(localTransferred[k]) > 0 : parseAmountPart(localTransferred[k]) !== 0
+      : parseAmountPart(localTransferred[k]) !== 0
   ));
 
   // 赎回长债超过阈值的部分用于还款：长债↓ → 储蓄卡↑（储蓄卡再抵信用卡本期待还）
@@ -1682,7 +1686,6 @@ export default function ReconcilePage() {
   });
   const livingShortfallForTransfer = livingTransfer.transfer;
   const {
-    longBondTopUp,
     essentialTotal: essentialTotalForTransfer,
     needsRedemption: needsRedemptionForTransfer,
     afterEssentials: incomeAfterEssentialsForTransfer,
@@ -1694,8 +1697,6 @@ export default function ReconcilePage() {
     raiseSavingsRemaining: raiseSavings.remaining,
     repaymentShortfall: repaymentShortfallForTransfer,
     living: livingTransfer,
-    longBond: effectiveInvestHoldings.longBond,
-    longBondFloor: longBondRepayThreshold,
   });
 
   // 配平转账拆成独立的「单腿」：每条都是同币种账户互转（或一笔真换汇），可分开调、分开执行
@@ -2683,7 +2684,7 @@ export default function ReconcilePage() {
         {/* 收入资金流向概览 */}
         {needsRedemptionForTransfer > 0 ? (
           <div style={{ backgroundColor: '#fce8e6', border: '1px solid #f28b82', borderRadius: 10, padding: '10px 14px', marginBottom: 12, fontSize: 13 }}>
-            ⚠️ 收入账户 <b>¥{fmtInt(current.accounts.incomeBank ?? 0)}</b>，{longBondTopUp > 0 ? '必要资金还差' : '优先存入后建议赎回理财'} <b style={{ color: C.red }}>¥{formatCurrency(needsRedemptionForTransfer)}</b>{longBondTopUp === 0 && ' 补齐必要账户'}
+            ⚠️ 收入账户 <b>¥{fmtInt(current.accounts.incomeBank ?? 0)}</b>，优先存入后建议赎回理财 <b style={{ color: C.red }}>¥{formatCurrency(needsRedemptionForTransfer)}</b> 补齐必要账户
           </div>
         ) : (
           <div style={{ backgroundColor: '#e6f4ea', border: '1px solid #81c995', borderRadius: 10, padding: '10px 14px', marginBottom: 12, fontSize: 13 }}>
@@ -2719,11 +2720,6 @@ export default function ReconcilePage() {
               calc: `本月待补¥${formatCurrency(monthlyLivingShortfall)} · 负结余预留¥${formatCurrency(livingTransfer.deficitReserve)} · 可用¥${formatCurrency(livingTransfer.available)}`,
             },
             {
-              key: 'longBondTopUp',
-              rec: longBondTopUp,
-              calc: `基础线¥${formatCurrency(longBondRepayThreshold)} · 长债¥${formatCurrency(effectiveInvestHoldings.longBond)}`,
-            },
-            {
               key: 'consumption',
               rec: consumptionForTransfer,
               calc: `可分配¥${fmtInt(incomeAfterEssentialsForTransfer)}×50%消费×20%`,
@@ -2740,7 +2736,7 @@ export default function ReconcilePage() {
             },
           ];
           return transferRows.filter(row => row.key !== 'raiseSavings' || raiseSavingsSettings.enabled).map((row, i) => {
-            const nonNegative = row.key === 'raiseSavings' || row.key === 'longBondTopUp';
+            const nonNegative = row.key === 'raiseSavings';
             const transferred = nonNegative
               ? Math.max(parseAmountPart(localTransferred[row.key]), 0)
               : parseAmountPart(localTransferred[row.key]);
@@ -3031,7 +3027,7 @@ export default function ReconcilePage() {
               const groupTargetWarning = groupTargetGap !== null
                 && groupTargetGap >= INVEST_GROUP_WARNING_THRESHOLD - 1e-9;
               const groupTargetDirection = groupRatio !== null && groupRatio > groupTargetRatio ? '偏高' : '偏低';
-              const suggested = Math.round(rebalanceSuggested[k]);
+              const suggested = k === 'longBond' ? rebalanceSuggested[k] : Math.round(rebalanceSuggested[k]);
               const recurring = appliedRecurringInvestments[k] ?? 0;
               const showUsd = (USD_INVEST_KEYS.includes(k) || usdRebalanceCells.has(k)) && latestUsdRate !== null;
               const remainingLabel = suggested === 0
