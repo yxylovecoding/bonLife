@@ -42,6 +42,7 @@ export interface DailyPlanSummary {
   oversizedCount: number;
 }
 export interface DailyPlanState {
+  eyeDropSkips?: { day: string; stamps: string[] };
   connectionId: string;
   historyThrough?: string;
   history: TickTickTask[];

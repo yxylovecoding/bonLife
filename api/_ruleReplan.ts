@@ -34,6 +34,7 @@ import { syncLaundryOutlook } from './_outlookLaundry.js';
 import { syncChargingOutlook } from './_outlookCharging.js';
 import { syncHairWashOutlook } from './_outlookHairWash.js';
 import { swimmingEventPlan, syncSwimmingOutlook } from './_outlookSwimming.js';
+import { eyeDropAdvances, eyeDropStamp, isEyeDrops } from './_ticktickEyeDrops.js';
 import { syncTickTickTemplates } from './_ticktickTemplateSync.js';
 import { isElectricVehiclePickup, syncElectricVehiclePickup } from './_electricVehiclePickup.js';
 import { OUTLOOK_WRITE_KEY } from './_outlookWrite.js';
@@ -178,7 +179,11 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
       for (const task of tasks) if (isRainReminder(task)) excluded.add(task.id);
       const trips = buildTripSourcesFromSyncState(calendarState, tripState);
       console.info('[scheduling-ready]', JSON.stringify({ scope: options.scope, phase: 'template' }));
-      const draft = new RuleTaskDraft(api, tasks, abandonedToday);
+      const skippedEyes = new Set(state.eyeDropSkips?.day === today && !config.removed?.includes('latest-eye-drops')
+        ? state.eyeDropSkips.stamps : []);
+      const protectedDates = new Set(abandonedToday);
+      for (const task of tasks) if (skippedEyes.size && isEyeDrops(task) && skippedEyes.has(eyeDropStamp(task))) protectedDates.add(task.id);
+      const draft = new RuleTaskDraft(api, tasks, protectedDates);
       const heldLocationDates = new Set<string>();
       const heldDates = new Set<string>();
       const visibility = await visibilityInputs(connection.projectId, today, calendarState);
@@ -206,6 +211,7 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
       const visibilityDecisions = new Map<string, boolean>();
       const enabledVisibility = config.order.filter(id => visibilityRules.includes(id) && !config.removed?.includes(id));
       const handlers: Partial<Record<SchedulingRuleId, RuleHandler>> = {};
+      const eyeTargets = new Map<string, string>();
       const calendarDependent = new Set<SchedulingRuleId>();
       const locationDependent = new Set<SchedulingRuleId>();
       const plan = (id: SchedulingRuleId, callback: (branch: ReturnType<RuleTaskDraft['branch']>) => ReturnType<RuleHandler>,
@@ -280,6 +286,32 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
         }, { history: true });
       }
       if (options.scope !== 'visibility' && !sleeping) {
+        // Refine aligned dates before the day budget reserves time for missed reminders.
+        handlers['latest-eye-drops'] = async () => {
+          if (historyError) throw new Error('排期来源暂不可用');
+          const drops = draft.values().filter(isEyeDrops);
+          if (drops.length < 2) return { matched: drops.length };
+          const completed = matchCompletedOccurrences(tasks, state.history.filter(t => t.status === 2
+            && calendarDateInTimeZone(t.completedTime, 'Asia/Shanghai') === today));
+          const eligible = drops.filter(t => !protectedDates.has(t.id) && !excluded.has(t.id)
+            && !completed(t) && !budgetHidden[t.id]
+            && (!needsLocation(t) || (!locationUnavailable() && taskLocationAllowed(t, calendarState, today))));
+          const context = { now, timeZone: connection.timeZone || 'Asia/Shanghai', ...visibility };
+          const visible = eligible.map(t => hasHiddenTag(t) && enabledVisibility.includes('visibility-timed')
+            && visibilityDecision('visibility-timed', t, context) === false
+            && !visibilityReleaseBlocker('visibility-timed', t, context, enabledVisibility)
+            ? { ...t, tags: withHiddenTag(t.tags, false) } : t);
+          const advances = eyeDropAdvances(visible, today, now, connection.timeZone);
+          const branch = draft.branch('latest-eye-drops', new Set(['always-today']));
+          try {
+            for (const next of advances) {
+              useLocation('latest-eye-drops', next);
+              await branch.api.updateTask(next.id, { startDate: next.startDate, dueDate: next.dueDate });
+              eyeTargets.set(next.id, eyeDropStamp(next));
+            }
+            return { ...branch.accept(), matched: visible.length };
+          } catch (error) { branch.reject(); throw error; }
+        };
         for (const [id, mode] of [['template-content', 'content'], ['moving-date', 'dates']] as const) plan(id, async branch => {
           if (!draft.values().some(task => /^搬家模[板版]$/.test(task.title.trim()) || task.title.includes('搬家-'))) return;
           const result = await syncTickTickTemplates(branch.api, connection.templateRootId, connectionId, {
@@ -296,7 +328,7 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
             && (locationUnavailable() || taskLocationUnavailable(task, calendarState, today))).map(t => t.id));
           draft.protect('always-today', held);
           const candidates = draft.values().filter(task => !held.has(task.id));
-          await syncTickTickAlwaysToday(branch.api, { tasks: candidates, today, calendarState, protectedTaskIds: abandonedToday, history: state.history });
+          await syncTickTickAlwaysToday(branch.api, { tasks: candidates, today, calendarState, protectedTaskIds: protectedDates, history: state.history });
           const matched = candidates.filter(task => pending(task) && isAlwaysTodayTask(task));
           matched.forEach(task => useLocation('always-today', task));
           branch.claimDates(matched.map(t => t.id));
@@ -869,6 +901,12 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
       }
       const trainingResult = run.results.find(result => result.id === 'exercise');
       const confirmedTasks = draft.committedValues();
+      if (maintainsDates && (state.eyeDropSkips || eyeTargets.size)) {
+        const stamps = confirmedTasks.filter(task => isEyeDrops(task) && !draft.unverifiedTaskIds().has(task.id)
+          && (skippedEyes.has(eyeDropStamp(task)) || (draft.datesConfirmed(task.id) && eyeTargets.get(task.id) === eyeDropStamp(task))))
+          .map(eyeDropStamp);
+        state.eyeDropSkips = stamps.length ? { day: today, stamps } : undefined;
+      }
       if (options.scope === 'full' && allowed('exercise') && !historyError
         && confirmedTasks.some(task => isExerciseTask(task) || isHairWashSource(task))) {
         try {

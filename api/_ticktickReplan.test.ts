@@ -1055,17 +1055,51 @@ describe('远端新增专项接入同一裁决', () => {
     createdTime: `2026-10-08T${hour}:00:00+0800`, repeatFlag: 'RRULE:FREQ=DAILY;INTERVAL=1', repeatFrom: '1',
     tags: ['当天', '居', '寄', 'always-today', 'at-least'], reminders: ['TRIGGER:PT0S'] });
 
-  it.each(['full', 'hourly'] as const)('%s 多条眼药水到点都保留，已过最短间隔的远期任务也按原时刻回到居日', async scope => {
+  const advancedEye = (hour: string) => {
+    const t = eyeDrop(hour, '2026-11-04');
+    const date = new Date(t.dueDate!).toISOString();
+    return { ...t, dueDate: date, startDate: date, tags: [...t.tags!, 'hidden'] };
+  };
+
+  it('眼药水只顺延较早时段，最近时段完成后同日重排也不会拉回旧提醒', async () => {
+    vi.setSystemTime(new Date(day + 'T17:30:00+08:00'));
+    m.tasks = ['10', '13', '15', '17', '20'].map(hour => eyeDrop(hour));
+    m.tasks[0].repeatFrom = m.tasks[1].repeatFrom = '2';
+    m.history = m.tasks.map(t => ({ ...eyeDrop(t.id, '2026-11-02'), id: 'past-' + t.id,
+      status: 2, completedTime: `2026-11-02T${t.id}:05:00+0800` }));
+    await runRuleReplan({ scope: 'hourly' });
+    expect(m.tasks.slice(0, 4)).toEqual([{ ...advancedEye('10'), repeatFrom: '2' },
+      { ...advancedEye('13'), repeatFrom: '2' }, advancedEye('15'), eyeDrop('17')]);
+    expect(m.tasks[4].tags).toContain('hidden');
+    const reservations = m.data.get(DAILY_PLAN_KEY).briefing.breakdown.taskReservations;
+    expect(reservations.map((item: { id: string }) => item.id).sort()).toEqual(['17', '20']);
+    m.history.push({ ...eyeDrop('17'), status: 2, completedTime: day + 'T17:30:00+0800' });
+    m.tasks.splice(3, 1);
+    m.write.mockClear();
+    await runRuleReplan({ scope: 'hourly' });
+    expect(m.write).not.toHaveBeenCalled();
+  });
+
+  it.each(['full', 'hourly'] as const)('%s 眼药水先按地点和最短间隔回到居日，再只留当天最近到点的一条', async scope => {
     m.tasks = [eyeDrop('10'), eyeDrop('13'), ...['15', '17', '20'].map(hour => eyeDrop(hour, '2027-02-04'))];
     for (const t of m.tasks.slice(2)) t.tags!.push('hidden');
     m.history = m.tasks.slice(2).map(t => ({ ...eyeDrop(t.id, '2026-11-02'), id: 'past-' + t.id,
       status: 2, completedTime: `2026-11-02T${t.id}:05:00+0800` }));
     const run = await runRuleReplan({ scope });
-    expect(run.rules!.order).not.toContain('eye-drops');
-    expect(m.tasks).toEqual(['10', '13', '15', '17', '20'].map(hour => eyeDrop(hour)));
+    expect(status(run, 'latest-eye-drops').status).toBe('success');
+    expect(m.tasks.slice(0, 4)).toEqual(['10', '13', '15', '17'].map(advancedEye));
+    expect(m.tasks[4]).toEqual(eyeDrop('20'));
+    expect(m.write).toHaveBeenCalledTimes(5);
     m.write.mockClear();
     await runRuleReplan({ scope });
     expect(m.write).not.toHaveBeenCalled();
+  });
+
+  it('单独停用眼药水过期去重时保留所有到点时段', async () => {
+    m.data.set('ticktick:rules:v1', removeSchedulingRule(readRuleConfig(defaultRuleConfig()), 'latest-eye-drops'));
+    m.tasks = [eyeDrop('10'), eyeDrop('13')];
+    await runRuleReplan({ scope: 'hourly' });
+    expect(m.tasks).toEqual([eyeDrop('10'), eyeDrop('13')]);
   });
 
   it('眼药水只按通用规则保护当天完成、放弃及无匹配历史的未来周期', async () => {
@@ -1077,12 +1111,12 @@ describe('远端新增专项接入同一裁决', () => {
     expect(m.tasks.map(t => t.dueDate)).toEqual(['10', '13', '15'].map(hour => eyeDrop(hour, '2026-11-04').dueDate));
   });
 
-  it('眼药水和其他定时任务一样提前一小时显示，到点后不移动前一条', async () => {
+  it('眼药水和其他定时任务一样提前一小时显示，到点后才顺延前一条', async () => {
     m.tasks = [eyeDrop('10'), eyeDrop('13'), eyeDrop('15')];
     for (const hour of ['12', '13']) {
       vi.setSystemTime(new Date(`${day}T${hour}:00:00+08:00`));
       await runRuleReplan({ scope: 'hourly' });
-      expect(m.tasks.slice(0, 2)).toEqual([eyeDrop('10'), eyeDrop('13')]);
+      expect(m.tasks.slice(0, 2)).toEqual([hour === '12' ? eyeDrop('10') : advancedEye('10'), eyeDrop('13')]);
       expect(m.tasks[2].tags).toContain('hidden');
     }
   });
