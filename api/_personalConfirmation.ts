@@ -27,15 +27,8 @@ export interface PersonalConfirmationProof {
 
 const PROOF_FIELDS = ['issuer', 'action', 'subject', 'previewId', 'contentHash', 'issuedAt', 'expiresAt'] as const;
 
-// 第 1 步宿主核查结论（2026-12-23，对 wxg-mp/mmbiz tea14379-a3a8b26d 只读实测）：
-// - PA：mmbizwxamtpersonalagent/bonlife_intent.py:373–420 仅允许 query/addTodo/
-//   previewOrche/draftRecord/clarify/unsupported，无提交意图；legacy_stream_bridge.py:443–446
-//   将 BonLife 请求交受限解析器。
-// - OpenAPI：mt_openapi_bonlife_protocol.cpp:1318 对 bindConfirm/commit/cancel/result 只收
-//   单个合法 id；mmbizwxamtopenapi.proto InvokeOpenApiReq（:76 附近）无点击证明字段；
-//   mt_openapi_bonlife_downstream.cpp:77–93 的签名是工具身份级（appuin 由微信写入签名正文、
-//   客户端不能代填），mt_openapi_bonlife_source.cpp:39 的可信调用方按模块核验。
-// → 现有宿主链路不存在受保护的确认控件与服务端可核验的确认结果，注册表因此恒空。
+// 当前调用方签名只能证明工具身份，不能证明用户点击了确认控件。
+// 在服务端能独立核验用户确认结果之前，保持注册表为空并拒绝提交。
 // D.1 首审修正：生产模块不提供任何注册入口——注册表为私有恒空且不可变；独立加载
 // 本模块（任何环境、含 NODE_ENV=production）不产生注册函数、添加调用或可改注册表的
 // 导出。运行代码保持不可注册、默认拒绝。测试签发移到测试替身（测试文件内 vi.mock
