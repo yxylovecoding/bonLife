@@ -211,7 +211,11 @@ describe('根据日历安排普通待办', () => {
     expect(quiet.summary.plannedMinutes).toBeGreaterThan(30);
     expect(busy.summary.plannedMinutes).toBeLessThan(quiet.summary.plannedMinutes);
     expect(busy.summary.plannedMinutes).toBeLessThanOrEqual(120);
-    const scene = plan([task('home', { tags: ['寄'] })], { calendarState: { tagMap: { [today]: 'school', '2026-10-05': 'home' } } });
+    const scene = plan([
+      task('home', { tags: ['寄'], repeatFlag: 'RRULE:FREQ=WEEKLY' }),
+      task('once', { tags: ['寄'] }),
+    ], { calendarState: { tagMap: { [today]: 'school', '2026-10-05': 'home' } } });
+    expect(scene.dates.has('once')).toBe(false);
     expect(scene.dates.get('home')).toBe('2026-10-05');
   });
   it('总分钟足够但没有连续长空档时，长任务不塞进今日', () => {
