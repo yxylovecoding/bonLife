@@ -16,7 +16,7 @@ import { timedEyeDropHolds, visibilityInputs, visibilityRules, visibilityDecisio
 import { sleepWindow, sleepTagStateKey } from './_ticktickSleepTags.js';
 import { hasHiddenTag } from './_ticktickNightRoutine.js';
 import { withHiddenTag } from './_ticktickHiddenTag.js';
-import { hasTaskLocation, nextTaskLocationDate, taskCityTags, taskLocationAllowed, taskLocationUnavailable } from './_ticktickLocation.js';
+import { hasTaskLocation, nextTaskLocationDate, taskLocationAllowed, taskLocationUnavailable } from './_ticktickLocation.js';
 import { hairWashLocationDate } from './_hairWashLocation.js';
 import { readTickTickLocationTags } from './_ticktickLocationTags.js';
 import { syncOutlookCalendar, saveOutlookSnapshot, OUTLOOK_CONNECTION_KEY, OUTLOOK_READ_STATUS_KEY, type OutlookConnection } from './_outlookSync.js';
@@ -39,10 +39,10 @@ import { syncTickTickTemplates } from './_ticktickTemplateSync.js';
 import { isElectricVehiclePickup, syncElectricVehiclePickup } from './_electricVehiclePickup.js';
 import { OUTLOOK_WRITE_KEY } from './_outlookWrite.js';
 import { TickTickOpenApiClient, decryptTickTickToken, readAllTickTickTasks, readConnectedTickTickTemplate,
-  syncTickTickAlwaysToday, isAlwaysTodayTask, routineTaskDate, routineTaskPayload, routineScenes, routineRecurrence, fixedRepeatWeekdays, followsHairWash,
+  syncTickTickAlwaysToday, isAlwaysTodayTask, routineTaskDate, routineTaskPayload, routineRecurrence, fixedRepeatWeekdays, followsHairWash,
   calendarDateInTimeZone, matchCompletedOccurrences,
   nextRoutineSceneDate, separateTickTickSprays, SprayDatesUnavailable, sprayKind, buildTripSourcesFromSyncState, reconcileTickTickTrips, reconcileTickTickWishPreparations,
-  getTickTickRoutineExcludedTaskIds, getTickTickRoutineTargetDates, type TickTickTask, type TickTickTemplate, type TickTickConnection, type TickTickTripSyncState } from './_ticktickTrips.js';
+  getTickTickRoutineExcludedTaskIds, type TickTickTask, type TickTickTemplate, type TickTickConnection, type TickTickTripSyncState } from './_ticktickTrips.js';
 
 import { isPendingTickTickTask as pending } from './_ticktickTaskState.js';
 const plusDay = (date: string) => new Date(Date.parse(`${date}T12:00:00Z`) + 86400000).toISOString().slice(0, 10);
@@ -388,49 +388,27 @@ export async function runRuleReplan(options: { scope: SchedulingRun['scope']; sc
             calendarDateInTimeZone(record.completedTime, 'Asia/Shanghai') === today));
           for (const task of values.filter(t => pending(t) && !excluded.has(t.id) && !isAlwaysTodayTask(t) && !isElectricVehiclePickup(t))) {
             if (followsHairWash(task) && precedes('hair-follow', 'scene-date')) continue;
-            if (!hasTaskLocation(task, calendarState)) continue;
+            if (protectedDates.has(task.id) || !needsLocation(task)) continue;
+            const recurrence = routineRecurrence(task.repeatFlag);
+            if (recurrence === 'none' || recurrence === 'unknown') continue;
             if (!visibility.locations) throw new Error('地点读取失败，保留当前排期');
-            const recurrence = routineRecurrence(task.repeatFlag), original = routineTaskDate(tasks.find(t => t.id === task.id) ?? task);
-            if (recurrence === 'unknown') continue;
-            const weekdays = fixedRepeatWeekdays(task.repeatFlag);
-            if (weekdays) {
-              // Location tags plus a fixed weekday land on the nearest such
-              // weekday. A matching Monday cannot keep, or skip, a Thursday.
-              const from = wasCompleted(task) ? plusDay(today) : today;
-              const date = nextTaskLocationDate(task, calendarState, from, weekdays);
-              if (date === today && overBudget?.has(task.id)) {
-                draft.protect('daily-plan', [task.id]);
-                sceneTodayOverBudget.add(task.id);
-              }
-              if (!date) heldLocationDates.add(task.id);
-              else if (date !== routineTaskDate(task)) await branch.api.updateTask(task.id, routineTaskPayload(task, date));
-              continue;
-            }
-            if (original && original > today && taskLocationAllowed(task, calendarState, original)) continue;
-            if (recurrence === 'long' && original && original <= today
-              && (routineScenes(task, calendarState).some(scene => scene !== 'home') || taskCityTags(task, calendarState).length > 0)
-              && taskLocationAllowed(task, calendarState, today)) continue;
-            const from = original && original > today ? original
-              : recurrence === 'daily' && wasCompleted(task) ? plusDay(today) : today;
-            const date = nextTaskLocationDate(task, calendarState, from);
+            const from = wasCompleted(task) ? plusDay(today) : today;
+            const date = nextTaskLocationDate(task, calendarState, from, fixedRepeatWeekdays(task.repeatFlag));
             if (date === today && overBudget?.has(task.id)) {
               // An earlier rotation also owns a decision to keep a backlog date.
               draft.protect('daily-plan', [task.id]);
               sceneTodayOverBudget.add(task.id);
             }
-            if (date) await branch.api.updateTask(task.id, routineTaskPayload(task, date));
-            else heldLocationDates.add(task.id);
+            if (!date) heldLocationDates.add(task.id);
+            else if (date !== routineTaskDate(task)) await branch.api.updateTask(task.id, routineTaskPayload(task, date));
           }
         }, { history: true, location: true });
+        // Keep the existing rule ID for saved configurations. One-off location
+        // tasks are also excluded from date changes in the budget planner.
+        handlers['repeat-date'] = async () => ({ matched: draft.values().filter(t => pending(t)
+          && !excluded.has(t.id) && !isAlwaysTodayTask(t) && needsLocation(t) && !t.repeatFlag?.trim()).length });
       }
       if (options.scope === 'full' && !sleeping) {
-        plan('repeat-date', async branch => {
-          const targets = getTickTickRoutineTargetDates(calendarState, today);
-          branch.claimDates(draft.values().filter(t => pending(t) && !excluded.has(t.id) && !isAlwaysTodayTask(t) && !isElectricVehiclePickup(t)
-            && routineRecurrence(t.repeatFlag) === 'long' && routineTaskDate(t)
-            && taskLocationAllowed(t, calendarState, routineTaskDate(t)! > today ? routineTaskDate(t)! : today)
-            && routineScenes(t, calendarState).some(scene => scene !== 'home' && targets[scene] === today)).map(t => t.id));
-        }, { history: true, location: true });
         plan('hair-follow', async branch => {
           const values = draft.values(), followers = values.filter(t => pending(t) && followsHairWash(t) && !isAlwaysTodayTask(t));
           const anchors = values.filter(t => pending(t) && isHairWashSource(t) && !t.completedTime);

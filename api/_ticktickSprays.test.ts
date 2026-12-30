@@ -84,8 +84,8 @@ describe('喷雾错日约束', () => {
       getTask: async (_projectId, id) => stored.get(id)! } as unknown as TickTickApi;
     for (let i = 0; i < 2; i++) await syncTickTickRoutines({ api, calendarState, today, completedTasks: history });
     expect(api.updateTask).toHaveBeenCalledTimes(1);
-    expect(stored.get('fragrance')).toMatchObject({ dueDate: '2026-10-07T00:00:00+0800', repeatFlag: 'RRULE:FREQ=WEEKLY', repeatFrom: '1' });
-    expect(stored.get('mite')).toEqual(originals[0]);
+    expect(stored.get('fragrance')).toMatchObject({ dueDate: '2026-10-06T00:00:00+0800', repeatFlag: 'RRULE:FREQ=WEEKLY', repeatFrom: '1' });
+    expect(stored.get('mite')).toEqual(task('mite'));
   });
   it('显式跟随洗头日期的喷雾先跟随，再错日，不被后面的跟随步骤改回同日', async () => {
     const stored = new Map([task('mite', { tags: ['居', '洗头'] }), task('fragrance', { tags: ['居', '洗头'] }),

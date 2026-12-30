@@ -12,7 +12,7 @@ import { createCipheriv, createDecipheriv, createHash, createSecretKey, randomBy
 import { Lunar } from 'lunar-typescript';
 import ICAL from 'ical.js';
 import { withoutDurationAnnotations } from './_taskDuration.js';
-import { createTaskLocationDateFinder, hasTaskLocation, nextTaskLocationDate, taskCityTags, taskLocationAllowed, taskSceneTags } from './_ticktickLocation.js';
+import { createTaskLocationDateFinder, hasTaskLocation, nextTaskLocationDate, taskLocationAllowed, taskSceneTags } from './_ticktickLocation.js';
 import { readTickTickLocationTags } from './_ticktickLocationTags.js';
 
 export const TICKTICK_CONNECTION_KEY = 'ticktick:connection:v1';
@@ -1119,8 +1119,6 @@ export async function syncTickTickRoutines(options: {
   planDay?: (tasks: TickTickTask[]) => Promise<ReadonlyMap<string, string>>;
 }): Promise<TickTickRoutineSyncResult> {
   const { api, calendarState, today, excludedTaskIds = new Set<string>() } = options;
-  const tagMap = calendarTagMapFromSyncState(calendarState);
-  const currentScene = routineCalendarScene(tagMap[today]);
   const routineTargets = getTickTickRoutineTargetDates(calendarState, today);
   const allTasks = await readAllTickTickTasks(api, [0]);
   const alwaysToday = await syncTickTickAlwaysToday(api, { tasks: allTasks, today, calendarState });
@@ -1143,43 +1141,18 @@ export async function syncTickTickRoutines(options: {
     return false;
   };
   const candidates = allTasks
-    .filter((task) => (task.status ?? 0) === 0 && !isExcluded(task) && !isAlwaysTodayTask(task))
-    .map((task) => {
-      const scenes = routineScenes(task, calendarState);
-      const recurrence = scenes.includes('school') || scenes.includes('travel') || taskCityTags(task, calendarState).length
-        ? routineRecurrence(task.repeatFlag) : 'none';
-      return { task, scenes, recurrence };
-    })
-    .filter(({ task }) => hasTaskLocation(task, calendarState));
+    .filter(task => isPendingTickTickTask(task) && !isExcluded(task) && !isAlwaysTodayTask(task)
+      && hasTaskLocation(task, calendarState))
+    .map(task => ({ task, scenes: routineScenes(task, calendarState), recurrence: routineRecurrence(task.repeatFlag) }));
   let updatedRoutineTasks = alwaysToday.updated;
   const routineTaskCounts = { home: 0, school: 0, travel: 0 };
   for (const { scenes } of candidates) {
     for (const scene of scenes) routineTaskCounts[scene] += 1;
   }
 
-  const schedulingCandidates = candidates.filter(({ task, recurrence }) => {
-    // Explicit date following takes precedence over every scene / recurrence rule,
-    // including when the anchor is missing or has no usable date.
-    if (followsHairWash(task)) return false;
-    if (recurrence === 'unknown') return false;
-    if (recurrence !== 'long') return true;
-    const weekdays = fixedRepeatWeekdays(task.repeatFlag);
-    // A weekday-fixed repeat is aligned only when its date is already the
-    // nearest matching weekday. Matching today on another weekday does not count.
-    if (weekdays) {
-      if (!(currentScene !== null || taskCityTags(task, calendarState).length > 0)) return false;
-      const nearest = nextTaskLocationDate(task, calendarState, today, weekdays);
-      return Boolean(nearest) && routineTaskDate(task) !== nearest;
-    }
-    // Preserve a long recurrence when its scheduled day is applicable. An overdue
-    // occurrence may stay put while today's location applies, without realigning items.
-    const original = routineTaskDate(task);
-    const applicableDate = original && original > today ? original : today;
-    return (currentScene !== null || taskCityTags(task, calendarState).length > 0)
-      && !(original && taskLocationAllowed(task, calendarState, applicableDate));
-  });
-  const routineProjectIds = [...new Set(schedulingCandidates
-    .filter(({ task }) => Boolean(task.repeatFlag)).map(({ task }) => task.projectId))];
+  const schedulingCandidates = candidates.filter(({ task, recurrence }) =>
+    !followsHairWash(task) && (recurrence === 'daily' || recurrence === 'long'));
+  const routineProjectIds = [...new Set(schedulingCandidates.map(({ task }) => task.projectId))];
   const completedToday = routineProjectIds.length > 0 ? await api.listCompletedTasks(
     routineProjectIds,
     `${today}T00:00:00+0800`,
@@ -1202,13 +1175,8 @@ export async function syncTickTickRoutines(options: {
     return nextRoutineSceneDate(task, calendarState, from);
   };
   for (const { task } of schedulingCandidates) {
-    const completedThisOccurrence = Boolean(task.repeatFlag) && wasCompleted(task);
-    const original = routineTaskDate(task);
-    const from = completedThisOccurrence ? addCalendarDays(today, 1) : today;
-    // Fixed weekdays search from today so an earlier matching weekday is not
-    // skipped in favor of a later scheduled date.
-    const lower = fixedRepeatWeekdays(task.repeatFlag) ? from : original && original > from ? original : from;
-    const taskTargetDate = nextRoutineSceneDate(task, calendarState, lower);
+    const from = wasCompleted(task) ? addCalendarDays(today, 1) : today;
+    const taskTargetDate = nextRoutineSceneDate(task, calendarState, from);
     if (!taskTargetDate) continue;
     targetDates.set(task.id, taskTargetDate);
   }
@@ -1228,7 +1196,11 @@ export async function syncTickTickRoutines(options: {
     const sceneTasks = allTasks.map((task) => targetDates.has(task.id)
       ? { ...task, ...routineTaskPayload(task, targetDates.get(task.id)!) } as TickTickTask : task);
     for (const [id, date] of await options.planDay(sceneTasks)) {
-      if (!isAlwaysTodayTask(tasksById.get(id)!)) targetDates.set(id, date);
+      const task = tasksById.get(id);
+      if (!task || isAlwaysTodayTask(task)) continue;
+      if (ruleEnabled('repeat-date') && !task.repeatFlag?.trim() && hasTaskLocation(task, calendarState)
+        && !options.fixedTaskDates?.has(id)) continue;
+      targetDates.set(id, date);
     }
   }
   sprayDates = separateTickTickSprays({ tasks: allTasks, dates: targetDates,

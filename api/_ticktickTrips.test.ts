@@ -211,12 +211,12 @@ class FakeRoutineTickTickApi extends FakeTickTickApi {
       id: 'home-root', projectId: 'life', title: '在家 routine', status: 0,
     });
     this.tasks.set('home-dated', {
-      id: 'home-dated', projectId: 'life', parentId: 'home-root', title: '整理房间', status: 0, tags: ['寄'],
+      id: 'home-dated', projectId: 'life', parentId: 'home-root', title: '整理房间', status: 0, tags: ['寄'], repeatFlag: 'RRULE:FREQ=DAILY',
       startDate: '2026-08-31T09:00:00+0800', dueDate: '2026-09-01T18:00:00+0800',
       timeZone: 'Asia/Shanghai', reminders: ['TRIGGER:P0DT9H0M0S'],
     });
     this.tasks.set('home-no-date', {
-      id: 'home-no-date', projectId: 'life', parentId: 'home-root', title: '想起来再做', status: 0, tags: ['寄'],
+      id: 'home-no-date', projectId: 'life', parentId: 'home-root', title: '想起来再做', status: 0, tags: ['寄'], repeatFlag: 'RRULE:FREQ=DAILY',
     });
     this.tasks.set('home-completed', {
       id: 'home-completed', projectId: 'life', parentId: 'home-root', title: '已完成', status: 2, tags: ['寄'],
@@ -226,7 +226,7 @@ class FakeRoutineTickTickApi extends FakeTickTickApi {
       id: 'school-root', projectId: 'life', title: '在校 ROUTINE', status: 0,
     });
     this.tasks.set('school-dated', {
-      id: 'school-dated', projectId: 'life', parentId: 'school-root', title: '校园卡充值', status: 0, tags: ['居'],
+      id: 'school-dated', projectId: 'life', parentId: 'school-root', title: '校园卡充值', status: 0, tags: ['居'], repeatFlag: 'RRULE:FREQ=DAILY',
       startDate: '2026-09-15T00:00:00+0800', dueDate: '2026-09-15T00:00:00+0800',
       items: [
         { id: 'school-item', title: '查余额', status: 0, startDate: '2026-09-15T07:30:00+0800' },
@@ -234,7 +234,7 @@ class FakeRoutineTickTickApi extends FakeTickTickApi {
       ],
     });
     this.tasks.set('school-start-only', {
-      id: 'school-start-only', projectId: 'life', parentId: 'school-root', title: '只有开始日期', status: 0, tags: ['居'],
+      id: 'school-start-only', projectId: 'life', parentId: 'school-root', title: '只有开始日期', status: 0, tags: ['居'], repeatFlag: 'RRULE:FREQ=DAILY',
       startDate: '2026-09-15T08:30:00+0800',
     });
     this.tasks.set('unrelated-dated', {
@@ -341,7 +341,7 @@ describe('洗头标签日期跟随', () => {
   });
 
   it('以来源本轮场景排期后的日期为准，无论来源在列表中的先后顺序', async () => {
-    const api = setup({ ...follower, tags: ['洗头', '寄'] }, { ...source, tags: ['居', '洗头'],
+    const api = setup({ ...follower, tags: ['洗头', '寄'] }, { ...source, tags: ['居', '洗头'], repeatFlag: 'RRULE:FREQ=DAILY',
       startDate: '2026-09-01T09:00:00+0800', dueDate: '2026-09-01T09:00:00+0800' });
     const options = { api, calendarState: { tagMap: { '2026-09-05': 'school', '2026-09-09': 'home' } }, today: '2026-09-04' };
     expect(await syncTickTickRoutines(options)).toMatchObject({ updatedRoutineTasks: 2 });
@@ -361,12 +361,12 @@ describe('洗头标签日期跟随', () => {
       expect(completed).not.toHaveBeenCalled();
     });
 
-  it('来源的长周期保持原下一次日期，完成后跟随新生成的未完成来源', async () => {
+  it('长周期来源提前到最近适用日，完成后跟随新生成的未完成来源', async () => {
     const recurringSource = { ...source, tags: ['居', '洗头'], repeatFlag: 'RRULE:FREQ=DAILY;INTERVAL=3' };
     const api = setup(recurringSource, follower);
     const options = { api, calendarState: { tagMap: { '2026-09-04': 'school' } }, today: '2026-09-04' };
     await syncTickTickRoutines(options);
-    expect(api.tasks.get(source.id)).toEqual(recurringSource);
+    expect(api.tasks.get(source.id)?.dueDate).toBe('2026-09-04T09:00:00+0800');
     api.tasks.set(source.id, { ...recurringSource, status: 2, completedTime: '2026-09-04T03:00:00Z' });
     api.tasks.set('next-wash', { ...recurringSource, id: 'next-wash',
       startDate: '2026-09-11T09:00:00+0800', dueDate: '2026-09-11T09:00:00+0800' });
@@ -452,7 +452,7 @@ describe('地点标签排期', () => {
   }
 
   function todo(tags: string[], fields: Partial<TickTickTask> = {}): TickTickTask {
-    return { id: 'todo', projectId: 'life', title: '处理待办', status: 0, tags, ...fields };
+    return { id: 'todo', projectId: 'life', title: '处理待办', status: 0, tags, repeatFlag: 'RRULE:FREQ=DAILY', ...fields };
   }
 
   const calendarState = { tagMap: {
@@ -461,7 +461,7 @@ describe('地点标签排期', () => {
   } };
 
   it.each([undefined, 'RRULE:FREQ=DAILY', 'RRULE:FREQ=WEEKLY'])(
-    '%s 以未来原日期为下界，今日适用也不跳过未来检查', async repeatFlag => {
+    '%s 重复取今天，单次保留未来日期', async repeatFlag => {
       const task = todo(['北京'], {
         repeatFlag, startDate: '2026-09-05T09:00:00+0800', dueDate: '2026-09-05T18:00:00+0800',
       });
@@ -471,15 +471,16 @@ describe('地点标签排期', () => {
         cityMap: { '2026-09-04': BEIJING, '2026-09-05': GUANGZHOU, '2026-09-06': BEIJING, '2026-09-08': BEIJING },
         locationTags: ['寄', '居', '旅', '北京', '广州'],
       } };
-      await expect(syncTickTickRoutines(options)).resolves.toMatchObject({ updatedRoutineTasks: 1 });
+      await expect(syncTickTickRoutines(options)).resolves.toMatchObject({ updatedRoutineTasks: repeatFlag ? 1 : 0 });
+      const target = repeatFlag ? '2026-09-04' : '2026-09-05';
       expect(api.tasks.get(task.id)).toMatchObject({
-        repeatFlag, startDate: '2026-09-06T09:00:00+0800', dueDate: '2026-09-06T18:00:00+0800', tags: task.tags,
+        repeatFlag, startDate: `${target}T09:00:00+0800`, dueDate: `${target}T18:00:00+0800`, tags: task.tags,
       });
       await expect(syncTickTickRoutines(options)).resolves.toMatchObject({ updatedRoutineTasks: 0 });
     },
   );
 
-  it('仅城市任务也顺延，专项日期作为地点搜索的下界，无后续匹配保留原日期', async () => {
+  it('城市任务可提前，专项日期作为地点搜索的下界', async () => {
     const api = apiWithTasks([
       todo(['北京'], { id: 'city', dueDate: '2026-09-05T09:00:00+0800' }),
       todo(['北京', '居'], { id: 'fixed', dueDate: '2026-09-01T09:00:00+0800' }),
@@ -489,13 +490,12 @@ describe('地点标签排期', () => {
       tagMap: { '2026-09-04': 'school', '2026-09-05': 'school', '2026-09-06': 'travel', '2026-09-08': 'school' },
       cityMap: { '2026-09-04': BEIJING, '2026-09-05': GUANGZHOU, '2026-09-06': BEIJING, '2026-09-08': BEIJING },
     } });
-    expect(api.tasks.get('city')?.dueDate).toBe('2026-09-06T09:00:00+0800');
+    expect(api.tasks.get('city')?.dueDate).toBe('2026-09-04T09:00:00+0800');
     expect(api.tasks.get('fixed')?.dueDate).toBe('2026-09-08T09:00:00+0800');
-    expect(api.tasks.get('later')?.dueDate).toBe('2026-09-20T09:00:00+0800');
-    expect(api.updatePayloads.has('later')).toBe(false);
+    expect(api.tasks.get('later')?.dueDate).toBe('2026-09-04T09:00:00+0800');
   });
 
-  it.each(['居', '寓'])('目录外 %s 不让寄任务误用居的长周期保护', async outsideTag => {
+  it.each(['居', '寓'])('目录外 %s 不影响寄任务的最近适用日', async outsideTag => {
     const api = apiWithTasks([todo(['寄', outsideTag], {
       repeatFlag: 'RRULE:FREQ=WEEKLY', dueDate: '2026-09-01T09:00:00+0800',
     })]);
@@ -694,7 +694,7 @@ describe('地点标签排期', () => {
     ];
 
     it.each(scenes.flatMap((scene) => rules.map((rule) => ({ ...scene, ...rule }))))(
-      '$tag 的 $repeatFlag 已到期且离开时移到后续适用日，进入并完成后恢复原周期',
+      '$tag 的 $repeatFlag 已到期且离开时移到后续适用日，完成后从明天寻找最近适用日',
       async ({ tag, away, current, following, repeatFlag, nextDate, landed = '2026-09-06' }) => {
         const task = recurringTask([tag], { repeatFlag,
           startDate: '2026-09-01T09:00:00+0800', dueDate: '2026-09-01T18:00:00+0800' });
@@ -718,25 +718,23 @@ describe('地点标签排期', () => {
         api.tasks.set(completed.id, completed);
         const next = { ...task, startDate: `${nextDate}T09:00:00+0800`, dueDate: `${nextDate}T18:00:00+0800` };
         api.tasks.set(next.id, next);
-        for (const today of ['2026-09-06', '2026-09-06', '2026-09-07', '2026-09-08']) {
-          await expect(syncTickTickRoutines({ api, calendarState, today }))
-            .resolves.toMatchObject({ updatedRoutineTasks: 0 });
-          expect(api.tasks.get('todo')).toEqual(next);
-          expect(api.tasks.get('history')).toEqual(completed);
-        }
-        expect(api.updateCalls).toBe(1);
+        const options = { api, calendarState, today: '2026-09-06' };
+        await syncTickTickRoutines(options);
+        expect(api.tasks.get('todo')).toMatchObject({ repeatFlag, dueDate: '2026-09-07T18:00:00+0800' });
+        expect(api.tasks.get('history')).toEqual(completed);
+        await expect(syncTickTickRoutines(options)).resolves.toMatchObject({ updatedRoutineTasks: 0 });
       },
     );
 
     it.each(scenes.flatMap((scene) => ['2026-09-01', '2026-09-06', '2026-09-20']
-      .map((date) => ({ ...scene, date }))))('$tag 在适用场景内保留 $date 的原日期和未对齐的清单项', async ({ tag, current, date }) => {
+      .map((date) => ({ ...scene, date }))))('$tag 从 $date 改到今天前必须成功读取完成记录', async ({ tag, current, date }) => {
       const task = recurringTask([tag], { startDate: undefined, dueDate: `${date}T18:00:00+0800` });
       const api = apiWithTasks([task]);
       const completed = vi.spyOn(api, 'listCompletedTasks').mockRejectedValue(new Error('完成记录不可用'));
       await expect(syncTickTickRoutines({ api, calendarState: { tagMap: { '2026-09-06': current, [date]: current } }, today: '2026-09-06' }))
-        .resolves.toMatchObject({ updatedRoutineTasks: 0 });
+        .rejects.toThrow('完成记录不可用');
       expect(api.tasks.get('todo')).toEqual(task);
-      expect(completed).not.toHaveBeenCalled();
+      expect(completed).toHaveBeenCalledOnce();
     });
 
     it.each([
@@ -746,12 +744,12 @@ describe('地点标签排期', () => {
       { tags: ['居', '旅'], current: 'travel' },
       { tags: ['寄', '居', '旅'], current: 'intern' },
       { tags: ['其他', ' 寓 '], current: 'intern' },
-    ])('$tags 只要匹配当前 $current 场景就保留周期', async ({ tags, current }) => {
+    ])('$tags 只要匹配当前 $current 场景就提前到今天且保留周期', async ({ tags, current }) => {
       const task = recurringTask(tags);
       const api = apiWithTasks([task]);
       await expect(syncTickTickRoutines({ api, calendarState: { tagMap: { '2026-09-06': current } }, today: '2026-09-06' }))
-        .resolves.toMatchObject({ updatedRoutineTasks: 0 });
-      expect(api.tasks.get('todo')).toEqual(task);
+        .resolves.toMatchObject({ updatedRoutineTasks: 1 });
+      expect(api.tasks.get('todo')).toMatchObject({ repeatFlag: task.repeatFlag, dueDate: '2026-09-06T18:00:00+0800' });
     });
 
     it.each([
@@ -766,7 +764,7 @@ describe('地点标签排期', () => {
       expect(api.tasks.get('todo')?.repeatFlag).toBe(task.repeatFlag);
     });
 
-    it('旅任务在连续旅行期间不改期，旅行结束后移到下一次出游首日', async () => {
+    it('旅任务在连续旅行期间每天更新，旅行结束后移到下一次出游首日', async () => {
       const task = recurringTask(['旅'], { startDate: '2026-09-06T09:00:00+0800', dueDate: '2026-09-06T18:00:00+0800' });
       const api = apiWithTasks([task]);
       const calendarState = { tagMap: {
@@ -775,18 +773,18 @@ describe('地点标签排期', () => {
       } };
       for (const today of ['2026-09-06', '2026-09-07']) {
         await syncTickTickRoutines({ api, calendarState, today });
-        expect(api.tasks.get('todo')).toEqual(task);
+        expect(api.tasks.get('todo')?.dueDate).toBe(today + 'T18:00:00+0800');
       }
       await syncTickTickRoutines({ api, calendarState, today: '2026-09-08' });
       expect(api.tasks.get('todo')?.dueDate).toBe('2026-09-12T18:00:00+0800');
-      for (const today of ['2026-09-09', '2026-09-12', '2026-09-13']) {
+      for (const today of ['2026-09-09', '2026-09-12']) {
         await expect(syncTickTickRoutines({ api, calendarState, today })).resolves.toMatchObject({ updatedRoutineTasks: 0 });
       }
-      expect(api.updateCalls).toBe(1);
+      expect(api.updateCalls).toBe(3);
     });
 
     it.each(scenes.flatMap((scene) => [true, false].map((matching) => ({ ...scene, matching }))))(
-      '$tag 无日期且当前场景匹配为 $matching 时补最近适用日期，后续不滚动',
+      '$tag 无日期且当前场景匹配为 $matching 时补最近适用日期，后续随日期滚动',
       async ({ tag, current, away, matching }) => {
         const task = recurringTask([tag], { startDate: undefined, dueDate: undefined, items: [] });
         const api = apiWithTasks([task]);
@@ -797,7 +795,8 @@ describe('地点标签排期', () => {
           startDate: `${targetDate}T00:00:00+0800`, dueDate: `${targetDate}T00:00:00+0800`,
           isAllDay: true, timeZone: 'Asia/Shanghai', repeatFlag: task.repeatFlag,
         });
-        await expect(syncTickTickRoutines({ api, calendarState, today: '2026-09-07' })).resolves.toMatchObject({ updatedRoutineTasks: 0 });
+        await expect(syncTickTickRoutines({ api, calendarState, today: '2026-09-07' })).resolves.toMatchObject({ updatedRoutineTasks: 1 });
+        expect(api.tasks.get('todo')?.dueDate).toBe('2026-09-07T00:00:00+0800');
       },
     );
 
@@ -805,11 +804,12 @@ describe('地点标签排期', () => {
       {}, { '2026-09-06': 'school', '2026-09-07': 'travel' },
       { '2026-09-04': 'unknown', '2026-09-06': 'school' }, { '2026-09-04': 'home' },
       { '2026-09-04': 'home', '2026-09-31': 'school', '2026-13-01': 'travel' },
-    ])('今日场景缺失或无未来适用日时保留原有日期和无日期任务：%j', async (tagMap) => {
+    ])('缺少今日场景时仅使用后续已确认的适用日：%j', async (tagMap) => {
       const tasks = [recurringTask(['居']), recurringTask(['旅'], { id: 'travel', startDate: undefined, dueDate: undefined })];
       const api = apiWithTasks(tasks);
-      await expect(syncTickTickRoutines({ api, calendarState: { tagMap }, today: '2026-09-04' })).resolves.toMatchObject({ updatedRoutineTasks: 0 });
-      expect([...api.tasks.values()]).toEqual(tasks);
+      await syncTickTickRoutines({ api, calendarState: { tagMap }, today: '2026-09-04' });
+      expect(api.tasks.get('todo')?.dueDate).toBe('2026-09-06' in tagMap ? '2026-09-06T18:00:00+0800' : tasks[0].dueDate);
+      expect(api.tasks.get('travel')?.dueDate).toBe('2026-09-07' in tagMap ? '2026-09-07T00:00:00+0800' : undefined);
     });
 
     it('长周期多标签任务没有明确的适用日时不使用春节兜底', async () => {
@@ -835,7 +835,7 @@ describe('地点标签排期', () => {
       expect([...api.tasks.values()]).toEqual(tasks);
     });
 
-    it('UTC 表示的全天长周期任务仅离开场景时改期，只有开始日期也能保护', async () => {
+    it('UTC 表示的全天长周期任务只有开始日期也能按北京时间更新', async () => {
       const task = recurringTask(['居'], { startDate: '2026-08-31T16:00:00.000+0000', dueDate: undefined, isAllDay: true });
       const api = apiWithTasks([task]);
       const calendarState = { tagMap: { '2026-09-04': 'travel', '2026-09-06': 'intern', '2026-09-07': 'school' } };
@@ -844,7 +844,7 @@ describe('地点标签排期', () => {
       expect(moved).toMatchObject({ startDate: '2026-09-05T16:00:00.000+0000', dueDate: undefined, repeatFlag: task.repeatFlag });
       for (const today of ['2026-09-06', '2026-09-07']) {
         await syncTickTickRoutines({ api, calendarState, today });
-        expect(api.tasks.get('todo')).toEqual(moved);
+        expect(api.tasks.get('todo')?.startDate).toBe(today === '2026-09-06' ? moved?.startDate : '2026-09-06T16:00:00.000+0000');
       }
     });
 
@@ -2122,7 +2122,7 @@ describe('TickTick 出游同步', () => {
 
   it('全局筛选漏掉收集箱时，自身标签仍排期且重复同步不再更新', async () => {
     const api = new FakeTickTickApi();
-    const task: TickTickTask = { id: 'inbox-todo', projectId: 'inbox-user', title: '收集箱待办', tags: ['居'], status: 0 };
+    const task: TickTickTask = { id: 'inbox-todo', projectId: 'inbox-user', title: '收集箱待办', tags: ['居'], repeatFlag: 'RRULE:FREQ=DAILY', status: 0 };
     api.tasks.set(task.id, task);
     const readProject = api.getProjectData.bind(api);
     vi.spyOn(api, 'getProjectData').mockImplementation(async (projectId) => projectId === 'inbox'
@@ -2267,7 +2267,7 @@ describe('TickTick 出游同步', () => {
     const api = new FakeRoutineTickTickApi();
     api.getTask = async (_projectId, taskId) => {
       const task = api.tasks.get(taskId)!;
-      return { id: task.id, projectId: task.projectId, title: task.title, status: 0 };
+      return { ...task, startDate: undefined, dueDate: undefined };
     };
     await expect(syncTickTickRoutines({ api, calendarState: { tagMap: { '2026-09-04': 'home' } }, today: '2026-09-04' }))
       .rejects.toThrow('未正确更新');

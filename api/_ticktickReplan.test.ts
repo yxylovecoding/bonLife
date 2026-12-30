@@ -786,12 +786,26 @@ describe('城市待办日期', () => {
     expect(m.tasks[1].dueDate).toBe(`${day}T00:00:00+0800`);
     expect(m.tasks[2].dueDate).toBe(`${day}T00:00:00+0800`);
   });
-  it('未来正确日期、已完成、当天放弃和未知重复规则保留，独立显隐不改日期', async () => {
+  it.each(['full', 'hourly'] as const)('%s 旅行期间提前各种周期的旅行任务，单次任务保留原日期和无日期状态', async scope => {
+    m.data.set('calendar-tags', { tagMap: { [day]: 'travel', '2027-02-13': 'travel' } });
+    const future = '2027-02-13T21:00:00+0800';
+    const fields = { tags: ['旅', '当天', 'hidden'], priority: 5, isAllDay: false, timeZone: 'Asia/Shanghai',
+      startDate: future, dueDate: future, reminders: ['TRIGGER:-PT0S'] };
+    const flags = ['RRULE:FREQ=DAILY;INTERVAL=1', 'RRULE:FREQ=WEEKLY', 'RRULE:FREQ=MONTHLY', 'RRULE:FREQ=YEARLY'];
+    m.tasks = [...flags.map((repeatFlag, i) => task('旅行提醒' + i, { ...fields, repeatFlag })),
+      task('单次', fields), task('未定', { tags: ['旅'], dueDate: undefined })];
+    await runRuleReplan({ scope });
+    flags.forEach((repeatFlag, i) => expect(m.tasks[i]).toMatchObject({ repeatFlag,
+      startDate: day + 'T21:00:00+0800', dueDate: day + 'T21:00:00+0800', reminders: fields.reminders }));
+    expect(m.tasks[4].dueDate).toBe(future);
+    expect(m.tasks[5].dueDate).toBeUndefined();
+  });
+  it('单次、已完成、当天放弃和未知重复规则保留，独立显隐不改日期', async () => {
     m.tasks = [task('future', { tags: ['北京', 'hidden'], dueDate: '2027-02-13T00:00:00+0800' }),
       task('done', { tags: ['北京'], status: 2, completedTime: `${day}T10:00:00+0800` }),
-      task('abandoned', { tags: ['北京', 'hidden'] }),
+      task('abandoned', { repeatFlag: 'RRULE:FREQ=DAILY', tags: ['北京', 'hidden'] }),
       task('unknown', { tags: ['北京', 'hidden'], repeatFlag: 'unsupported' }),
-      task('overdue', { tags: ['北京', 'hidden'] })];
+      task('overdue', { repeatFlag: 'RRULE:FREQ=DAILY', tags: ['北京', 'hidden'] })];
     m.abandoned = [task('abandoned', { status: -1, completedTime: `${day}T10:00:00+0800` })];
     const dates = m.tasks.map(t => t.dueDate);
     await runRuleReplan({ scope: 'visibility' });
@@ -801,7 +815,7 @@ describe('城市待办日期', () => {
     expect(m.tasks[4].dueDate).toBe(`${arrival}T00:00:00+0800`);
   });
   it('城市读取失败或没有明确的未来地点时保留原日期', async () => {
-    m.tasks = [task('beijing', { tags: ['北京', 'hidden'] })];
+    m.tasks = [task('beijing', { repeatFlag: 'RRULE:FREQ=DAILY', tags: ['北京', 'hidden'] })];
     m.locationFailure = true;
     const result = await runRuleReplan({ scope: 'hourly' });
     expect(status(result, 'scene-date')).toMatchObject({ status: 'skipped', reason: 'boncal 地点未确认，保留原安排' });
@@ -968,7 +982,7 @@ describe('小时轮换保留原业务边界', () => {
       vi.setSystemTime(new Date(day + 'T09:00:00+08:00'));
       m.data.set(DAILY_PLAN_SETTINGS_KEY, { budgetMinutes: 40 });
       const future = '2026-11-04T00:00:00+0800';
-      m.tasks = [task('书衣', { tags: ['居', '玩'], content: '(2h)', dueDate: '2026-11-02T00:00:00+0800' }),
+      m.tasks = [task('书衣', { repeatFlag: 'RRULE:FREQ=DAILY', tags: ['居', '玩'], content: '(2h)', dueDate: '2026-11-02T00:00:00+0800' }),
         task('已手动隐藏', { tags: ['hidden'] }), task('未来普通项', { dueDate: future, content: '(2h)' })];
       const firstRun = await runRuleReplan({ scope: 'full' });
       expect(firstRun.details?.selected).toEqual([]);
@@ -988,7 +1002,7 @@ describe('小时轮换保留原业务边界', () => {
     });
   it('预算隐藏恢复时继续服从其他隐藏原因', async () => {
     m.data.set('app-config', { config: { schoolCity: BEIJING } });
-    m.tasks = [task('书衣', { tags: ['居', '北京'], content: '(2h)' })];
+    m.tasks = [task('书衣', { repeatFlag: 'RRULE:FREQ=DAILY', tags: ['居', '北京'], content: '(2h)' })];
     await runRuleReplan({ scope: 'hourly' });
     expect(m.tasks[0].tags).toContain('hidden');
     m.city = '广州';
@@ -999,7 +1013,7 @@ describe('小时轮换保留原业务边界', () => {
     expect(m.tasks[0].tags).toEqual(['居', '北京', 'hidden']);
   });
   it('滴答已加标签但回包丢失时，下轮仍能恢复预算隐藏', async () => {
-    m.tasks = [task('书衣', { tags: ['居'], content: '(2h)' })];
+    m.tasks = [task('书衣', { repeatFlag: 'RRULE:FREQ=DAILY', tags: ['居'], content: '(2h)' })];
     m.write.mockImplementationOnce(async (_id, payload) => {
       Object.assign(m.tasks[0], payload);
       throw new Error('connection lost');
@@ -1261,7 +1275,7 @@ describe('当天放弃的重复任务不重新安排', () => {
     vi.setSystemTime(new Date('2026-11-04T09:00:00+08:00'));
     m.tasks[0].dueDate = '2026-11-06T08:00:00+0800';
     await runRuleReplan({ scope: 'full' });
-    expect(m.tasks[0].dueDate?.slice(0, 10)).toBe('2026-11-06');
+    expect(m.tasks[0].dueDate?.slice(0, 10)).toBe('2026-11-04');
   });
 });
 

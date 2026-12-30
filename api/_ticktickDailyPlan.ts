@@ -183,6 +183,7 @@ export function planTickTickDay(options: {
     || Boolean(task.parentId && isGroupedTrainingParent(byId.get(task.parentId)))
     || isAlwaysTodayTask(task)
     || Boolean(options.movableTaskIds && !options.movableTaskIds.has(task.id))
+    || (ruleEnabled('repeat-date') && !task.repeatFlag?.trim() && hasTaskLocation(task, calendarState))
     || !ordinary(task) || task.isAllDay === false || routineRecurrence(task.repeatFlag) === 'unknown'
     || precedes('hair-follow', 'daily-plan') && tags(task).includes('洗头');
   const candidates: Candidate[] = [];

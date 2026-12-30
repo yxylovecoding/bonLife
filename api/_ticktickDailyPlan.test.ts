@@ -23,8 +23,8 @@ describe('每日待办动态安排', () => {
     for (const kid of kids) expect(result.dates.has(kid.id)).toBe(false);
   });
   it.each([{ tags: ['北京'] }, { tags: ['居', '北京'] }])('今日事遵守指定城市：$tags', ({ tags }) => {
-    const otherCity = task('beijing', { tags, content: '(15m)' });
-    const local = task('guangzhou', { tags: ['广州'], content: '(15m)' });
+    const otherCity = task('beijing', { repeatFlag: 'RRULE:FREQ=DAILY', tags, content: '(15m)' });
+    const local = task('guangzhou', { repeatFlag: 'RRULE:FREQ=DAILY', tags: ['广州'], content: '(15m)' });
     const saved = state([done(otherCity, '2026-09-01'), done(local, '2026-09-20')]);
     const p = run([otherCity, local], { state: saved, calendarState: {
       locationTags: ['居', '寄', '旅', '北京', '广州'],
@@ -67,7 +67,7 @@ describe('每日待办动态安排', () => {
     expect(p.summary).toMatchObject({ todayCount: 1, plannedMinutes: 5, importantCount: 1 });
   });
   it('寄居旅始终优先，多标签取最近可用日，明天不匹配就顺延', () => {
-    const p = run([task('home', { tags: ['寄'] }), task('school', { tags: ['居'] }), task('both', { tags: ['寄', '居'] }), task('travel', { tags: ['旅'] })], {
+    const p = run([task('home', { repeatFlag: 'RRULE:FREQ=DAILY', tags: ['寄'] }), task('school', { repeatFlag: 'RRULE:FREQ=DAILY', tags: ['居'] }), task('both', { repeatFlag: 'RRULE:FREQ=DAILY', tags: ['寄', '居'] }), task('travel', { repeatFlag: 'RRULE:FREQ=DAILY', tags: ['旅'] })], {
       budgetMinutes: 10, calendarState: { tagMap: { [today]: 'school', '2026-10-05': 'travel', '2026-10-06': 'home', '2026-10-07': 'intern' } },
     });
     expect(p.dates.get('home')).toBe('2026-10-06');
@@ -82,7 +82,7 @@ describe('每日待办动态安排', () => {
     expect(p.dates.size).toBe(0);
   });
   it('无下一适用场景时保留今日日期并如实计入负担', () => {
-    const p = run([task('last-day', { tags: ['旅'], title: '任务 60分钟' })], {
+    const p = run([task('last-day', { repeatFlag: 'RRULE:FREQ=DAILY', tags: ['旅'], title: '任务 60分钟' })], {
       budgetMinutes: 10, calendarState: { tagMap: { [today]: 'travel' } },
     });
     expect(p.dates.get('last-day')).toBe(today);
