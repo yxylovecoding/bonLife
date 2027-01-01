@@ -431,7 +431,7 @@ export function settlePriorMonthFromOpening(
     investmentInheritanceRevision: (previous.investmentInheritanceRevision ?? 0) + 1,
   };
   const inherited = createInvestmentRolloverRecord(sealed, current.yearMonth, current);
-  return [sealed, inherited];
+  return [sealed, { ...inherited, investmentInheritanceRevision: Math.max(inherited.investmentInheritanceRevision ?? 0, (current.investmentInheritanceRevision ?? 0) + 1) }];
 }
 
 export function updatePendingBuyFromTransaction(items: InvestPositionItems, transaction: InvestmentTransactionRecord) {

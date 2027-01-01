@@ -102,6 +102,23 @@ describe('cached startup synchronization', () => {
     expect(config.getState().config.internshipPeriods).toEqual([period]);
   });
 
+  it('保存月度记录使用原始基准，并接纳服务端合并后的新快照', async () => {
+    const { emptyMonthlyRecord } = await import('./investmentRollover');
+    const dec = { ...emptyMonthlyRecord('2026-08'), investTotal:39064, accumulatedProfit:1525, investmentInheritanceRevision:1 };
+    state.cloud['monthly-records'] = {records:[dec]};
+    await engine.initSync('bon');
+    const prior = state.monthly.getState().getByYearMonth('2026-08')!;
+    const next = { ...prior, income:222 };
+    const canonical = { ...next, investmentInheritanceRevision:2, investTotal:31904, accumulatedProfit:1170 };
+    mocks.apiFetch.mockImplementation(async (_url, init) => init.method === 'GET'
+      ? response(state.cloud) : response({ok:true,monthlyRecords:{records:[canonical]}}));
+    state.monthly.getState().upsert(next);
+    await engine.triggerUpload();
+    const body = JSON.parse(uploads().at(-1)![1].body);
+    expect(body.monthlyRecordsBase.records.find((r:any)=>r.yearMonth==='2026-08').investTotal).toBe(39064);
+    expect(state.monthly.getState().getByYearMonth('2026-08')).toMatchObject({income:222,investTotal:31904,investmentInheritanceRevision:2});
+  });
+
   it('合并和上传前读取最新云端账本，不使用旧的 HTTP 缓存基准', async () => {
     await engine.initSync('bon');
     const read = mocks.apiFetch.mock.calls.find(([, init]) => init.method === 'GET');
@@ -204,7 +221,7 @@ describe('cached startup synchronization', () => {
     await engine.initSync('bon');
     expect(engine.hasSyncCache('bon')).toBe(true);
     expect(uploads()).toHaveLength(1);
-    expect(Object.keys(JSON.parse(uploads()[0][1].body))).toHaveLength(9);
+    expect(Object.keys(JSON.parse(uploads()[0][1].body))).toHaveLength(10);
   });
 
   it('keeps local data and avoids writes if a cloud response is malformed', async () => {

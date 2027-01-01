@@ -461,6 +461,22 @@ describe('账号密码与 Key 登录', () => {
 });
 
 describe('会话与受保护接口', () => {
+  it('月结保存后拒绝旧客户端覆盖，接受基于云端快照的独立账单编辑', async () => {
+    const { cookie } = await login();
+    const before = { records: [{yearMonth:'2026-12',investTotal:39064,accumulatedProfit:1525,investmentInheritanceRevision:1,income:100}] };
+    const closed = { records: [{...before.records[0],investTotal:31904,accumulatedProfit:1170,investmentInheritanceRevision:2}] };
+    data.set('monthly-records', before);
+    const put = (body: unknown) => call(request('PUT', body, {cookie}), sync);
+    expect((await put({'monthly-records': closed, monthlyRecordsBase: before})).status).toBe(200);
+    expect((await put({'monthly-records': before})).status).toBe(409);
+    const staleEdit = {records:[{...before.records[0],income:200}]};
+    const result = await put({'monthly-records': staleEdit, monthlyRecordsBase: before});
+    const expected = {records:[{...closed.records[0],income:200}]};
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({monthlyRecords:expected});
+    expect(data.get('monthly-records')).toEqual(expected);
+  });
+
   it('退出立即撤销旧会话且保留账单', async () => {
     const { cookie } = await login();
     data.set('calendar-tags', { tagMap: { '2026-09-01': 'home' } });

@@ -8,6 +8,7 @@ import { MONTHLY_BACKUP_INDEX_KEY, type MonthlyBackupIndexEntry } from './_month
 import { mergeRecoveredMonthlyInvestmentState, restoreMonthlyInvestmentState } from './_restoreMonthlyInvestment.js';
 import { SYNC_STORE_KEYS, type SyncPayload } from './_syncKeys.js';
 import { BonCalConflict, readBonCalInputs, repairBonCalStorage, saveBonCalUpload } from './_bonCal/repository.js';
+import { MonthlySyncConflict } from '../src/utils/monthlySyncMerge.js';
 import { migrateOwnerSchoolPeriods } from './_schoolPeriodsMigration.js';
 
 const AUGUST_INVESTMENT_RECOVERY_MARKER = 'sync-recovery:2026-08-investment:2026-09-03-v1';
@@ -106,10 +107,10 @@ async function handler(req: VercelRequest, res: VercelResponse) {
     }
     try {
       const canonical = await saveBonCalUpload(body, typeof body.bonCalRevision === 'string' ? body.bonCalRevision : undefined);
-      await Promise.all(SYNC_STORE_KEYS.filter((k) => k in body && !['calendar-tags', 'trip-tags', 'app-config'].includes(k)).map(k => kv.set(k, body[k])));
-      return res.status(200).json({ ok: true, bonCalRevision: canonical.revision, calendar: canonical.calendar, config: canonical.config, tripSettings: canonical.tripSettings });
+      await Promise.all(SYNC_STORE_KEYS.filter((k) => k in body && !['calendar-tags', 'trip-tags', 'app-config', 'monthly-records'].includes(k)).map(k => kv.set(k, body[k])));
+      return res.status(200).json({ ok: true, bonCalRevision: canonical.revision, calendar: canonical.calendar, config: canonical.config, tripSettings: canonical.tripSettings, monthlyRecords: canonical.monthlyRecords });
     } catch (error) {
-      if (error instanceof BonCalConflict) return res.status(409).json({ error: error.message });
+      if (error instanceof BonCalConflict || error instanceof MonthlySyncConflict) return res.status(409).json({ error: error.message });
       throw error;
     }
   }

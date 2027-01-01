@@ -16,6 +16,7 @@ import { useSyncStatus } from './syncStatus';
 import { loadTickTickSyncStatus, syncTickTickTrips } from './tickTickSync';
 import { normalizeOutlookCalendarState, normalizeOutlookTravelTitles, normalizeOutlookWishEvents } from './outlookCalendar';
 import { mergeSyncValue, sameSyncValue } from './syncMerge';
+import { mergeMonthlySync } from './monthlySyncMerge';
 import { detectAllTrips } from './trips';
 import { reconcileTripWishes } from './wishes';
 import { acceptBonCalRevision, bonCalRevision } from '../boncal/client';
@@ -202,6 +203,7 @@ function serializeAllStores() {
 async function uploadStores(selectedStores: readonly StoreEntry[]) {
   const body: Record<string, unknown> = {};
   for (const s of selectedStores) body[s.key] = s.serialize();
+  if (selectedStores.some(store => store.key === 'monthly-records')) body.monthlyRecordsBase = pending.get('monthly-records') ?? {};
   if (bonCalRevision()) body.bonCalRevision = bonCalRevision();
   const res = await requestWithRetry((signal) => apiFetch('/api/sync', {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
@@ -209,9 +211,22 @@ async function uploadStores(selectedStores: readonly StoreEntry[]) {
     timeoutMessage: '账单保存超时，请重试',
     networkMessage: '网络连接失败，请重试',
   });
-  if (!res.ok) throw new Error(res.status === 409 ? '日历已更新，当前编辑已保留，请刷新后保存' : `upload HTTP ${res.status}`);
-  const saved = await res.json() as { bonCalRevision?: string; calendar?: Record<string, unknown>; config?: Record<string, unknown>; tripSettings?: Record<string, unknown> };
+  if (!res.ok) {
+    const conflict = res.status === 409 ? await res.json().catch(() => null) as {error?: string} | null : null;
+    throw new Error(res.status === 409 ? conflict?.error || '其他设备已更新，当前编辑已保留，请刷新后保存' : `upload HTTP ${res.status}`);
+  }
+  const saved = await res.json() as { bonCalRevision?: string; calendar?: Record<string, unknown>; config?: Record<string, unknown>; tripSettings?: Record<string, unknown>; monthlyRecords?: Record<string, unknown> };
   for (const s of selectedStores) {
+    if (s.key === 'monthly-records' && saved.monthlyRecords) {
+      const current = s.serialize();
+      const next = mergeMonthlySync(body[s.key], current, saved.monthlyRecords);
+      syncingFromServer = true;
+      try { s.setState(next as Record<string, unknown>); } finally { syncingFromServer = false; }
+      if (sameSyncValue(current, body[s.key])) pending.delete(s.key);
+      else if (sameSyncValue(s.serialize(), saved.monthlyRecords)) pending.delete(s.key);
+      else pending.set(s.key, saved.monthlyRecords);
+      continue;
+    }
     if (sameSyncValue(s.serialize(), body[s.key])) pending.delete(s.key);
     else pending.set(s.key, body[s.key] as Record<string, unknown>);
   }
@@ -458,7 +473,7 @@ async function refreshFromServer() {
         const val = serverData[s.key] ?? legacyVal;
         if (val && typeof val === 'object') {
           const next = pending.has(s.key)
-            ? mergeSyncValue(pending.get(s.key), s.serialize(), val)
+            ? (s.key === 'monthly-records' ? mergeMonthlySync : mergeSyncValue)(pending.get(s.key), s.serialize(), val)
             : val;
           s.setState(next as Record<string, unknown>);
           if (!sameSyncValue(s.serialize(), val)) pending.set(s.key, val as Record<string, unknown>);

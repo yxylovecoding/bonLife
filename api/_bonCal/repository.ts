@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { kv } from '../_accountKv.js';
+import { isStaleLegacyMonthlyUpload, mergeMonthlySync, MonthlySyncConflict } from '../../src/utils/monthlySyncMerge.js';
 import { applyOutlookSnapshotToState, calendarEventOverlaps, repairCalendarState, sanitizeOutlookSnapshot, cleanTravelTitle, normalizeOutlookWishEvents, isCalendarDate, type OutlookConflictPolicy, type OutlookSnapshot } from '../../src/boncal/events.js';
 import { BONCAL_CALENDAR_FIELDS, BONCAL_CONFIG_FIELDS, BONCAL_EDIT_FIELDS, BONCAL_TRIP_FIELDS, calendarConfig, pickFields } from '../../src/boncal/state.js';
 import { normalizeDayOverrides } from '../../src/boncal/daily.js';
@@ -194,6 +195,15 @@ export async function saveBonCalUpload(body: Record<string, unknown>, revision?:
     const changesConfig = uploadedConfig && JSON.stringify(calendarConfig(uploadedConfig)) !== JSON.stringify(current.config);
     if (revision && revision !== current.revision && (changesCalendar || changesTrips || changesConfig)) throw new BonCalConflict();
     const writes: Record<string, unknown> = {};
+    if (Object.hasOwn(body, 'monthly-records')) {
+      const cloud = await kv.get('monthly-records');
+      const local = body['monthly-records'];
+      if (!Object.hasOwn(body, 'monthlyRecordsBase') && isStaleLegacyMonthlyUpload(local, cloud)) {
+        throw new MonthlySyncConflict();
+      }
+      writes['monthly-records'] = Object.hasOwn(body, 'monthlyRecordsBase')
+        ? mergeMonthlySync(body.monthlyRecordsBase, local, cloud) : local;
+    }
     if (body['calendar-tags']) {
       const incoming = asCalendarState(body['calendar-tags']);
       const business = pickFields(incoming, ['confirmedExpenses']);
@@ -215,7 +225,7 @@ export async function saveBonCalUpload(body: Record<string, unknown>, revision?:
       writes['app-config'] = { ...current.rawConfig, ...(body['app-config'] as object), config: { ...business, ...publicFields } };
     }
     if (Object.keys(writes).length) await kv.mset(writes);
-    return readBonCalInputs();
+    return { ...await readBonCalInputs(), monthlyRecords: writes['monthly-records'] };
   });
 }
 
