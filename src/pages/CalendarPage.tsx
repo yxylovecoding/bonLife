@@ -349,7 +349,9 @@ function useInvestPositionMarkets(items: InvestPositionItems, enabled: boolean, 
     return () => controller.abort();
   }, [enabled, otherCurrencies.join('|')]);
 
-  const marketsBySymbol = useMemo<Record<string, InvestMarketSnapshot | undefined>>(() => Object.fromEntries(quoteTargets.map((target) => {
+  // Historical months use each stored closing quote and FX rate. A legacy shared
+  // USD fallback must never override a sealed month's own snapshot.
+  const marketsBySymbol = useMemo<Record<string, InvestMarketSnapshot | undefined>>(() => enabled ? Object.fromEntries(quoteTargets.map((target) => {
     const quote = quotes[target.key];
     const livePrice = latestQuotePrice(quote);
     const fallbackPrice = Number(target.fallbackPrice);
@@ -368,7 +370,7 @@ function useInvestPositionMarkets(items: InvestPositionItems, enabled: boolean, 
       live: livePrice !== null,
       quoteAt: quote?.regularMarketTime ?? (quote?.bars?.length ? quote.bars[quote.bars.length - 1].date : undefined),
     } satisfies InvestMarketSnapshot];
-  })), [otherFxRates, quotes, quoteTargetSignature, usdRate]);
+  })) : {}, [enabled, otherFxRates, quotes, quoteTargetSignature, usdRate]);
 
   return { quotes, quoteErrors, marketsBySymbol };
 }
