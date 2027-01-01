@@ -97,6 +97,7 @@ import {
 } from '../utils/investPositionDrafts';
 import { getMonthlyAssetChange, getMonthlySavedAmount, getMonthlySavingsRate } from '../utils/monthlyMetrics';
 import { createManualBackup, triggerUpload } from '../utils/syncEngine';
+import { settlePriorMonthFromOpening } from '../utils/investmentRollover';
 import { isFinanceScreenshotFile } from '../utils/financeScreenshotOcr';
 import TagLogicStats, { CategoryRow, ExpenseItemLine, extractMeaningful } from '../components/TagLogicStats';
 import { useBillStatisticItems } from '../hooks/useBillStatisticItems';
@@ -2279,6 +2280,39 @@ function InvestmentReturnsSection({ records, today, syncReady }: {
 
 function MonthFormCards(props: MonthFormProps & { subtitle?: string }) {
   const state = useMonthForm(props);
+  const [closing, setClosing] = useState(false);
+  const [closingMessage, setClosingMessage] = useState('');
+  const syncReady = useSyncStatus(store => store.ready);
+  const settlementDate = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
+  const canSettle = settlementDate === `${props.yearMonth}-01` && Boolean(props.prevRecord?.investPositionItems);
+  const settlePrior = async () => {
+    if (!canSettle || !props.prevRecord || closing || !syncReady) return;
+    if (!window.confirm(`确认 ${props.yearMonth} 尚未发生任何新交易、入账或收益变动，且当前全部持仓与行情代表 ${props.prevRecord.yearMonth} 月末？本操作仅复制理财快照，不覆盖任何账单及历史交易流水。`)) return;
+    setClosing(true);
+    try {
+      state.handleSave();
+      const store = useMonthlyStore.getState();
+      const current = store.getByYearMonth(props.yearMonth);
+      const previous = store.getByYearMonth(props.prevRecord.yearMonth);
+      if (!current || !previous) throw new Error('未找到两个月份的原记录');
+      const records = settlePriorMonthFromOpening(previous, current, settlementDate);
+      await createManualBackup();
+      const latest = useMonthlyStore.getState();
+      if (latest.getByYearMonth(current.yearMonth) !== current || latest.getByYearMonth(previous.yearMonth) !== previous) {
+        throw new Error('备份时记录发生变化，请核对后再补结');
+      }
+      latest.upsertMany(records, { investmentSource: 'rollover' });
+      await triggerUpload();
+      if (useSyncStatus.getState().state === 'error') throw new Error('记录已更新但云同步失败，请重试同步并确认');
+      setClosingMessage('上月月末与本月期初已对齐');
+    } catch (error) {
+      setClosingMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setClosing(false);
+    }
+  };
   const majorTotal = state.majorExpenses.reduce((s, e) => s + Math.round(e.amount || 0), 0);
   const lifeTotal = state.majorExpenses.reduce((s, e) => s + (e.type === '生活' ? Math.round(e.amount || 0) : 0), 0);
   const consumeTotal = state.majorExpenses.reduce((s, e) => s + (e.type === '消费' ? Math.round(e.amount || 0) : 0), 0);
@@ -2298,6 +2332,15 @@ function MonthFormCards(props: MonthFormProps & { subtitle?: string }) {
         <MajorExpensesSection state={state} />
       </Card>
       <Card title="理财各品类持仓 & 累计收益" headerAction={<HoldingsViewToggle />}>
+        {canSettle && (
+          <div style={{ marginBottom: 8, fontSize: 11 }}>
+            <button type="button" disabled={closing || !syncReady} onClick={() => void settlePrior()}
+              style={{ borderRadius: 6, border: '1px solid #dadce0', background: '#fff', padding: '5px 9px', color: C.blue }}>
+              {closing ? '正在备份和结账…' : '月初补结上月（本月无新交易）'}
+            </button>
+            {closingMessage && <span role="status" style={{ marginLeft: 8 }}>{closingMessage}</span>}
+          </div>
+        )}
         <HoldingsSection state={state} />
       </Card>
     </>

@@ -11,6 +11,7 @@ import {
   pendingInvestmentAmounts,
   propagateInvestmentInheritance,
   replayInvestmentRecord,
+  settlePriorMonthFromOpening,
 } from './investmentRollover';
 
 function position(shares: number): InvestPositionItem {
@@ -399,5 +400,33 @@ describe('增量账单账户余额连续计算', () => {
     useSnapshotStore.getState().updateAccounts({ campusCard: 20 });
 
     expect(useSnapshotStore.getState().current.accountBalanceUpdatedAt).toBeTruthy();
+  });
+});
+
+
+describe('月初手动补结上月', () => {
+  const prev = { ...investmentRecord('2026-12', 2), income: 500, investmentTransactions: [buy('dec', '2026-12-03', 2)] };
+  const curr = { ...investmentRecord('2027-01', 3), income: 100, investmentTransactions: [] };
+  it('只补结投资状态，重新建立期初继承且保留两月账务和流水', () => {
+    const [closed, opened] = settlePriorMonthFromOpening(prev, curr, '2027-01-01');
+    expect(closed.income).toBe(500);
+    expect(opened.income).toBe(100);
+    expect(closed.investmentTransactions).toEqual(prev.investmentTransactions);
+    expect(opened.investmentTransactions).toEqual([]);
+    expect(closed.investPositionItems).toEqual(opened.investPositionItems);
+    expect(closed.investTotal).toBe(opened.investTotal);
+    expect(closed.accumulatedProfit).toBe(opened.accumulatedProfit);
+    expect(opened.investmentRolledOverFrom).toBe('2026-12');
+  });
+  it('保留原先的 past 分类', () => {
+    const paused = { ...prev, investPositionItems: { us: [{ ...position(2), status: 'paused' as const }] } };
+    const [closed, opened] = settlePriorMonthFromOpening(paused, curr, '2027-01-01');
+    expect(closed.investPositionItems?.us?.[0]?.status).toBe('paused');
+    expect(opened.investPositionItems?.us?.[0]?.status).toBe('paused');
+  });
+  it('拒绝非月初、已发生本月交易、或者已有本月行情的快照', () => {
+    expect(() => settlePriorMonthFromOpening(prev, curr, '2027-01-02')).toThrow('每月1日');
+    expect(() => settlePriorMonthFromOpening(prev, { ...curr, investmentTransactions: [buy('jan', '2027-01-01', 1)] }, '2027-01-01')).toThrow('本月已有买卖流水');
+    expect(() => settlePriorMonthFromOpening(prev, { ...curr, investPositionItems: { us: [{ ...position(3), quoteAt: '2027-01-01' }] } }, '2027-01-01')).toThrow('本月新行情');
   });
 });

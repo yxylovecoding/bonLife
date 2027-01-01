@@ -393,6 +393,47 @@ export function createInvestmentRolloverRecord(
   return replayInvestmentRecord(parent, child);
 }
 
+/** The user explicitly confirms the first-day snapshot represents last month's close,
+ * before any current-month activity. Existing ledgers and non-investment data are retained. */
+export function settlePriorMonthFromOpening(
+  previous: MonthlyRecord,
+  current: MonthlyRecord,
+  today: string,
+): [MonthlyRecord, MonthlyRecord] {
+  const expected = new Date(Date.UTC(Number(current.yearMonth.slice(0, 4)), Number(current.yearMonth.slice(5, 7)) - 2, 1))
+    .toISOString().slice(0, 7);
+  if (today !== `${current.yearMonth}-01` || previous.yearMonth !== expected) {
+    throw new Error('仅可在每月1日补结紧邻的上月');
+  }
+  if (!current.investPositionItems || !Object.values(current.investPositionItems).some(group => group?.length)) {
+    throw new Error('本月期初持仓为空，不能覆盖上月');
+  }
+  if ((current.investmentTransactions ?? []).some(transaction => transaction.date.slice(0, 7) >= current.yearMonth)) {
+    throw new Error('本月已有买卖流水，不能将本月持仓作为上月月末');
+  }
+  const items = cloneInvestPositionItems(current.investPositionItems);
+  const opening = Object.values(items).flatMap(group => group ?? []);
+  const prior = Object.values(previous.investPositionItems ?? {}).flatMap(group => group ?? []);
+  if (prior.some(item => !opening.some(candidate => candidate.id === item.id))) {
+    throw new Error('本月缺少上月持仓，不能覆盖上月');
+  }
+  if (opening.some(item => item.pendingBuys?.some(pending => pending.operationAt.slice(0, 7) >= current.yearMonth))) {
+    throw new Error('本月存在新提交的待确认买入，不能直接补结上月');
+  }
+  if (opening.some(item => item.quoteAt && item.quoteAt.slice(0, 7) >= current.yearMonth)) {
+    throw new Error('期初含本月新行情，不能将其作为上月收盘行情');
+  }
+  retainPastInvestmentStatuses(items, previous.investPositionItems);
+  const closing = copyInvestmentEnding({ ...current, investPositionItems: items }, previous);
+  const sealed = {
+    ...closing,
+    investmentRolledOverFrom: undefined,
+    investmentInheritanceRevision: (previous.investmentInheritanceRevision ?? 0) + 1,
+  };
+  const inherited = createInvestmentRolloverRecord(sealed, current.yearMonth, current);
+  return [sealed, inherited];
+}
+
 export function updatePendingBuyFromTransaction(items: InvestPositionItems, transaction: InvestmentTransactionRecord) {
   if (transaction.side !== 'buy' || (!transaction.orderId && !transaction.pendingMatchKey)) return;
   const matches: { groupKey: InvestKey; itemIndex: number; pendingIndex: number }[] = [];
