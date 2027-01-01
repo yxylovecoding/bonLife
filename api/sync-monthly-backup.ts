@@ -1,3 +1,4 @@
+import { ANNUAL_RETURN_SOURCES_KEY } from '../src/utils/annualReturnSources.js';
 import { withAccountScope } from './_accountRoute.js';
 import { authorizeAccountScope } from './_accountScope.js';
 import { authOk, sameOrigin } from './_auth.js';
@@ -27,7 +28,7 @@ function parseSyncPayload(req: VercelRequest): SyncPayload | null {
     const body = (typeof req.body === 'string' ? JSON.parse(req.body) : req.body) as Record<string, unknown>;
     if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
     const data = Object.fromEntries(
-      SYNC_STORE_KEYS.filter((storeKey) => storeKey in body).map((storeKey) => [storeKey, body[storeKey]]),
+      SYNC_STORE_KEYS.filter((storeKey) => storeKey !== ANNUAL_RETURN_SOURCES_KEY && storeKey in body).map((storeKey) => [storeKey, body[storeKey]]),
     ) as SyncPayload;
     return Object.keys(data).length > 0 ? data : null;
   } catch {
@@ -67,6 +68,8 @@ async function handler(req: VercelRequest, res: VercelResponse) {
     if (!await authOk(req)) return res.status(401).json({ error: 'unauthorized' });
     const data = parseSyncPayload(req);
     if (!data) return res.status(400).json({ error: 'invalid body' });
+    const annualReturns = await kv.get(ANNUAL_RETURN_SOURCES_KEY);
+    if (annualReturns !== null && annualReturns !== undefined) data[ANNUAL_RETURN_SOURCES_KEY] = annualReturns;
 
     const date = getShanghaiDate();
     const createdAt = new Date().toISOString();

@@ -485,6 +485,47 @@ describe('会话与受保护接口', () => {
     expect(data.get('monthly-records')).toEqual(expected);
   });
 
+  it('年度收益来源独立保存、去重、保留历史账本、账号隔离与手动备份', async () => {
+    const { cookie } = await login();
+    const monthly = { records: [{ yearMonth: '2023-12', investTotal: 500, accumulatedProfit: 100 }] };
+    data.set('monthly-records', monthly);
+    const route = (method: string, body?: unknown, headers = { cookie }) =>
+      call(Object.assign(request(method, body, headers), { query: { annualReturns: '1' } }), sync);
+    const payload = { year: 2023, source: '来源甲', expectedTotal: 10.25,
+      rows: [{ name: '基金甲', category: '股', profit: 11 }, { name: '基金乙', category: '债', profit: -0.75 }] };
+    expect((await route('PUT', { ...payload, expectedTotal: 99 })).status).toBe(400);
+    expect(data.has('annual-return-sources')).toBe(false);
+    const saved = await route('PUT', payload);
+    expect(saved.status).toBe(200);
+    expect(saved.body).toEqual({ sources: [{ ...payload, savedAt: expect.any(String) }] });
+    const first = data.get('annual-return-sources');
+    expect((await route('PUT', payload)).body).toEqual(saved.body);
+    expect(data.get('annual-return-sources')).toBe(first);
+    expect((await route('GET')).body).toEqual(saved.body);
+    expect((await route('GET', undefined, { cookie: 'invalid' })).status).toBe(401);
+    const isolated = await register({ username: 'isolated-returns' });
+    const otherCookie = isolated.headers['Set-Cookie'].split(';')[0];
+    expect((await route('GET', undefined, { cookie: otherCookie })).body).toEqual({ sources: [] });
+    expect((await route('PUT', { ...payload, accountId: 'legacy' }, { cookie: otherCookie })).status).toBe(200);
+    expect((await call(request('PUT', { 'annual-return-sources': [] }, { cookie }), sync)).status).toBe(200);
+    expect(data.get('annual-return-sources')).toBe(first);
+    const correction = { ...payload, expectedTotal: 5, rows: [{ name: '基金甲', category: '股', profit: 5 }] };
+    expect((await route('PUT', correction)).status).toBe(200);
+    expect(data.get('annual-return-sources:before')).toBe(first);
+    expect((await route('PUT', { ...payload, year: 2024 })).status).toBe(200);
+    expect((await route('GET')).body).toMatchObject({ sources: [
+      { year: 2024, expectedTotal: 10.25 }, { year: 2023, expectedTotal: 5 },
+    ] });
+    expect(data.get('monthly-records')).toEqual(monthly);
+    vi.stubEnv('VERCEL', '');
+    vi.stubEnv('RENDER', 'true');
+    expect((await call(request('POST', { 'monthly-records': monthly, 'annual-return-sources': [] }, { cookie }), backup)).status).toBe(200);
+    const manual = data.get('sync-history:manual:index') as { key: string }[];
+    expect(data.get(manual[0].key)).toMatchObject({ data: {
+      'monthly-records': monthly, 'annual-return-sources': data.get('annual-return-sources'),
+    } });
+  });
+
   it('退出立即撤销旧会话且保留账单', async () => {
     const { cookie } = await login();
     data.set('calendar-tags', { tagMap: { '2026-09-01': 'home' } });

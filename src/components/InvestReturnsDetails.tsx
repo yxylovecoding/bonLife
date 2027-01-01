@@ -2,6 +2,7 @@ import { useConfigStore } from '../stores/configStore';
 import InvestmentTagReturns from './InvestmentTagReturns';
 import { useMemo, useState } from 'react';
 import Card from './Card';
+import AnnualReturnSources from './AnnualReturnSources';
 import InvestReturnCategoryRows from './InvestReturnCategoryRows';
 import { formatCurrency } from './CurrencyDisplay';
 import { investMeta } from '../data/mockData';
@@ -238,6 +239,8 @@ export default function InvestReturnsDetails({ records, asOfDate, currentSummary
           {sortByProfit ? '盈亏排序 ▼' : '默认顺序 ▲'}
         </button>
       </div>}>
+        {selectedPeriod?.length === 4 && Number(selectedPeriod) < calendar.currentYear &&
+          <AnnualReturnSources key={selectedPeriod} year={Number(selectedPeriod)} currentYear={calendar.currentYear} ledgerTotal={summaryTotal} />}
         {byTag ? <InvestmentTagReturns records={records} items={itemReturns} total={summaryTotal}
           through={selectedPeriod?.length === 4 ? selectedPeriod + '-12' : selectedPeriod ?? asOfDate.slice(0, 7)} sort={sortByProfit} />
           : <InvestReturnCategoryRows rows={visibleRows} itemReturns={itemReturns} />}

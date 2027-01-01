@@ -1,3 +1,5 @@
+import { ANNUAL_RETURN_SOURCES_KEY } from '../src/utils/annualReturnSources.js';
+import { annualReturnSourcesRoute } from './_annualReturnSources.js';
 import { privateJson } from './_privateCache.js';
 import { withAccountScope } from './_accountRoute.js';
 import { isOwnerScope } from './_accountScope.js';
@@ -74,6 +76,8 @@ async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(401).json({ error: 'unauthorized' });
   }
 
+  if (req.query?.annualReturns === '1') return annualReturnSourcesRoute(req, res);
+
   if (req.method === 'GET') {
     await repairBonCalStorage();
     const values = await kv.mget(...SYNC_STORE_KEYS);
@@ -107,7 +111,7 @@ async function handler(req: VercelRequest, res: VercelResponse) {
     }
     try {
       const canonical = await saveBonCalUpload(body, typeof body.bonCalRevision === 'string' ? body.bonCalRevision : undefined);
-      await Promise.all(SYNC_STORE_KEYS.filter((k) => k in body && !['calendar-tags', 'trip-tags', 'app-config', 'monthly-records'].includes(k)).map(k => kv.set(k, body[k])));
+      await Promise.all(SYNC_STORE_KEYS.filter((k) => k in body && !['calendar-tags', 'trip-tags', 'app-config', 'monthly-records', ANNUAL_RETURN_SOURCES_KEY].includes(k)).map(k => kv.set(k, body[k])));
       return res.status(200).json({ ok: true, bonCalRevision: canonical.revision, calendar: canonical.calendar, config: canonical.config, tripSettings: canonical.tripSettings, monthlyRecords: canonical.monthlyRecords });
     } catch (error) {
       if (error instanceof BonCalConflict || error instanceof MonthlySyncConflict) return res.status(409).json({ error: error.message });
