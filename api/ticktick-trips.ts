@@ -9,7 +9,7 @@ import { withAccountScope } from './_accountRoute.js';
 import { authorizeAccountScope, isOwnerScope } from './_accountScope.js';
 import { createHash } from 'node:crypto';
 import { DAILY_PLAN_KEY, DAILY_PLAN_SETTINGS_KEY, dailyBudget, type DailyPlanState } from './_ticktickDailyPlan.js';
-import { authOk } from './_auth.js';
+import { authOk, sameOrigin } from './_auth.js';
 import { kv } from './_accountKv.js';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import type { TickTickConnection, TickTickTripSyncState } from './_ticktickTrips.js';
@@ -153,7 +153,10 @@ async function handler(req: VercelRequest, res: VercelResponse) {
   const dedicatedScheduler = cloudSchedulerAuthOk(req);
   if (web && req.query.scheduler !== undefined && (!vercelExecutesJobs() || !dedicatedScheduler))
     return res.status(403).json({ error: '禁止执行定时任务' });
-  if (forwardJobsToRender() && (req.method === 'PUT' || req.method === 'POST'
+  if (web && !dedicatedScheduler && (req.method === 'POST' || req.method === 'PUT') && !sameOrigin(req))
+    return res.status(403).json({ error: '请求来源无效' });
+  const runOrche = req.method === 'POST' && (!req.query.action || req.query.action === 'replan-today');
+  if (forwardJobsToRender(runOrche ? 'orche' : 'web') && (req.method === 'PUT' || req.method === 'POST'
     && !['trigger-replan', 'orche-notifications', 'daily-email'].includes(req.query.action ?? ''))) {
     return renderJob(req, res, 'ticktick-trips');
   }

@@ -17,7 +17,7 @@ import { googleCalendarStatus } from './_bonCal/google.js';
 async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.query?.app === 'reading-mcp') return (await import('./_readingMcp.js')).default(req, res);
   if (Array.isArray(req.query?.app)) return res.status(400).json({ error: '请求参数无效' });
-  if (forwardJobsToRender() && (req.method === 'POST' || req.method === 'PUT')
+  if (forwardJobsToRender('web') && (req.method === 'POST' || req.method === 'PUT')
     && !['bonlife', 'bonclothes', 'notion-readinglist'].includes(String(req.query.app ?? '')))
     return renderJob(req, res, 'outlook-calendar');
   if (req.query?.app === 'write') return (await import('./_outlookWriteRoute.js')).default(req, res);

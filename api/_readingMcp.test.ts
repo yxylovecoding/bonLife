@@ -174,3 +174,27 @@ it('清单缓存分区只在授权后签发，覆盖微信、工具、账号、�
   const reconnected = await bind();
   expect(new Set([first, otherTool, otherUser, otherAccount, renewed, reconnected]).size).toBe(6);
 });
+
+it('生产小工具就地验签，配置未齐时才走原服务，拒绝预览和失败重放', async () => {
+  const proxy = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ jsonrpc: '2.0', id: 1, result: {} }));
+  vi.stubGlobal('fetch', proxy);
+  try {
+    vi.stubEnv('VERCEL', '1');
+    vi.stubEnv('VERCEL_ENV', 'production');
+    vi.stubEnv('BONFIT_AGENT_IDENTITY_SECRET', secret);
+    vi.stubEnv('BONLIFE_READING_SOURCE_APPUIN', '123');
+    expect((await accountCall('initialize')).code).toBe(200);
+    expect((await accountCall('initialize', undefined, '123', '456', false)).code).toBe(403);
+    expect(proxy).not.toHaveBeenCalled();
+    vi.stubEnv('BONLIFE_READING_SOURCE_APPUIN', '');
+    expect((await accountCall('initialize')).code).toBe(200);
+    expect(proxy).toHaveBeenCalledTimes(1);
+    expect(Object.keys(proxy.mock.calls[0][1].headers!).sort()).toEqual(['Content-Type', 'authorization', 'x-pa-reading-identity']);
+    proxy.mockRejectedValueOnce(new Error('timeout'));
+    expect((await accountCall('tools/call', 'reading_delete')).code).toBe(502);
+    expect(proxy).toHaveBeenCalledTimes(2);
+    vi.stubEnv('VERCEL_ENV', 'preview');
+    expect((await accountCall('initialize')).code).toBe(403);
+    expect(proxy).toHaveBeenCalledTimes(2);
+  } finally { vi.unstubAllGlobals(); }
+});

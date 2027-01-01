@@ -116,7 +116,7 @@ describe('双平台分流', () => {
     vi.setSystemTime(new Date('2027-01-01T05:01:00+08:00'));
   });
   afterEach(() => vi.useRealTimers());
-  it('BonWell 同步只发给固定 Render 服务，保留账号并过滤无关凭据', async () => {
+  it('BonWell 在网页端同步，直接执行 Orche 时只转发到固定服务并过滤无关凭据', async () => {
     const { cookie } = await login();
     const send = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ connected: true }));
     const body = { action: 'sync-periods', year: 2026 };
@@ -126,9 +126,14 @@ describe('双平台分流', () => {
     expect((await call(syncRequest({ origin: 'https://other.test' }), outlook)).status).toBe(403);
     expect((await call(syncRequest({ 'x-bonbills-account': 'other' }), outlook)).status).toBe(401);
     expect(send).not.toHaveBeenCalled();
-    expect((await call(syncRequest(), outlook)).body).toEqual({ connected: true });
+    expect((await call(syncRequest(), outlook)).body).toMatchObject({ connected: false });
+    expect(send).not.toHaveBeenCalled();
+    const replan = Object.assign(request('POST', body, {
+      cookie: 'other=private; ' + cookie, authorization: 'Bearer ignored',
+    }), { query: { action: 'replan-today', origin: 'https://other.test' } });
+    expect((await call(replan, ticktick)).body).toEqual({ connected: true });
     const [url, init] = send.mock.calls[0];
-    expect(String(url)).toBe('https://bonbills.onrender.com/api/bonlife');
+    expect(String(url)).toBe('https://bonbills.onrender.com/api/ticktick-trips?action=replan-today');
     expect(init?.headers).toEqual({ Cookie: cookie, 'X-BonBills-Account': 'legacy',
       Origin: 'https://bonbills.onrender.com', 'Content-Type': 'application/json' });
     expect(init?.body).toBe(JSON.stringify(body));
@@ -136,7 +141,7 @@ describe('双平台分流', () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
-  it('定时入口在 Vercel 关闭，手动备份结果不明时不重发或改为本地写入', async () => {
+  it('定时入口在 Vercel 关闭，手动备份就地写入，排程结果不明时不重发', async () => {
     const { cookie } = await login();
     const send = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('offline'));
     const cron = request('GET', undefined, { authorization: 'Bearer test-cron-secret' });
@@ -144,10 +149,13 @@ describe('双平台分流', () => {
     expect((await call(cron, ticktick)).status).toBe(403);
     expect((await call(cron, backup)).status).toBe(403);
     const body = { 'bill-details': { value: 'local' } };
-    expect((await call(request('POST', body, { cookie }), backup)).status).toBe(502);
+    expect((await call(request('POST', body, { cookie, origin: 'https://other.test' }), backup)).status).toBe(403);
+    expect((await call(request('POST', body, { cookie }), backup)).status).toBe(200);
+    expect(data.has('sync-history:manual:index')).toBe(true);
+    expect(send).not.toHaveBeenCalled();
+    expect((await call(request('POST', body, { cookie }), ticktick)).status).toBe(502);
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][1]?.body).toBe(JSON.stringify(body));
-    expect(data.has('sync-history:manual:index')).toBe(false);
   });
 });
 

@@ -76,6 +76,28 @@ const tools = [
   { name: 'reading_update', description: '修改记录，先读取并展示原内容及变更，用户确认后执行。', inputSchema: { type: 'object', properties: { ...fieldSchema, id: { type: 'string', maxLength: 36 }, revision: { type: 'string', maxLength: 64 }, requestId: { type: 'string', maxLength: 80 } }, required: ['id', 'revision', 'requestId'], additionalProperties: false } },
   { name: 'reading_delete', description: '将选中的整条记录移入 Notion 回收站，用户确认后执行。', annotations: { destructiveHint: true }, inputSchema: { type: 'object', properties: { id: { type: 'string', maxLength: 36 }, revision: { type: 'string', maxLength: 64 }, requestId: { type: 'string', maxLength: 80 } }, required: ['id', 'revision', 'requestId'], additionalProperties: false } },
 ];
+// During setup only the original service can verify PA's signed identity.
+// Choose a single backend before handling a call, never replay a failed write.
+async function forwardReading(req: VercelRequest, res: VercelResponse, rpc: unknown) {
+  const identity = req.headers['x-pa-reading-identity'];
+  if (typeof identity !== 'string' || !identity || identity.length > 1024)
+    return res.status(403).json({ error: 'verified identity required' });
+  try {
+    const response = await fetch('https://bonbills.onrender.com/api/reading-mcp', {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(55_000),
+      headers: { 'Content-Type': 'application/json', authorization: req.headers.authorization!,
+        'x-pa-reading-identity': identity },
+      body: JSON.stringify(rpc),
+    });
+    if (response.status === 202 || response.status === 204) return res.status(response.status).end();
+    if (!response.headers.get('content-type')?.startsWith('application/json')) throw new Error('invalid response');
+    const body = await response.json();
+    return res.status(response.status).json(body);
+  } catch {
+    return res.status(502).json({ error: '未确认操作结果，请先刷新核对' });
+  }
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Cache-Control', 'private, no-store');
   if (req.method !== 'POST') return res.status(405).end();
@@ -84,6 +106,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   let rpc: any;
   try { rpc = typeof req.body === 'string' ? JSON.parse(req.body) : req.body; } catch { return res.status(400).end(); }
   if (!rpc || rpc.jsonrpc !== '2.0' || typeof rpc.method !== 'string') return res.status(400).end();
+  if (process.env.VERCEL === '1') {
+    if (process.env.VERCEL_ENV !== 'production') return res.status(403).json({ error: 'production only' });
+    const source = process.env.BONLIFE_READING_SOURCE_APPUIN?.trim() ?? '';
+    if ((process.env.BONFIT_AGENT_IDENTITY_SECRET?.trim().length ?? 0) < 32
+        || !/^[1-9]\d{0,9}$/.test(source) || Number(source) > 0xffffffff) return forwardReading(req, res, rpc);
+  }
   const subject = verifyReadingIdentity(req.headers['x-pa-reading-identity'], rpc);
   // This public marker selects existing-account authentication. It is not a
   // credential: every request still needs PA's verified, body-bound identity.

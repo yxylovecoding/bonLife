@@ -82,9 +82,11 @@ export function calculateLivingTransfer({ monthlyShortfall, monthlyBalances, inc
   raiseSavingsRemaining: number;
   repaymentShortfall: number;
 }) {
-  // 结余已逐月结转，同一赤字不能重复相加；取三个月内最大的累计缺口。
-  const deficitReserve = roundMoney(Math.max(0, ...monthlyBalances.map(balance => -balance)));
-  const need = roundMoney(Math.max(monthlyShortfall, 0) + deficitReserve);
+  // 预算已逐月结转且包含本期还款和生活支出，只追加两项补足后仍存在的缺口。
+  const monthlyNeed = roundMoney(Math.max(monthlyShortfall, 0));
+  const peakDeficit = Math.max(0, ...monthlyBalances.map(balance => -balance));
+  const deficitReserve = roundMoney(Math.max(0, peakDeficit - repaymentShortfall - monthlyNeed));
+  const need = roundMoney(monthlyNeed + deficitReserve);
   const available = roundMoney(Math.max(incomeBalance - raiseSavingsRemaining - repaymentShortfall, 0));
   const transfer = Math.min(need, available);
   return { deficitReserve, need, available, transfer };
@@ -98,12 +100,11 @@ export function calculateEssentialTransfers({
   repaymentShortfall: number;
   living: Pick<ReturnType<typeof calculateLivingTransfer>, 'need' | 'transfer'>;
 }) {
-  // 校园卡走信用卡。生活建议有上限，计算资金缺口仍按完整需求。
+  // 校园卡走信用卡。生活费未筹部分单列，转账缺口与可执行的建议行使用同一合计。
   const essentialTotal = roundMoney(repaymentShortfall + living.transfer);
-  const essentialNeed = roundMoney(repaymentShortfall + living.need);
   return {
     essentialTotal,
-    ...calculateTransferAllocation(incomeBalance, essentialNeed, raiseSavingsRemaining),
+    ...calculateTransferAllocation(incomeBalance, essentialTotal, raiseSavingsRemaining),
   };
 }
 

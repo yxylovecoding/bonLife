@@ -18,16 +18,27 @@ const savings = (items = monthlyIncome) => calculateRaiseSavings({
 });
 
 describe('生活转账预留负结余', () => {
-  const input = { monthlyShortfall: 1000, monthlyBalances: [500, -200, -300], incomeBalance: 5000, raiseSavingsRemaining: 500, repaymentShortfall: 200 };
+  const input = { monthlyShortfall: 1000, monthlyBalances: [500, -1400, -1500], incomeBalance: 5000, raiseSavingsRemaining: 500, repaymentShortfall: 200 };
 
   it('本月待补追加最大累计缺口，不重复相加已结转的赤字', () => {
     expect(calculateLivingTransfer(input)).toEqual({ deficitReserve: 300, need: 1300, available: 4300, transfer: 1300 });
-    expect(calculateLivingTransfer({ ...input, monthlyBalances: [-300, -300, -300] }).deficitReserve).toBe(300);
+    expect(calculateLivingTransfer({ ...input, monthlyBalances: [-1500, -1500, -1500] }).deficitReserve).toBe(300);
   });
 
-  it.each([[500, 100, 0], [0, 0, 0], [-100, 300, 500]])('任一月份的缺口都预留，恢复正结余不遗漏先前缺口：%j', (...monthlyBalances) => {
+  it.each([[500, 100, 0], [0, 0, 0], [-100, 300, 500]])('已有还款和本月生活待补覆盖的缺口不再追加：%j', (...monthlyBalances) => {
     const result = calculateLivingTransfer({ ...input, monthlyBalances });
-    expect(result.transfer).toBe(monthlyBalances[0] < 0 ? 1100 : 1000);
+    expect(result.transfer).toBe(1000);
+    expect(result.deficitReserve).toBe(0);
+  });
+
+  it('收入不够还款时，转账差额不叠加本月生活和滚动预算', () => {
+    const data = { monthlyShortfall: 3000.15, monthlyBalances: [-3100, -8400, -1600],
+      incomeBalance: 5001.48, raiseSavingsRemaining: 0, repaymentShortfall: 6900.63 };
+    const living = calculateLivingTransfer(data);
+    expect(living).toEqual({ deficitReserve: 0, need: 3000.15, available: 0, transfer: 0 });
+    expect(calculateEssentialTransfers({ ...data, living })).toMatchObject({
+      essentialTotal: 6900.63, needsRedemption: 1899.15, afterEssentials: 0,
+    });
   });
 
   it('先扣优先储蓄、还款，生活总建议与剩余可用资金取小', () => {
@@ -371,12 +382,12 @@ describe('长债只在理财加仓时分档补足', () => {
     expect(Object.values(others).reduce((sum, value) => sum + value, 0)).toBeCloseTo(1000);
   });
 
-  it('生活资金不足时仅提示实际缺口，没有理财资金就不补长债', () => {
+  it('生活未筹金额不触发赎回，没有理财资金就不补长债', () => {
     const allocation = calculateEssentialTransfers({
       ...input, incomeBalance: 900, living: { need: 300, transfer: 200 },
     });
     expect(allocation).toMatchObject({
-      essentialTotal: 400, needsRedemption: 100, afterEssentials: 0, invest: 0, wishJar: 0, consumption: 0,
+      essentialTotal: 400, needsRedemption: 0, afterEssentials: 0, invest: 0, wishJar: 0, consumption: 0,
     });
     expect(calcTopUpRebalance(holdings, targets, allocation.invest, 10000)).toEqual(DEFAULT_SNAPSHOT.investHoldings);
   });

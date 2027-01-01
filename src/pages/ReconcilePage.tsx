@@ -1689,6 +1689,9 @@ export default function ReconcilePage() {
     repaymentShortfall: repaymentShortfallForTransfer,
   });
   const livingShortfallForTransfer = livingTransfer.transfer;
+  const unfundedLiving = roundMoney(Math.max(monthlyLivingShortfall - livingTransfer.transfer, 0));
+  const unfundedReserve = roundMoney(Math.max(livingTransfer.need - livingTransfer.transfer - unfundedLiving, 0));
+  const incomeDisplay = incomeAvailableForTransfer.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const {
     essentialTotal: essentialTotalForTransfer,
     needsRedemption: needsRedemptionForTransfer,
@@ -2688,11 +2691,11 @@ export default function ReconcilePage() {
         {/* 收入资金流向概览 */}
         {needsRedemptionForTransfer > 0 ? (
           <div style={{ backgroundColor: '#fce8e6', border: '1px solid #f28b82', borderRadius: 10, padding: '10px 14px', marginBottom: 12, fontSize: 13 }}>
-            ⚠️ 收入账户 <b>¥{fmtInt(current.accounts.incomeBank ?? 0)}</b>，优先存入后建议赎回理财 <b style={{ color: C.red }}>¥{formatCurrency(needsRedemptionForTransfer)}</b> 补齐必要账户
+            ⚠️ 收入账户 <b>¥{incomeDisplay}</b>，本次转账还差 <b style={{ color: C.red }}>¥{formatCurrency(needsRedemptionForTransfer)}</b>
           </div>
         ) : (
           <div style={{ backgroundColor: '#e6f4ea', border: '1px solid #81c995', borderRadius: 10, padding: '10px 14px', marginBottom: 12, fontSize: 13 }}>
-            💰 收入账户 <b>¥{fmtInt(current.accounts.incomeBank ?? 0)}</b>
+            💰 收入账户 <b>¥{incomeDisplay}</b>
           </div>
         )}
 
@@ -2716,12 +2719,12 @@ export default function ReconcilePage() {
             ...(creditInThisMonth ? [{
               key: 'repayment' as TransferKey,
               rec: repaymentShortfallForTransfer,
-              calc: `本期待还¥${fmtInt(repaymentNeedForTransfer)} − 储蓄卡¥${fmtInt(current.accounts.savingsCard ?? 0)}${longBondRepay > 0 ? ` − 长债¥${fmtInt(longBondRepay)}（超¥${longBondRepayThreshold.toLocaleString('zh-CN')}部分赎回）` : ''}`,
+              calc: `本期待还¥${formatCurrency(repaymentNeedForTransfer)} − 储蓄卡¥${formatCurrency(current.accounts.savingsCard ?? 0)}${longBondRepay > 0 ? ` − 长债¥${fmtInt(longBondRepay)}（超¥${longBondRepayThreshold.toLocaleString('zh-CN')}部分赎回）` : ''}`,
             }] : []),
             {
               key: 'living',
               rec: livingShortfallForTransfer,
-              calc: `本月待补¥${formatCurrency(monthlyLivingShortfall)} · 负结余预留¥${formatCurrency(livingTransfer.deficitReserve)} · 可用¥${formatCurrency(livingTransfer.available)}`,
+              calc: `本月待补¥${formatCurrency(monthlyLivingShortfall)} · 额外预留¥${formatCurrency(livingTransfer.deficitReserve)} · 可用¥${formatCurrency(livingTransfer.available)}`,
             },
             {
               key: 'consumption',
@@ -2793,6 +2796,12 @@ export default function ReconcilePage() {
                     </label>
                   </div>
                 </div>
+                {row.key === 'living' && (unfundedLiving > 0 || unfundedReserve > 0) && (
+                  <div style={{ fontSize: 12, color: C.sub, marginTop: 6 }}>
+                    {[unfundedLiving > 0 && `本月生活待补 ¥${formatCurrency(unfundedLiving)}`,
+                      unfundedReserve > 0 && `预算待预留 ¥${formatCurrency(unfundedReserve)}`].filter(Boolean).join(' · ')}
+                  </div>
+                )}
                 {/* 第二行：计算说明（点击"需¥"展开） */}
                 {expandedTransfer === row.key && (
                   <div style={{ fontSize: 11, color: C.sub, marginTop: 4 }}>{row.calc}</div>

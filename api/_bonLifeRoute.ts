@@ -26,7 +26,7 @@ async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Vary', 'Cookie');
   if (!sameOrigin(req)) return res.status(403).json({ error: '请求来源无效' });
   try {
-    if (forwardJobsToRender()) {
+    if (forwardJobsToRender('web')) {
       if (req.method === 'PUT') return renderJob(req, res, 'bonlife');
       if (req.method === 'POST') {
         let action;

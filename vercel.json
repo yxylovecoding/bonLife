@@ -5,7 +5,7 @@
   },
   "crons": [],
   "rewrites": [
-    { "source": "/api/reading-mcp", "destination": "https://bonbills.onrender.com/api/reading-mcp" },
+    { "source": "/api/reading-mcp", "destination": "/api/outlook-calendar?app=reading-mcp" },
     { "source": "/api/bonclothes", "destination": "/api/outlook-calendar?app=bonclothes" },
     { "source": "/api/bonlife", "destination": "/api/outlook-calendar?app=bonlife" },
     { "source": "/api/bonfit-bind", "destination": "/api/auth?app=bonfit-bind" },
